@@ -81,6 +81,35 @@ executable (one SHA-256 per segment), so a player's log shows which segment diff
 SHA-256 `bcee9bea…8039`, next to a `libc.prx` `563d2245…01ea` that is not registered either. Its log has no segment
 hashes, so whether only the packaging differs is unknown. Neither hash is registered.
 
+## Recognized but not supported: CUSA18093 VERSION 01.02
+
+Issue 5 reports a second Asian base game with the title ID, content ID and APP_VER of the supported one. No copy was
+available to examine, so this table is all that is known of it:
+
+| | Supported | Reported in issue 5 |
+|---|---|---|
+| CATEGORY, APP_VER / VERSION | `gd`, 01.00 / 01.01 | `gd`, 01.00 / 01.02 |
+| eboot.bin | 16,000,069 bytes, `dd6d54e9…2bcf` | 14,687,079 bytes, `4efe0907…a1d6` |
+| Modules | `1134dd79…c5ea`, `ad2ab8c6…12a9`, `91183ec4…e2b5` | `a8a1fe7c…220d`, `70ad28f2…f5be`, `c4248504…a61d` |
+| `ROBO_CN.CPK`, `ROBO_TW.CPK` | 3,860,292,400 and 1,124,202,072 bytes | the same sizes |
+| Other archives | none | `ROBO_KO.CPK` (1,116,175,960 bytes), `ROBO_PATCH2_CN.CPK` (615,448,008), `ROBO_PATCH2_KO.CPK` (3,437,120), `ROBO_PATCH2_TW.CPK` (5,012,016) |
+
+- It is a base game of its own, not an update: CATEGORY is `gd` and all six archives are in the one package.
+- Its modules have the sizes of the USA 1.02 and Japan 1.04 ones, but other hashes. Equal sizes prove nothing.
+- `ROBO_PATCH2%s.CPK` is a name the USA 1.02 executable opens over `ROBO%s.CPK`. That this executable does the same is an
+  assumption, so an installation would have to keep all six archives.
+- Korean is not proven. `ROBO_KO.CPK` exists, but every supported executable also names `KO` among its archive suffixes
+  without having that archive. Whether this one opens it, for which system language, and whether it holds the texts,
+  fonts and interface is unknown. The launcher offers no Korean.
+- Issue 3 asks for Asian support and has no hash or log, so it is not known whether it is about the same edition.
+
+`kRecognizedEditions` in `launcher/game_profile.cpp` holds these values only to name the edition and to say whether other
+files are the reported ones. It is no build: it has no sites, no boot image and no languages, and it is never installed.
+The report of issue 5 was made before the canonical identity, the segment hashes and the feature diagnosis existed, so a
+new one is needed ([BUG_REPORTS.md](BUG_REPORTS.md#versions-of-the-game-the-port-does-not-support)). Once its files have
+been examined, a `GameBuild` with `edition` set gets a key, a folder and a boot image apart from the VERSION 01.01 ones;
+both share the saves of CUSA18093.
+
 ## Executable
 
 Both eboots are plaintext PS4 SELF, x86-64 ELF type `0xfe10` with the usual layout: code at 0, SCE_RELRO at `0xc00000`,

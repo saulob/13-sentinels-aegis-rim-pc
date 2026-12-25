@@ -103,14 +103,8 @@ static SkipIntroLocate mismatch(char *why, size_t why_size, const char *format, 
     return SKIP_INTRO_MISMATCH;
 }
 
-SkipIntroLocate skip_intro_locate_why(const uint8_t *image, uint64_t size, const char *build, uint32_t *site, char *why,
-                                      size_t why_size) {
-    if (why && why_size) why[0] = 0;
-    const BuildSite *known = NULL;
-    for (size_t i = 0; build && i < sizeof(kBuilds) / sizeof(*kBuilds); ++i) {
-        if (!strcmp(build, kBuilds[i].build)) known = &kBuilds[i];
-    }
-    if (!known) return SKIP_INTRO_UNKNOWN_BUILD;
+static SkipIntroLocate check_site(const uint8_t *image, uint64_t size, const BuildSite *known, uint32_t *site, char *why,
+                                  size_t why_size) {
     uint64_t first = 0;
     const size_t scenes = code_signature_count(image, size, known->shape->code, known->shape->length, &first);
     if (scenes == 0) return mismatch(why, why_size, "logo scene code: not found");
@@ -133,8 +127,50 @@ SkipIntroLocate skip_intro_locate_why(const uint8_t *image, uint64_t size, const
     return SKIP_INTRO_FOUND;
 }
 
+SkipIntroLocate skip_intro_locate_why(const uint8_t *image, uint64_t size, const char *build, uint32_t *site, char *why,
+                                      size_t why_size) {
+    if (why && why_size) why[0] = 0;
+    for (size_t i = 0; build && i < sizeof(kBuilds) / sizeof(*kBuilds); ++i) {
+        if (!strcmp(build, kBuilds[i].build)) return check_site(image, size, &kBuilds[i], site, why, why_size);
+    }
+    return SKIP_INTRO_UNKNOWN_BUILD;
+}
+
 SkipIntroLocate skip_intro_locate(const uint8_t *image, uint64_t size, const char *build, uint32_t *site) {
     return skip_intro_locate_why(image, size, build, site, NULL, 0);
+}
+
+void skip_intro_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey) {
+    static const SceneShape *const kShapes[] = {&kWestern, &kRegisterTest, &kFallThrough};
+    memset(survey, 0, sizeof(*survey));
+    size_t scenes = 0;
+    uint64_t scene = 0;
+    const SceneShape *shape = NULL;
+    for (size_t i = 0; i < sizeof(kShapes) / sizeof(*kShapes); ++i) {
+        uint64_t first = 0;
+        const size_t matches = code_signature_count(image, size, kShapes[i]->code, kShapes[i]->length, &first);
+        if (matches && !scenes) {
+            scene = first;
+            shape = kShapes[i];
+        }
+        scenes += matches;
+    }
+    code_survey_check(survey, "logo scene code", 1, (uint32_t)scenes, (uint32_t)scene);
+    if (!shape) return;
+    for (size_t i = 0; i < sizeof(kBuilds) / sizeof(*kBuilds); ++i) {
+        if (kBuilds[i].shape == shape) code_survey_like(survey, kBuilds[i].build);
+    }
+    const uint32_t call = (uint32_t)scene + shape->call;
+    int32_t displacement;
+    memcpy(&displacement, image + call + 1, 4);
+    const int64_t poll = (int64_t)call + kCallLength + displacement;
+    const int inside = poll >= 0 && (uint64_t)poll < size;
+    code_survey_check(survey, "button poll call", 1, (uint32_t)inside, call);
+    if (!inside) return;
+    const BuildSite found = {"", shape, (uint32_t)scene, (uint32_t)poll};
+    survey->validated = 1;
+    check_site(image, size, &found, NULL, survey->problem, sizeof(survey->problem));
+    code_survey_range(survey, call, kCallLength);
 }
 
 size_t skip_intro_stub_bytes(void) { return guest_hook_stub_size(); }

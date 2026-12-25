@@ -15,9 +15,9 @@
 
 namespace tsr {
 
-// The launcher's Bug Report page: report the problem, choose one game log, preview what will be sent, and send it once the
-// player confirms. Nothing is sent, and no connection is opened, before that; My Reports asks the service only when the
-// player presses a button there.
+// The launcher's Bug Report page: report the problem, choose one game log or the technical report of the installation that
+// was just refused, preview what will be sent, and send it once the player confirms. Nothing is sent, and no connection is
+// opened, before that; My Reports asks the service only when the player presses a button there.
 class IncidentPage {
 public:
     struct Places {
@@ -32,6 +32,10 @@ public:
 
     void Draw(trg::Ui& ui, const ReportFacts& facts);
 
+    // Offers the report of a refused installation and selects it; null takes back the one before. Returns the report as it
+    // stands, which is what the page previews until the player changes the description.
+    std::shared_ptr<const IncidentPackage> SetAttempt(std::shared_ptr<const AttemptReport> attempt, const ReportFacts& facts);
+
 private:
     // Shared with the sending thread, which may outlive the launcher window.
     struct Delivery {
@@ -42,6 +46,8 @@ private:
 
     void FindLogs();
     void ForgetPreview();
+    void SetDescription(const std::string& text);
+    bool HasSource() const { return attempt_selected_ || !logs_.empty(); }
     bool AcceptDraft();
     void CollectDelivery();
     std::shared_ptr<const IncidentPackage> BuildPackage(const ReportFacts& facts);
@@ -50,6 +56,7 @@ private:
     void StartDelivery();
     void Save(const ReportFacts& facts);
     void DrawDescription(trg::Ui& ui, bool sending);
+    void DrawAttempt(trg::Ui& ui, bool sending);
     void DrawLogs(trg::Ui& ui, bool sending);
     void DrawPreview(trg::Ui& ui, const ReportFacts& facts, bool sending);
     void DrawSend(trg::Ui& ui, const ReportFacts& facts, bool sending);
@@ -66,6 +73,8 @@ private:
     std::vector<GameLog> logs_;
     bool logs_found_ = false;
     size_t selected_ = 0;
+    std::shared_ptr<const AttemptReport> attempt_;
+    bool attempt_selected_ = false; // instead of logs_[selected_]
     DraftProblem problem_ = DraftProblem::kNone;
     double problem_time_ = 0.0;
     bool bring_problem_into_view_ = false;

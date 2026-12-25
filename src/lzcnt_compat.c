@@ -720,18 +720,92 @@ size_t lzcnt_compat_stub_bytes(void) {
     return LZCNT_SITE_MAX * STUB_STRIDE;
 }
 
+static int sites_match(const uint8_t *image, uint64_t size, const uint32_t *offsets, const LzcntShape *shapes, size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        const LzcntShape *shape = &shapes[i];
+        if (shape->length < JMP_REL32 || shape->length > LZCNT_SHAPE_MAX || (uint64_t)offsets[i] + shape->length > size ||
+            memcmp(image + offsets[i], shape->bytes, shape->length))
+            return 0;
+        for (size_t j = 0; j < i; ++j)
+            if (offsets[i] < offsets[j] + shapes[j].length && offsets[j] < offsets[i] + shape->length) return 0;
+    }
+    return 1;
+}
+
+static const LzcntBuild *build_of_image(uint64_t size, uint64_t entry) {
+    for (size_t i = 0; i < LZCNT_BUILD_COUNT; ++i)
+        if (lzcnt_builds[i].image.size == size && lzcnt_builds[i].image.entry == entry) return &lzcnt_builds[i];
+    return NULL;
+}
+
+LzcntCompatStatus lzcnt_compat_check(const uint8_t *image, uint64_t size, uint64_t entry, const LzcntBuild **build) {
+    const LzcntBuild *known = build_of_image(size, entry);
+    if (build) *build = known;
+    if (!known) return LZCNT_COMPAT_UNKNOWN_IMAGE;
+    return sites_match(image, size, known->offsets, known->shapes, known->count) ? LZCNT_COMPAT_OK : LZCNT_COMPAT_BAD_SITE;
+}
+
+/* The next LZCNT at or after `at` in the code ranges; the length of the instruction, 0 when there is none. */
+static size_t next_lzcnt(const uint8_t *image, uint64_t size, const CodeRange *code, size_t code_count, uint64_t *at) {
+    for (size_t i = 0; i < code_count; ++i) {
+        const uint64_t end = (uint64_t)code[i].offset + code[i].length < size ? (uint64_t)code[i].offset + code[i].length : size;
+        for (uint64_t p = *at > code[i].offset ? *at : code[i].offset; p < end; ++p) {
+            Form form;
+            if ((image[p] != 0xf3 && image[p] != 0x66) || !parse_lzcnt(image + p, (size_t)(end - p), &form)) continue;
+            *at = p;
+            return form.length;
+        }
+    }
+    return 0;
+}
+
+/* The image has exactly the build's instructions, each with the same bytes around it, in the same order. */
+static int same_sequence(const uint8_t *image, uint64_t size, const CodeRange *code, size_t code_count, const LzcntBuild *build,
+                         uint32_t *starts) {
+    uint64_t at = 0;
+    size_t count = 0;
+    for (; next_lzcnt(image, size, code, code_count, &at); ++count) {
+        if (count >= build->count) return 0;
+        const LzcntShape *shape = &build->shapes[count];
+        if (at < shape->first || at - shape->first + shape->length > size ||
+            memcmp(image + at - shape->first, shape->bytes, shape->length))
+            return 0;
+        starts[count] = (uint32_t)(at - shape->first);
+        at = at - shape->first + shape->length;
+    }
+    return count == build->count;
+}
+
+void lzcnt_compat_survey(const uint8_t *image, uint64_t size, const CodeRange *code, size_t code_count, CodeSurvey *survey) {
+    memset(survey, 0, sizeof(*survey));
+    uint32_t found = 0, first = 0;
+    uint64_t at = 0;
+    for (size_t length; (length = next_lzcnt(image, size, code, code_count, &at)) != 0; at += length)
+        if (!found++) first = (uint32_t)at;
+    uint32_t starts[LZCNT_SITE_MAX];
+    const LzcntBuild *same = NULL;
+    for (size_t i = 0; i < LZCNT_BUILD_COUNT; ++i) {
+        if (!same_sequence(image, size, code, code_count, &lzcnt_builds[i], starts)) continue;
+        same = &lzcnt_builds[i];
+        code_survey_like(survey, same->build);
+        if (survey->range_count) continue;
+        for (size_t s = 0; s < same->count; ++s) code_survey_range(survey, starts[s], same->shapes[s].length);
+        survey->validated = 1;
+        if (!sites_match(image, size, starts, same->shapes, same->count))
+            snprintf(survey->problem, sizeof(survey->problem), "%s", lzcnt_compat_status_text(LZCNT_COMPAT_BAD_SITE));
+    }
+    uint32_t expected = 0;
+    for (size_t s = 0; same && s < same->count; ++s) expected += same->shapes[s].second ? 2 : 1;
+    code_survey_check(survey, "LZCNT instructions", expected, found, first);
+}
+
 LzcntCompatStatus lzcnt_compat_apply(uint8_t *image, uint64_t size, const uint32_t *offsets, const LzcntShape *shapes,
                                      size_t count, uint8_t *stubs, size_t stubs_size) {
     if (count * STUB_STRIDE > stubs_size) return LZCNT_COMPAT_NO_ROOM;
+    if (!sites_match(image, size, offsets, shapes, count)) return LZCNT_COMPAT_BAD_SITE;
     for (size_t i = 0; i < count; ++i) {
         const LzcntShape *shape = &shapes[i];
         const uint8_t *site = image + offsets[i], *stub = stubs + i * STUB_STRIDE;
-        if (shape->length < JMP_REL32 || shape->length > LZCNT_SHAPE_MAX ||
-            (uint64_t)offsets[i] + shape->length > size || memcmp(site, shape->bytes, shape->length))
-            return LZCNT_COMPAT_BAD_SITE;
-        for (size_t j = 0; j < i; ++j)
-            if (offsets[i] < offsets[j] + shapes[j].length && offsets[j] < offsets[i] + shape->length)
-                return LZCNT_COMPAT_BAD_SITE;
         const int64_t distance = (int64_t)(intptr_t)stub - (int64_t)(intptr_t)site;
         if (distance > REL32_REACH || distance < -REL32_REACH) return LZCNT_COMPAT_NO_ROOM;
         Code scratch = {{0}, 0, 0};
@@ -753,11 +827,8 @@ LzcntCompatStatus lzcnt_compat_apply(uint8_t *image, uint64_t size, const uint32
 
 LzcntCompatStatus lzcnt_compat_install(uint8_t *image, uint64_t size, uint64_t entry, uint8_t *stubs, size_t stubs_size,
                                        const LzcntBuild **build) {
-    for (size_t i = 0; i < LZCNT_BUILD_COUNT; ++i) {
-        const LzcntBuild *known = &lzcnt_builds[i];
-        if (known->image.size != size || known->image.entry != entry) continue;
-        if (build) *build = known;
-        return lzcnt_compat_apply(image, size, known->offsets, known->shapes, known->count, stubs, stubs_size);
-    }
-    return LZCNT_COMPAT_UNKNOWN_IMAGE;
+    const LzcntBuild *known = build_of_image(size, entry);
+    if (!known) return LZCNT_COMPAT_UNKNOWN_IMAGE;
+    if (build) *build = known;
+    return lzcnt_compat_apply(image, size, known->offsets, known->shapes, known->count, stubs, stubs_size);
 }

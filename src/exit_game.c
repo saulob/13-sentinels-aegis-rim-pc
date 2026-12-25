@@ -196,20 +196,28 @@ static int at(const uint8_t *image, uint64_t size, uint64_t offset, const uint8_
     return offset <= size && length <= size - offset && !memcmp(image + offset, bytes, length);
 }
 
-static int flag_read_matches(const uint8_t *image, uint64_t size, const ExitGameSites *s, uint32_t call) {
+static int getter_matches(const uint8_t *image, uint64_t size, uint64_t getter) {
+    return (at(image, size, getter, kGetter, sizeof(kGetter)) && at(image, size, getter + 7, (const uint8_t[]){0xe9}, 1)) ||
+           (at(image, size, getter, kGetterLea, sizeof(kGetterLea)) && at(image, size, getter + 7, kGetterLoad, sizeof(kGetterLoad)));
+}
+
+/* A call followed by a read of the flag byte, and the function it calls. */
+static int flag_read_target(const uint8_t *image, uint64_t size, uint32_t call, int64_t *target) {
     if (!at(image, size, call, (const uint8_t[]){0xe8}, 1) || (uint64_t)call + 11 > size) return 0;
     int32_t rel;
     memcpy(&rel, image + call + 1, sizeof(rel));
-    if ((int64_t)call + 5 + rel != (int64_t)s->flag_getter) return 0;
+    *target = (int64_t)call + 5 + rel;
     return at(image, size, call + 5, kFlagRead, sizeof(kFlagRead)) || at(image, size, call + 5, kCountRead, sizeof(kCountRead)) ||
            at(image, size, call + 5, kFlagLoad, sizeof(kFlagLoad));
 }
 
+static int flag_read_matches(const uint8_t *image, uint64_t size, const ExitGameSites *s, uint32_t call) {
+    int64_t target = 0;
+    return flag_read_target(image, size, call, &target) && target == (int64_t)s->flag_getter;
+}
+
 static const char *check_sites(const uint8_t *image, uint64_t size, const ExitGameSites *s) {
-    const int getter = (at(image, size, s->flag_getter, kGetter, sizeof(kGetter)) && at(image, size, s->flag_getter + 7, (const uint8_t[]){0xe9}, 1)) ||
-                       (at(image, size, s->flag_getter, kGetterLea, sizeof(kGetterLea)) &&
-                        at(image, size, s->flag_getter + 7, kGetterLoad, sizeof(kGetterLoad)));
-    if (!getter) return "flag getter";
+    if (!getter_matches(image, size, s->flag_getter)) return "flag getter";
     for (int i = 0; i < EXIT_GAME_FLAG_READS; ++i)
         if (!flag_read_matches(image, size, s, s->flag_reads[i])) return "flag read";
     const uint32_t navigation = s->flag_reads[NAVIGATION_READ] - sizeof(kNavigation);
@@ -241,6 +249,86 @@ ExitGameLocate exit_game_locate(const uint8_t *image, uint64_t size, const char 
     }
     if (out) *out = *known;
     return EXIT_GAME_FOUND;
+}
+
+static uint32_t count_bytes(const uint8_t *image, uint64_t size, const uint8_t *bytes, size_t length, uint32_t *first) {
+    uint32_t count = 0;
+    for (uint64_t offset = 0; offset + length <= size; ++offset) {
+        if (image[offset] != bytes[0] || memcmp(image + offset, bytes, length)) continue;
+        if (!count++) *first = (uint32_t)offset;
+    }
+    return count;
+}
+
+/* mov rsi,[r13+field]; mov rdx,[r13+field+8] in the code before the title's first flag read. Returns how many different
+ * fields are bound there. */
+static uint32_t find_layout_bind(const uint8_t *image, uint64_t size, uint32_t first_read, ExitGameSites *found) {
+    enum { WINDOW = 0x400, LENGTH = 14 };
+    uint32_t fields = 0;
+    for (uint32_t offset = first_read > WINDOW ? first_read - WINDOW : 0; offset < first_read; ++offset) {
+        if (!at(image, size, offset, (const uint8_t[]){0x49, 0x8b, 0xb5}, 3) || (uint64_t)offset + LENGTH > size ||
+            !at(image, size, offset + 7, (const uint8_t[]){0x49, 0x8b, 0x95}, 3))
+            continue;
+        const uint32_t field = rd32(image + offset + 3);
+        if (field > 0xffff - 8 || rd32(image + offset + 10) != field + 8 || (fields && field == found->layout_resource)) continue;
+        if (!fields++) {
+            found->layout_bind = offset;
+            found->layout_resource = field;
+        }
+    }
+    return fields;
+}
+
+static uint32_t find_layout_getter(const uint8_t *image, uint64_t size, ExitGameSites *found) {
+    uint32_t count = 0;
+    for (uint64_t offset = 0; offset + sizeof(kLayoutGetter) + 5 <= size; ++offset) {
+        if (image[offset] != kLayoutGetter[0] || memcmp(image + offset, kLayoutGetter, sizeof(kLayoutGetter))) continue;
+        const uint32_t field = rd32(image + offset + sizeof(kLayoutGetter));
+        if (field > 0xffff || image[offset + sizeof(kLayoutGetter) + 4] != 0xc3 || count++) continue;
+        found->resource_layout_getter = (uint32_t)offset;
+        found->parsed_layout = field;
+    }
+    return count;
+}
+
+void exit_game_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey) {
+    ExitGameSites found = {0};
+    uint32_t getters = 0, reads = 0;
+    memset(survey, 0, sizeof(*survey));
+    for (uint64_t call = 0; call + 11 <= size; ++call) {
+        int64_t target = 0;
+        if (image[call] != 0xe8 || !flag_read_target(image, size, (uint32_t)call, &target) || target < 0 ||
+            !getter_matches(image, size, (uint64_t)target))
+            continue;
+        if (!getters || target != (int64_t)found.flag_getter) {
+            if (!getters++) found.flag_getter = (uint32_t)target;
+            else continue;
+        }
+        if (reads < EXIT_GAME_FLAG_READS) found.flag_reads[reads] = (uint32_t)call;
+        ++reads;
+    }
+    code_survey_check(survey, "title flag getter", 1, getters, found.flag_getter);
+    code_survey_check(survey, "title flag reads", EXIT_GAME_FLAG_READS, reads, found.flag_reads[0]);
+    const uint32_t dispatches = count_bytes(image, size, kDispatch, sizeof(kDispatch), &found.confirm_dispatch);
+    code_survey_check(survey, "confirm dispatch", 1, dispatches, found.confirm_dispatch);
+    const uint32_t binds = reads ? find_layout_bind(image, size, found.flag_reads[0], &found) : 0;
+    code_survey_check(survey, "title layout bind", 1, binds, found.layout_bind);
+    const uint32_t copies = count_bytes(image, size, kTextureCopy, sizeof(kTextureCopy), &found.texture_copy);
+    if (copies) found.texture_copy += 3;
+    code_survey_check(survey, "texture copy", 1, copies, found.texture_copy);
+    const uint32_t layouts = find_layout_getter(image, size, &found);
+    code_survey_check(survey, "layout resource getter", 1, layouts, found.resource_layout_getter);
+    for (size_t i = 0; binds && layouts && i < sizeof(kBuilds) / sizeof(*kBuilds); ++i)
+        if (kBuilds[i].layout_resource == found.layout_resource && kBuilds[i].parsed_layout == found.parsed_layout)
+            code_survey_like(survey, kBuilds[i].build);
+    if (getters != 1 || reads != EXIT_GAME_FLAG_READS || dispatches != 1 || binds != 1 || copies != 1 || layouts != 1) return;
+    const char *bad = check_sites(image, size, &found);
+    survey->validated = 1;
+    snprintf(survey->problem, sizeof(survey->problem), "%s", bad ? bad : "");
+    for (int i = 0; i < EXIT_GAME_FLAG_READS; ++i) code_survey_range(survey, found.flag_reads[i], 5);
+    code_survey_range(survey, found.confirm_dispatch, 6);
+    code_survey_range(survey, found.layout_bind, 7);
+    code_survey_range(survey, found.texture_copy, 5);
 }
 
 size_t exit_game_stub_bytes(void) {

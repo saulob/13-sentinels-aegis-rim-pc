@@ -99,6 +99,30 @@ name is:
   deleted once the installation is complete, and so can the .pkg file.
 
 
+OTHER VERSIONS OF THE GAME
+--------------------------
+- Supported builds: the versions listed at the top. They install and play.
+- Equivalent variants: files that differ from a supported version only in parts
+  the game never loads. They install as that version.
+- Recognized, awaiting validation: the Asian edition CUSA18093 whose param.sfo
+  says VERSION 01.02 (the supported one says 01.01). The launcher names it but
+  does not install it. It is not supported, and neither its features nor its
+  languages have been validated.
+- Unknown editions: everything else. Nothing is installed.
+
+When a version is refused, the Play page offers a technical report of it:
+- "View diagnostics" shows it.
+- "Save report" writes it to the "reports" folder inside "logs", also offline.
+  Attach that file to an issue on GitHub.
+- "Open Bug Report" shows it on the Bug Report page, where it is sent only when
+  you press Send report and confirm.
+Do this before you select another game or close the launcher.
+
+That report is all that is needed. It holds file names, sizes, hashes and the
+results of the port's own checks, but no game contents, user name or personal
+folders. Please never upload the package, eboot.bin or other game files.
+
+
 PORT UPDATES
 ------------
 The launcher checks the project's GitHub releases once per start. When a newer

@@ -49,6 +49,20 @@ An `eboot.bin` with another hash is accepted only when everything the game loads
 linking information) is identical to a listed one, for example when only the build comment or the signature around it
 differs. The same file size, title ID or version is not enough.
 
+### Supported, recognized and unknown versions
+
+| Your copy | What the port does |
+|---|---|
+| **Supported build**: one of the nine above | Installs and plays it |
+| **Equivalent variant**: another file, but everything the game loads from it is identical to a listed one | Installs it as that build |
+| **Recognized edition awaiting validation**: CUSA18093 Asia, `gd`, APP_VER 01.00, VERSION 01.02 | Names it and installs nothing: it is **not supported** |
+| **Unknown edition**: any other version of the game | Installs nothing |
+
+The Asian VERSION 01.02 has the title ID of the supported Asian game (VERSION 01.01), but its executable, modules and
+archives are others. It is known only from a player's report: none of its features or languages, Korean included, has
+been validated. For a recognized or unknown edition the launcher makes a technical report, which is what is needed to
+look into supporting it (see [below](#not-supported-yet-and-executable-not-recognized)).
+
 ## Using it
 
 1. Windows: run `13_sentinels_aegis_rim.exe`; the launcher opens. Linux: put the AppImage in a folder you can write to,
@@ -92,18 +106,24 @@ Select the folder that holds `eboot.bin`; its name does not matter:
   different versions is refused with the reason and the file. So is one that contains symbolic links or junctions, or that
   overlaps the port's `game` folder.
 
-### "Executable not recognized"
+### "Not supported yet" and "Executable not recognized"
 
-The game is a supported version, but the code or data of its `eboot.bin` is not that of a listed one, or could not be
-compared. Nothing is installed, and an earlier installation stays as it was. To report it:
+The first means a version of the game the port does not support; the second, a supported version whose `eboot.bin` has
+code or data that is not that of a listed one, or could not be compared. Nothing is installed, and an earlier
+installation stays as it was. The Play page then offers a technical report of what you selected:
 
-1. Before closing the launcher, open the **Bug Report** page, choose the log marked "Current launcher session" and press
-   **Save report**. The copy goes to `logs\reports\` with user names and personal folders filtered out. The log itself
-   also names the folder you selected.
-2. Read the copy and attach it to a GitHub issue. It holds the title ID, version, file names, sizes and SHA-256 hashes
-   needed to compare the file with the supported ones, and none of the game's contents.
+1. **View diagnostics** shows the whole report.
+2. **Save report** writes it to `logs\reports\`, also offline; attach that file to a GitHub issue. Or press **Open Bug
+   Report**, read the preview there, press **Send report** and confirm.
 
-Nothing is sent by itself. Please do not upload or link `eboot.bin`, `sce_module` files or packages: the log is enough.
+Do this before you select another game or close the launcher; selecting the same game again makes the report again.
+
+The report holds the title ID, the version, file names, sizes and SHA-256 hashes, the layout of the executable files and
+what the port's own checks found for each feature. It holds none of the game's contents, and your user name and folders
+are filtered out. Share the report rather than the log, which also names the folder you selected.
+
+Nothing is sent by itself. Please do not upload or link `eboot.bin`, `sce_module` files, archives or packages: the report
+is enough. A report makes support possible to look into; it does not promise it.
 
 ## Launcher
 
@@ -128,12 +148,12 @@ fills it instead). There is no Aspect Ratio setting and no True Ultrawide; an `a
 earlier build is ignored. The log's `Render resolution:` lines show what was requested and used.
 
 **Bug reports** are sent only when you press Send report and confirm. The page builds a privacy-filtered report from one
-chosen log, shows exactly what would be sent, and then makes one outgoing HTTPS request to the developer's report service;
-My Reports shows each report's status and the developer's reply when you press Refresh. Nothing is sent at startup or in the
-background, there is no telemetry and no player identity, and the game is fully playable offline. When the service cannot
-be reached, the page says so and offers to save the same report to `logs\reports\` for a GitHub issue. See
-[docs/BUG_REPORTS.md](docs/BUG_REPORTS.md); the service is in
-[server/13-sentinels-bug-reports](server/13-sentinels-bug-reports/README.md).
+chosen log, or from the technical report of an installation that was just refused, shows exactly what would be sent, and
+then makes one outgoing HTTPS request to the developer's report service; My Reports shows each report's status and the
+developer's reply when you press Refresh. Nothing is sent at startup or in the background, there is no telemetry and no
+player identity, and the game is fully playable offline. When the service cannot be reached, the page says so and offers
+to save the same report to `logs\reports\` for a GitHub issue. See [docs/BUG_REPORTS.md](docs/BUG_REPORTS.md); the
+service is in [server/13-sentinels-bug-reports](server/13-sentinels-bug-reports/README.md).
 
 **Port updates.** The launcher checks this repository's latest GitHub release once per start and, for a newer one,
 shows a banner; it installs only when you choose UPDATE NOW and RESTART TO UPDATE, and not while the game is running.

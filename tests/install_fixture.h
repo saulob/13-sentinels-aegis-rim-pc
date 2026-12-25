@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <exception>
@@ -28,6 +29,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -56,15 +58,45 @@ inline int checks = 0;
 inline int failures = 0;
 inline int skips = 0;
 
+inline std::vector<std::string> surroundings;
+
+// Names what a scope is about; it is printed only with a failure in it.
+class About {
+public:
+    explicit About(std::string what) { surroundings.push_back(std::move(what)); }
+    ~About() { surroundings.pop_back(); }
+    About(const About&) = delete;
+    About& operator=(const About&) = delete;
+};
+
 inline void Check(bool passed, int line, const std::string& what) {
     ++checks;
     if (!passed) {
         ++failures;
         std::printf("FAIL line %d: %s\n", line, what.c_str());
+        std::string where;
+        for (const std::string& outer : surroundings) {
+            where += (where.empty() ? "" : " > ") + outer;
+        }
+        if (!where.empty()) {
+            std::printf("  in %s\n", where.c_str());
+        }
         std::fflush(stdout);
     }
 }
 #define CHECK(condition) fixture::Check(static_cast<bool>(condition), __LINE__, #condition)
+
+// A check the rest of the scenario depends on: when it fails the scenario fails and stops there.
+struct Unprepared : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+inline void Require(bool passed, int line, const std::string& what) {
+    Check(passed, line, what);
+    if (!passed) {
+        throw Unprepared("line " + std::to_string(line));
+    }
+}
+#define REQUIRE(condition) fixture::Require(static_cast<bool>(condition), __LINE__, #condition)
 
 inline void Skip(const std::string& why) {
     ++skips;
@@ -80,8 +112,11 @@ struct Scenario {
 inline int RunScenarios(const char* program, std::span<const Scenario> scenarios) {
     for (const Scenario& scenario : scenarios) {
         const int checks_before = checks, failures_before = failures, skips_before = skips;
+        const About running(std::to_string(scenario.number) + " " + scenario.name);
         try {
             scenario.run();
+        } catch (const Unprepared& stop) {
+            std::printf("  the scenario stopped at %s: what it needs could not be prepared\n", stop.what());
         } catch (const std::exception& error) {
             Check(false, 0, std::string("exception: ") + error.what());
         }
@@ -97,6 +132,36 @@ inline int RunScenarios(const char* program, std::span<const Scenario> scenarios
     std::printf("%s: %d checks, %d failed\n", program, checks, failures);
     return failures ? 1 : 0;
 }
+
+// Sets an environment variable, or clears it, until the end of the scope.
+class Environment {
+public:
+    Environment(const char* name, const std::optional<std::string>& value) : name_(name) {
+        if (const char* old = std::getenv(name)) {
+            saved_ = old;
+        }
+        Set(value);
+    }
+    ~Environment() { Set(saved_); }
+    Environment(const Environment&) = delete;
+    Environment& operator=(const Environment&) = delete;
+
+private:
+    void Set(const std::optional<std::string>& value) {
+#ifdef _WIN32
+        _putenv_s(name_, value ? value->c_str() : "");
+#else
+        if (value) {
+            setenv(name_, value->c_str(), 1);
+        } else {
+            unsetenv(name_);
+        }
+#endif
+    }
+
+    const char* name_;
+    std::optional<std::string> saved_;
+};
 
 // ------------------------------------------------------------------ files ---
 
@@ -871,11 +936,42 @@ private:
     Snapshot user_;
 };
 
+// What the last followed installation was doing when it ended.
+struct InstallTrace {
+    std::string source, stage, files;
+    tsr::InstallStatus status = tsr::InstallStatus::kInstalled;
+    std::string detail;
+};
+inline InstallTrace last_install;
+
 inline bool Expect(const tsr::InstallResult& result, tsr::InstallStatus status) {
     if (result.status != status) {
         std::printf("status %d instead of %d: %s\n", static_cast<int>(result.status), static_cast<int>(status), result.detail.c_str());
+        std::printf("  expected \"%s\", received \"%s\"\n", tsr::DescribeInstall(status).title.c_str(), tsr::DescribeInstall(result).title.c_str());
+        if (result.status == last_install.status && result.detail == last_install.detail) {
+            std::printf("  source: %s\n  stage: %s\n%s", last_install.source.c_str(), last_install.stage.c_str(), last_install.files.c_str());
+        }
     }
     return result.status == status;
+}
+
+// The files every game needs, as the system finds them in `folder`.
+inline std::string StateOfFiles(const fs::path& folder) {
+    std::string text;
+    for (const std::string name : tsr::kSharedGameFiles) {
+        const fs::path file = Long(folder / tsr::PathFromUtf8(name));
+        std::error_code ec;
+        const uintmax_t size = fs::file_size(file, ec);
+        text += "  " + name + ": " + (ec ? "not found, system error " + std::to_string(ec.value()) : std::to_string(size) + " bytes") +
+                (std::ifstream(file, std::ios::binary) ? ", opens" : ", does not open");
+        if (ec) {
+            for (const auto& [other, contents] : ReadTree(folder)) {
+                text += other.substr(other.rfind('/') + 1) == name.substr(name.rfind('/') + 1) ? ", found as " + other : "";
+            }
+        }
+        text += "\n";
+    }
+    return text;
 }
 
 // ----------------------------------------------------------- links and faults ---

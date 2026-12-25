@@ -40,6 +40,7 @@
   .\tools\test.ps1 -Group UbuntuBuild -List
   .\tools\test.ps1 -Issue 7
   .\tools\test.ps1 -Issue 7 -Platform Linux
+  .\tools\test.ps1 -Issue 3,5
 #>
 [CmdletBinding()]
 param(
@@ -204,6 +205,8 @@ $steps = @(
     (Step 'Packages' 'identities of every region and build, real packages, installs, highest-version precedence, update removal, isolation, voice banks, boot images, prompt art export' 'tsr-game-profile-tests'),
     (Step 'Packages' 'installing from an extracted folder on made-up games: the nine builds, refusals, links, space, failures, rollback, recovery, untouched originals, and packages as before' 'tsr-folder-install-tests'),
     (Step 'Packages' 'executable identity: known, equivalent, foreign, unknown and damaged eboot.bin files through the installer, the readiness check, the loader, the hooks and the diagnostics' 'tsr-executable-identity-tests'),
+    (Step 'Packages' 'editions of one region told apart by VERSION: recognition, installs, saves and settings side by side, archives, languages' 'tsr-regional-edition-tests'),
+    (Step 'Packages' 'diagnosis of an unsupported version: what each feature finds without changing the game, and the report to preview, save or send' 'tsr-build-diagnosis-tests'),
     (Step 'Packages' 'parity gate: every region and build keeps identity, layering, languages, voices, Xbox icons, Exit Game labels and executable features; sites located on the real images without overlap' 'tsr-build-parity-tests'),
     (Step 'Packages' 'Windows and Linux parity: the nine builds'' shared feature contract, platform counterparts, Windows-only options, test lists, release names' 'tsr-platform-parity-tests'),
     (Step 'Packages' 'Xbox prompt art coverage (Python, on the entries the step above exported)' -Block { Invoke-PromptArt } -Name 'prompt-art'),
@@ -258,7 +261,9 @@ $steps = @(
 
 # The test programs that prove an issue's fix; one can belong to several issues.
 $issues = @(
+    [pscustomobject]@{ Number = 3; Title = 'support for the Asian edition CUSA18093'; Tests = @('tsr-regional-edition-tests', 'tsr-build-diagnosis-tests') }
     [pscustomobject]@{ Number = 4; Title = 'an unknown eboot.bin of CUSA19620 1.00'; Tests = @('tsr-executable-identity-tests') }
+    [pscustomobject]@{ Number = 5; Title = 'CUSA18093 VERSION 01.02 is refused'; Tests = @('tsr-regional-edition-tests', 'tsr-build-diagnosis-tests') }
     [pscustomobject]@{ Number = 7; Title = 'black thumbnails in the save menu'; Tests = @('tsr-save-thumbnail-tests', 'tsr-save-image-tests') }
     [pscustomobject]@{ Number = 12; Title = 'installing from an extracted game folder'; Tests = @('tsr-folder-install-tests', 'tsr-install-source-tests') }
 )

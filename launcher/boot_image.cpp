@@ -8,6 +8,7 @@
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <system_error>
 #include <unordered_map>
 #include <vector>
 
@@ -16,6 +17,7 @@
 #include "tsr_launcher.h"
 #include "game_files.h"
 #include "game_profile.h"
+#include "install_fs.h"
 #include "utf8.h"
 
 namespace tsr {
@@ -68,12 +70,12 @@ void Put64(Bytes& image, uint64_t offset, uint64_t value) {
     std::memcpy(image.data() + offset, &value, 8);
 }
 
-Bytes ReadFile(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        Fail("cannot read " + path.filename().string());
+Bytes ReadGameFile(const GameFileReader& read, const std::string& path) {
+    Bytes bytes;
+    if (!read(path, bytes)) {
+        Fail("cannot read " + path);
     }
-    return Bytes(std::istreambuf_iterator<char>(in), {});
+    return bytes;
 }
 
 std::string Base64(const uint8_t* data, size_t size) {
@@ -185,8 +187,8 @@ uint64_t Tag(const Module& module, uint64_t tag) {
 }
 
 // The module's dynamic data: imports, exports, relocations and library identities.
-Module ReadModule(const std::filesystem::path& path) {
-    const Bytes source = ReadFile(path);
+Module ReadModule(const GameFileReader& read, const std::string& path) {
+    const Bytes source = ReadGameFile(read, path);
     SelfImage self = ReadSelf(source);
     if (self.state != SelfState::kWhole) {
         Fail(self.problem);
@@ -280,9 +282,9 @@ Module ReadModule(const std::filesystem::path& path) {
             m.needed.push_back(string(value));
         }
     }
-    m.sha256 = Sha256Hex(path);
+    m.sha256 = Sha256Hex(source);
     if (m.sha256.empty()) {
-        Fail("cannot read " + path.filename().string());
+        Fail("SHA-256 failed");
     }
     return m;
 }
@@ -391,13 +393,13 @@ public:
         }
     }
 
-    void LinkModules(const std::filesystem::path& game, const Module& main) {
+    void LinkModules(const GameFileReader& read, const Module& main) {
         uint64_t base = (image.size() + 65535) & ~uint64_t(65535);
         fs_patched = PatchFsLoads(image, main.ph, 0);
         uint64_t tls_module = 2;
         for (const char* filename : kBundledModules) {
             const std::string file = filename;
-            const Module m = ReadModule(game / "sce_module" / file);
+            const Module m = ReadModule(read, "sce_module/" + file);
             std::vector<const ProgramHeader*> loads;
             uint64_t modsize = 0;
             for (const ProgramHeader& p : m.ph) {
@@ -625,20 +627,27 @@ void WriteFile(const std::filesystem::path& path, const void* data, size_t size)
     }
 }
 
-void Build(const std::filesystem::path& game, const std::filesystem::path& out) {
-    const Module main = ReadModule(game / "eboot.bin");
-    const bool init_env_ret = LibcInitEnvIsRet(ReadModule(game / "sce_module" / "libc.prx"));
+struct Linked {
+    Module main;
+    bool init_env_ret = false;
     ImageBuilder builder;
-    builder.MapEboot(main);
-    const uint64_t eboot_size = builder.image.size();
-    builder.LinkModules(game, main);
-
+    uint64_t eboot_size = 0;
     std::vector<std::string> names;
-    for (const Identity& identity : builder.imported) {
-        names.push_back(identity.Canonical());
-    }
     std::vector<std::array<uint64_t, 3>> bindings;
     std::vector<std::string> unresolved;
+};
+
+Linked Link(const GameFileReader& read) {
+    Linked linked;
+    linked.main = ReadModule(read, "eboot.bin");
+    linked.init_env_ret = LibcInitEnvIsRet(ReadModule(read, "sce_module/libc.prx"));
+    ImageBuilder& builder = linked.builder;
+    builder.MapEboot(linked.main);
+    linked.eboot_size = builder.image.size();
+    builder.LinkModules(read, linked.main);
+    for (const Identity& identity : builder.imported) {
+        linked.names.push_back(identity.Canonical());
+    }
     for (size_t index = 0; index < builder.imported.size(); ++index) {
         const Identity& identity = builder.imported[index];
         std::optional<Export> found;
@@ -651,11 +660,36 @@ void Build(const std::filesystem::path& game, const std::filesystem::path& out) 
             }
         }
         if (found) {
-            bindings.push_back({index, found->address, found->kind});
+            linked.bindings.push_back({index, found->address, found->kind});
         } else {
-            unresolved.push_back(names[index]);
+            linked.unresolved.push_back(linked.names[index]);
         }
     }
+    return linked;
+}
+
+GameFileReader FolderReader(const std::filesystem::path& game) {
+    return [game](const std::string& path, Bytes& bytes) {
+        // Windows takes '/' for a separator only in a path without the \\?\ prefix, which installed games are opened with.
+        const std::filesystem::path file = installfs::Extended(game / PathFromUtf8(path));
+        std::error_code ec;
+        const uintmax_t size = std::filesystem::file_size(file, ec);
+        if (ec) {
+            Fail("cannot read " + path + " (system error " + std::to_string(ec.value()) + ")");
+        }
+        std::ifstream in(file, std::ios::binary);
+        if (!in) {
+            return false;
+        }
+        bytes.assign(std::istreambuf_iterator<char>(in), {});
+        return bytes.size() == size;
+    };
+}
+
+void Build(const std::filesystem::path& game, const std::filesystem::path& out) {
+    const GameFileReader read = FolderReader(game);
+    const Linked linked = Link(read);
+    const auto& [main, init_env_ret, builder, eboot_size, names, bindings, unresolved] = linked;
 
     const ProgramHeader* main_tls = FindHeader(main, PT_TLS);
     const std::array<uint64_t, 4> tls_values =
@@ -669,7 +703,7 @@ void Build(const std::filesystem::path& game, const std::filesystem::path& out) 
 
     std::string sfo;
     {
-        const Bytes raw = ReadFile(game / "sce_sys" / "param.sfo");
+        const Bytes raw = ReadGameFile(read, "sce_sys/param.sfo");
         sfo.assign(raw.begin(), raw.end());
     }
     uint32_t params[4];
@@ -787,6 +821,36 @@ std::string BuildBootImage(const std::filesystem::path& game, const std::filesys
     } catch (const std::exception& error) {
         return std::string("unexpected error: ") + error.what();
     }
+}
+
+LinkedImage LinkGameImage(const GameFileReader& read) {
+    LinkedImage image;
+    const auto take = [&image](Linked linked) {
+        image.bytes = std::move(linked.builder.image);
+        image.segments = std::move(linked.builder.segments);
+        image.entry = linked.main.entry;
+        image.eboot_bytes = linked.eboot_size;
+        image.imports = std::move(linked.names);
+        image.unresolved = std::move(linked.unresolved);
+        image.relocations = linked.builder.relocs.size();
+    };
+    try {
+        take(Link(read));
+        return image;
+    } catch (const Failure& failure) {
+        image.error = failure.what();
+    } catch (const std::exception& error) {
+        image.error = std::string("unexpected error: ") + error.what();
+    }
+    try {
+        Linked alone;
+        alone.main = ReadModule(read, "eboot.bin");
+        alone.builder.MapEboot(alone.main);
+        alone.eboot_size = alone.builder.image.size();
+        take(std::move(alone));
+    } catch (const std::exception&) {
+    }
+    return image;
 }
 
 } // namespace tsr

@@ -2,15 +2,19 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <utility>
 
 #include <imgui.h>
 
 #include "localization/ui_text.h"
+#include "report_ui.h"
+#include "utf8.h"
 
 namespace tsr {
 namespace {
 
 constexpr InstallSource kSources[] = {InstallSource::kPackage, InstallSource::kFolder};
+constexpr float kReportHeight = 260.0f;
 
 // A menu at the button just drawn, as wide as the button and inside the window. Escape, B and a click elsewhere close it.
 std::optional<InstallRequest> SourceMenu(bool open, PackageKind kind) {
@@ -61,6 +65,48 @@ std::optional<InstallRequest> InstallUpdateButton(bool disabled, const std::func
     const bool clicked = ImGui::Button(Tr("Install update..."), ImVec2(-FLT_MIN, 0));
     ImGui::EndDisabled();
     return SourceMenu(clicked && allowed(), PackageKind::kUpdate);
+}
+
+void InstallFailureNotice::Show(InstallMessage message, std::shared_ptr<const IncidentPackage> report, std::filesystem::path reports_dir) {
+    Clear();
+    message_ = std::move(message);
+    report_ = std::move(report);
+    reports_dir_ = std::move(reports_dir);
+}
+
+bool InstallFailureNotice::Draw(trg::Ui& ui) {
+    if (message_.title.empty()) {
+        return false;
+    }
+    ui.Spacer(4);
+    WarningText(ui, message_.title.c_str());
+    ui.Help(message_.text.c_str());
+    bool bug_report = false;
+    if (report_) {
+        ui.Spacer(4);
+        if (ImGui::Button(Tr(opened_.empty() ? "View diagnostics" : "Close diagnostics"))) {
+            opened_ = opened_.empty() ? IncidentPreviewText(*report_) : std::string();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(Tr("Save report"))) {
+            saved_ = SaveIncidentReport(*report_, reports_dir_);
+            save_failed_ = saved_.empty();
+        }
+        ImGui::SameLine();
+        bug_report = ImGui::Button(Tr("Open Bug Report"));
+        ui.Help("The report is technical data about the selected game, without its files, your name or your folders. Nothing "
+                "is sent unless you confirm it on the Bug Report page.");
+        if (save_failed_) {
+            WarningText(ui, "The report could not be saved.");
+        } else if (!saved_.empty()) {
+            ui.Help((std::string(Tr("Saved in the logs folder, under reports: ")) + Utf8(saved_.filename())).c_str());
+        }
+        if (!opened_.empty()) {
+            ReadOnlyBox("##diagnostics", opened_, kReportHeight * ui.scale());
+        }
+    }
+    ui.Spacer(4);
+    return bug_report;
 }
 
 } // namespace tsr

@@ -207,6 +207,7 @@ InstallResult UnsupportedOrFailure(const GameCheck& check, const GameSource& sou
     if (report.recognized) {
         result.status = unsupported ? InstallStatus::kUnsupportedBuild : result.status;
         result.diagnostics = std::move(report.lines);
+        result.diagnosed = std::move(report.game);
     } else if (!report.rejection.empty()) {
         result.detail += "; " + report.rejection;
     }
@@ -531,9 +532,8 @@ std::optional<InstallResult> ReuseInstalledBuild(const GameRoots& roots, std::sp
     if (prepared.state != GameFileState::kValid || prepared.build != &build) {
         return std::nullopt;
     }
-    // Installing an installed build of another region switches to that region; its files are already in place.
-    if (const GameBuild* active = LastPreparedBuild(roots, builds);
-        active && std::string_view(active->title_id) != build.title_id) {
+    // Installing an installed build of another region or edition switches to it; its files are already in place.
+    if (const GameBuild* active = LastPreparedBuild(roots, builds); active && !SameEdition(*active, build)) {
         std::error_code ec;
         fs::last_write_time(installfs::Extended(target.app0 / kPreparedMarker), fs::file_time_type::clock::now(), ec);
     }
@@ -1234,16 +1234,16 @@ InstallMessage DescribeInstall(InstallStatus status) {
                 Tr("Install the matching game version before applying this update.")};
     case InstallStatus::kUnsupportedBuild:
         return {Tr("13 Sentinels: Aegis Rim version not supported yet"),
-                Tr("Diagnostic information was written to the latest log. Please share the latest log when reporting "
-                   "this version on GitHub.")};
+                Tr("Nothing was installed. A technical report of this version was made and written to the latest log. "
+                   "Sharing it, here or on GitHub, helps to add support; no game files are needed.")};
     case InstallStatus::kUnsafeFolder:
         return {Tr("This folder cannot be used"),
                 Tr("It contains links or special files. Select a folder that holds the game's own files.")};
     case InstallStatus::kUnknownExecutable:
         return {Tr("Executable not recognized"),
                 Tr("The folder is a supported version, but its eboot.bin is not one this port knows, so nothing was "
-                   "installed. Diagnostic information was written to the latest log. Please share the latest log when "
-                   "reporting it on GitHub.")};
+                   "installed. A technical report was made and written to the latest log. Please share the latest log, or "
+                   "just that report, when reporting it.")};
     case InstallStatus::kMixedFiles:
         return {Tr("Files of different versions"), Tr("The package mixes files of different versions of the game. Use another copy of it.")};
     case InstallStatus::kBusy:
@@ -1307,8 +1307,14 @@ InstallMessage DescribeInstall(const InstallResult& result) {
     if (result.status == InstallStatus::kUnsupportedBuild && result.source == InstallSource::kPackage && result.file == "eboot.bin") {
         message = {Tr("Executable not recognized"),
                    Tr("The package is a supported version, but its eboot.bin is not one this port knows, so nothing was "
-                      "installed. Diagnostic information was written to the latest log. Please share the latest log when "
-                      "reporting it on GitHub.")};
+                      "installed. A technical report was made and written to the latest log. Please share the latest log, "
+                      "or just that report, when reporting it.")};
+    }
+    if (result.status == InstallStatus::kUnsupportedBuild && result.diagnosed.edition) {
+        message.title = Tr("Known edition, not supported yet: ") + std::string(result.diagnosed.edition->label);
+        message.text = Tr("The port recognizes this edition, but its executable, game features and languages were never "
+                          "validated, so nothing was installed. A technical report was made and written to the latest log. "
+                          "Sharing it, here or on GitHub, is what is needed to validate it; no game files are.");
     }
     if (!result.mixed.empty()) {
         message.text = result.mixed + " " + message.text;

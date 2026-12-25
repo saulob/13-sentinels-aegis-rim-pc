@@ -27,8 +27,8 @@ static int refuse_sites(char *error, size_t size, const char *what, uint32_t off
     return 0;
 }
 
-int tsr_apply_resolution(unsigned char *image, uint64_t image_size, const TsrResolutionSite *sites, size_t count,
-                         const TsrResolution *resolution, char *error, size_t error_size) {
+int tsr_check_resolution(const unsigned char *image, uint64_t image_size, const TsrResolutionSite *sites, size_t count,
+                         char *error, size_t error_size) {
     size_t matching = 0;
     const TsrResolutionSite *first_bad = NULL;
     const char *first_what = NULL;
@@ -58,6 +58,12 @@ int tsr_apply_resolution(unsigned char *image, uint64_t image_size, const TsrRes
             if (a < b + sites[j].opcode_length + 4u && b < a + sites[i].opcode_length + 4u)
                 return fail(error, error_size, "overlapping sites", b);
         }
+    return 1;
+}
+
+int tsr_apply_resolution(unsigned char *image, uint64_t image_size, const TsrResolutionSite *sites, size_t count,
+                         const TsrResolution *resolution, char *error, size_t error_size) {
+    if (!tsr_check_resolution(image, image_size, sites, count, error, error_size)) return 0;
     for (size_t i = 0; i < count; ++i) {
         const uint32_t value = (uint32_t)(sites[i].height ? resolution->height : resolution->width);
         memcpy(image + sites[i].offset + sites[i].opcode_length, &value, 4);

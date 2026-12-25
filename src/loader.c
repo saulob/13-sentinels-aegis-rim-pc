@@ -566,7 +566,8 @@ int main(int argc, char **argv) {
     }
     char build_key[64]="", code_key[64]="";
     if (known_build) {
-        snprintf(build_key,sizeof(build_key),"%s-%s",game_build.title_id,game_build.version);
+        snprintf(build_key,sizeof(build_key),"%s-%s%s%s",game_build.title_id,game_build.version,
+                 *game_build.edition ? "-" : "",game_build.edition);
         snprintf(code_key,sizeof(code_key),"%s",game_build.code_key && *game_build.code_key ? game_build.code_key : build_key);
         printf("TSR: region %s, %s, executable code of %s\n",game_build.region,build_key,code_key);
     }

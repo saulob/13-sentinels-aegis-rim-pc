@@ -115,6 +115,16 @@ std::string Shown(const std::string& value) {
     return value.empty() ? "missing" : value;
 }
 
+std::string HexText(std::span<const uint8_t> bytes) {
+    static const char digits[] = "0123456789abcdef";
+    std::string hex;
+    for (const uint8_t byte : bytes) {
+        hex += digits[byte >> 4];
+        hex += digits[byte & 15];
+    }
+    return hex;
+}
+
 bool SameIdentity(const std::string& sfo, const PackageLayer& layer) {
     return SfoString(sfo, "APP_VER") == layer.app_ver && SfoString(sfo, "VERSION") == layer.sfo_version &&
            (SfoString(sfo, "CATEGORY") == "gp") == layer.update;
@@ -359,15 +369,12 @@ std::string Sha256Hex(const std::filesystem::path& file) {
         ok = stream.Update(block.data(), static_cast<size_t>(in.gcount()));
     }
     uint8_t digest[32];
-    std::string hex;
-    if (ok && in.eof() && stream.Finish(digest)) {
-        static const char digits[] = "0123456789abcdef";
-        for (const uint8_t byte : digest) {
-            hex += digits[byte >> 4];
-            hex += digits[byte & 15];
-        }
-    }
-    return hex;
+    return ok && in.eof() && stream.Finish(digest) ? HexText(digest) : std::string();
+}
+
+std::string Sha256Hex(std::span<const uint8_t> bytes) {
+    uint8_t digest[32];
+    return crypto::Sha256(bytes.data(), bytes.size(), digest) ? HexText(digest) : std::string();
 }
 
 std::string MixedFilesText(const GameCheck& check) {
@@ -412,8 +419,8 @@ const GameBuild* LastPreparedBuild(const GameRoots& roots, std::span<const GameB
         std::error_code ec;
         const auto installed = std::filesystem::last_write_time(installfs::Extended(app0 / kPreparedMarker), ec);
         const auto when = ec ? std::filesystem::file_time_type{} : installed;
-        if (!titles.empty() && std::string_view(titles.back().build->title_id) == build.title_id) {
-            // a later (higher-precedence) build of a title replaces an earlier one; order never goes backward
+        if (!titles.empty() && SameEdition(*titles.back().build, build)) {
+            // a later (higher-precedence) build of an edition replaces an earlier one; order never goes backward
             titles.back().build = &build;
             titles.back().installed = std::max(titles.back().installed, when);
         } else {
@@ -461,10 +468,6 @@ GamePaths ActiveBuildPaths(const GameRoots& roots, std::span<const GameBuild> bu
 
 GameRoots RootsOf(const GamePaths& paths) {
     return {paths.app0.parent_path(), paths.image_dir.parent_path()};
-}
-
-std::string BuildKey(const GameBuild& build) {
-    return std::string(build.title_id) + "-" + build.version;
 }
 
 PinnedBuild PinnedBuildOf(const GameRoots& roots, std::string_view key, std::span<const GameBuild> builds) {
@@ -522,6 +525,17 @@ GameCheck CheckSfoIdentity(const std::string& sfo, std::span<const GameBuild> bu
     return Result(GameFileState::kDifferentVersion, "param.sfo matches no supported build");
 }
 
+const RecognizedEdition* EditionOfSfo(const std::string& sfo) {
+    for (const RecognizedEdition& edition : RecognizedEditions()) {
+        if (SfoString(sfo, "TITLE_ID") == edition.title_id && SfoString(sfo, "CONTENT_ID") == edition.content_id &&
+            SfoString(sfo, "APP_VER") == edition.layer.app_ver && SfoString(sfo, "VERSION") == edition.layer.sfo_version &&
+            SfoString(sfo, "CATEGORY") == (edition.layer.update ? "gp" : "gd")) {
+            return &edition;
+        }
+    }
+    return nullptr;
+}
+
 GameCheck CheckPackageIdentity(const std::string& sfo, std::span<const GameBuild> builds) {
     const std::string title = SfoString(sfo, "TITLE_ID");
     const auto same_title = std::find_if(builds.begin(), builds.end(),
@@ -569,16 +583,21 @@ GameCheck CheckGameTree(const std::filesystem::path& app0, std::span<const GameB
     return CheckGameCode(app0, build, builds);
 }
 
+bool IsUpdateAlone(const std::string& sfo, const GameBuild& base, const std::function<bool(const char* name)>& present) {
+    return SfoString(sfo, "CATEGORY") == "gp" && !(base.regional_archive && present(base.regional_archive)) &&
+           std::none_of(base.extra_files.begin(), base.extra_files.end(), present);
+}
+
 bool HoldsUpdateOnly(const std::filesystem::path& app0, const GameBuild& build, std::span<const GameBuild> builds) {
     const GameBuild* base = BaseBuildOf(build, builds);
     std::string sfo;
-    if (!base || !ReadSmallFile(app0 / "sce_sys" / "param.sfo", sfo) || SfoString(sfo, "CATEGORY") != "gp") {
+    if (!base || !ReadSmallFile(app0 / "sce_sys" / "param.sfo", sfo)) {
         return false;
     }
-    std::error_code ec;
-    const auto present = [&](const char* name) { return std::filesystem::exists(installfs::Extended(app0 / name), ec); };
-    return !(base->regional_archive && present(base->regional_archive)) &&
-           std::none_of(base->extra_files.begin(), base->extra_files.end(), present);
+    return IsUpdateAlone(sfo, *base, [&](const char* name) {
+        std::error_code ec;
+        return std::filesystem::exists(installfs::Extended(app0 / name), ec);
+    });
 }
 
 GameCheck CheckUpdateTree(const std::filesystem::path& app0, std::span<const GameBuild> builds) {
@@ -702,6 +721,7 @@ extern "C" int tsr_game_build(const char* image_dir, TsrGameBuild* out) {
     out->title_id = build->title_id;
     out->version = build->version;
     out->code_key = build->code_build;
+    out->edition = build->edition;
     out->region = build->region;
     return 1;
 }

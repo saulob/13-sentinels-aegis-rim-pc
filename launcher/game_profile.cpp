@@ -237,6 +237,20 @@ constexpr GameBuild kGameBuilds[] = {
      .module_canonical_sha256 = kModuleIdentitiesAsia100},
 };
 
+// As its one report shows it (github issue 5).
+constexpr RecognizedEdition::File kAsia102Archives[] = {
+    {"ROBO_CN.CPK", 3860292400},      {"ROBO_KO.CPK", 1116175960},      {"ROBO_TW.CPK", 1124202072},
+    {"ROBO_PATCH2_CN.CPK", 615448008}, {"ROBO_PATCH2_KO.CPK", 3437120}, {"ROBO_PATCH2_TW.CPK", 5012016},
+};
+constexpr const char* kAsia102Modules[] = {"a8a1fe7c9fe728c54a188e96f6df09e639dd79bcee09c54700bca72dfe3c220d",
+                                           "70ad28f25c59f26e31f7d41c99623b6c3867a75a3c2cc0769344239aee86f5be",
+                                           "c4248504d66deefd698caf38edd0f884a2e05e5839795b22dadeb2b0108ea61d"};
+constexpr RecognizedEdition kRecognizedEditions[] = {
+    {.title_id = "CUSA18093", .content_id = kAsiaContent, .layer = {"01.00", "01.02", false},
+     .label = "CUSA18093 Asia, VERSION 01.02", .region = "Asia", .archives = kAsia102Archives, .eboot = {"eboot.bin", 14687079},
+     .eboot_sha256 = "4efe0907a8705486ad123c938729c775fa32ed3f4875a82f75b8b5672a8ea1d6", .modules = kAsia102Modules},
+};
+
 bool SameLayer(const PackageLayer& a, const PackageLayer& b) {
     return std::string_view(a.app_ver) == b.app_ver && std::string_view(a.sfo_version) == b.sfo_version && a.update == b.update;
 }
@@ -255,6 +269,18 @@ std::span<const GameBuild> SupportedBuilds() {
     return kGameBuilds;
 }
 
+std::span<const RecognizedEdition> RecognizedEditions() {
+    return kRecognizedEditions;
+}
+
+bool SameEdition(const GameBuild& a, const GameBuild& b) {
+    return std::string_view(a.title_id) == b.title_id && std::string_view(a.edition) == b.edition;
+}
+
+std::string BuildKey(const GameBuild& build) {
+    return std::string(build.title_id) + "-" + build.version + (build.edition[0] ? "-" : "") + build.edition;
+}
+
 const PackageLayer& FinishedLayer(const GameBuild& build) {
     return build.layers.back();
 }
@@ -269,7 +295,7 @@ const GameBuild* BaseBuildOf(const GameBuild& build, std::span<const GameBuild> 
         return nullptr;
     }
     for (const GameBuild& candidate : builds) {
-        if (std::string_view(candidate.title_id) == build.title_id && candidate.layers.size() == 1 &&
+        if (SameEdition(candidate, build) && candidate.layers.size() == 1 &&
             SameLayer(candidate.layers.front(), build.layers.front())) {
             return &candidate;
         }
@@ -338,7 +364,7 @@ bool IsBuildCanonical(const GameBuild& build, std::string_view canonical_sha256)
 }
 
 std::string CodeBuildKey(const GameBuild& build) {
-    return build.code_build[0] ? std::string(build.code_build) : std::string(build.title_id) + "-" + build.version;
+    return build.code_build[0] ? std::string(build.code_build) : BuildKey(build);
 }
 
 } // namespace tsr

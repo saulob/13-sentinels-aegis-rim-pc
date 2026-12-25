@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
@@ -65,7 +66,30 @@ struct GameBuild {
     const char* eboot_canonical_sha256 = "";
     std::span<const char* const> alternate_canonical_sha256 = {};
     std::span<const char* const> module_canonical_sha256 = {};
+    // Tells apart editions of a TITLE_ID that would otherwise have the same key, "v1.02" for example. It is part of the
+    // build's keys, and `folder` has to differ too. Empty for every title with one edition.
+    const char* edition = "";
 };
+
+// An edition of the game a player's report has shown to exist and of which no file could be verified. It is named and
+// diagnosed, never installed, and it is no GameBuild: what the report says of its files only tells whether other files
+// are the reported ones.
+struct RecognizedEdition {
+    struct File {
+        const char* name;
+        uint64_t size;
+    };
+    const char* title_id;
+    const char* content_id;
+    PackageLayer layer;
+    const char* label;
+    const char* region;
+    std::span<const File> archives;
+    File eboot;
+    const char* eboot_sha256;
+    std::span<const char* const> modules; // SHA-256 in kBundledModules order
+};
+std::span<const RecognizedEdition> RecognizedEditions();
 
 // The executable is one of the build's: its own eboot.bin or an alternate packaging of it.
 bool IsBuildExecutable(const GameBuild& build, std::string_view sha256);
@@ -88,6 +112,12 @@ std::string BuildMetadataText(const GameBuild& build);
 inline bool IsUpdateBuild(const GameBuild& build) {
     return build.layers.size() > 1;
 }
+
+// Builds of one edition replace each other: a base and its updates.
+bool SameEdition(const GameBuild& a, const GameBuild& b);
+
+// "CUSA19610-1.00": the title ID and profile version, and the edition when it has a name.
+std::string BuildKey(const GameBuild& build);
 
 // The build whose base package a build's update is laid over, or nullptr when the build has no update.
 const GameBuild* BaseBuildOf(const GameBuild& build, std::span<const GameBuild> builds = SupportedBuilds());

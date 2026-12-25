@@ -1,14 +1,16 @@
 # Bug reports
 
-The launcher's **Bug Report** page sends one privacy-filtered game log, with a description, to a small report service
-that only the developer reads. Nothing is sent until the player presses **Send report** and confirms. The service is a
-Cloudflare Worker of its own, in [server/13-sentinels-bug-reports](../server/13-sentinels-bug-reports/README.md); it
-shares nothing with any other project's service.
+The launcher's **Bug Report** page sends one privacy-filtered game log, or the technical report of an installation that was
+refused, with a description, to a small report service that only the developer reads. Nothing is sent until the player
+presses **Send report** and confirms. The service is a Cloudflare Worker of its own, in
+[server/13-sentinels-bug-reports](../server/13-sentinels-bug-reports/README.md); it shares nothing with any other
+project's service.
 
 ## What happens
 
 1. The player describes the problem (10 to 500 characters) and picks one of the five newest game logs. The most recent
-   gameplay session that has ended is chosen by default.
+   gameplay session that has ended is chosen by default. After a refused installation its technical report can be picked
+   instead (below), and is chosen already.
 2. **Preview** shows exactly what would be sent. **Send report** builds the same report, shows it in the preview and asks
    to confirm. Only the confirmation opens a connection.
 3. The launcher makes one outgoing HTTPS request, off the UI thread, with a short timeout. The service answers with a
@@ -35,21 +37,54 @@ Exactly the fields of the preview, and nothing else:
 | log_clipped | whether only the end of the log was kept |
 | log_text | the end of the chosen log after the privacy filter, at most 64 KiB |
 
+With the report of a refused installation the same fields hold: the selected game instead of the installed one, no
+renderer, GPU, driver or resolution, the name of the log that also has the block, and the report itself as log_text, from
+its start. No log is read for it.
+
 Not sent: saves, game files, screenshots, settings files, crash dumps, other logs. No report is sent for a crash by
 itself, and no log is sent without the player's confirmation.
 
-## Game files the port does not recognize
+## Versions of the game the port does not support
 
-When an installation is refused because of its `eboot.bin`, the launcher writes a block between `Unsupported 13 Sentinels:
-Aegis Rim build diagnostics begin` and `... end` to its log: TITLE, TITLE_ID, CONTENT_ID, APP_VER, VERSION, CATEGORY and
-region, whether a package or a folder was selected, the size, SHA-256 and canonical identity of `eboot.bin` and the three
-modules, what they were recognized as and why, the address, size and SHA-256 of each segment of an unrecognized file, and
-the names and sizes of the game's files.
+When an installation is refused because the game is another version, or because of its executable files, the launcher
+describes what was selected in a block between `Unsupported 13 Sentinels: Aegis Rim build diagnostics begin` and `...
+end`. The block is written to the launcher's log, and the Play page offers it as a report:
 
-The block holds no contents of the game's files and no folder of the player's; another line of the raw log names the
-folder that was selected, which the filtered copy of **Save report** hides. Writing it sends nothing: it leaves the PC
-only when the player attaches the log to an issue or confirms a report. The log is all that is needed: never ask a
-player for `eboot.bin`, a module or a package. [FIRST_BOOT.md](FIRST_BOOT.md#executable-identity) explains the results.
+| Button | Does |
+|---|---|
+| View diagnostics | shows the filtered report, the text the other two use |
+| Save report | writes it to `logs\reports\tsr_report_<date>_<time>.txt`; works offline |
+| Open Bug Report | opens the Bug Report page with this report chosen and a description filled in; nothing is sent by it |
+
+The report is always the one of the installation that was just refused: selecting another game removes it, and an earlier
+attempt or an old log never takes its place by itself. It holds:
+
+- `param.sfo`: TITLE, TITLE_ID, CONTENT_ID, APP_VER, VERSION, CATEGORY and region, and whether a package or a folder was
+  selected
+- `eboot.bin` and the three modules: size, SHA-256, canonical identity, what they were recognized as and why, and the
+  address, size and SHA-256 of each segment of an unrecognized one
+- the required files that are missing, and whether the update or its base game should have brought them; the names and sizes
+  of the game's files, and the `CPK` archives with their number of files
+- the feature diagnosis, one line per feature with a state (below), and a compatibility summary with the supported build
+  whose code is the most similar
+
+| State | Meaning |
+|---|---|
+| VERIFIED | the registered code or files of a supported build, accepted by the feature's own check |
+| MATCHED | everything the feature looks for was found exactly once in unknown code or files |
+| AMBIGUOUS | found more than once, or it cannot be told which one counts |
+| MISSING | something the feature looks for is not there |
+| UNSUPPORTED | found, but the feature's own check refuses it |
+| NOT CHECKED | there was nothing to check it in, or it belongs to the base game and only an update was selected |
+
+The diagnosis only reads: no patch is applied and no game code runs. MATCHED is a lead for the developer, never support:
+a version is supported only once it is in `launcher/game_profile.cpp`, after its files were examined and the game was
+played.
+
+The report holds no contents of the game's files and no folder of the player's. The raw log also names the folder that was
+selected, so the report is what a player should attach. It is all that is needed: never ask a player for `eboot.bin`, a
+module, an archive or a package. [FIRST_BOOT.md](FIRST_BOOT.md#executable-identity) explains the identities, and
+[a recognized edition](FIRST_BOOT.md#recognized-but-not-supported-cusa18093-version-0102) shows how such a report is used.
 
 ## Privacy
 
@@ -92,7 +127,8 @@ keeps the text and offers **Save report**; Play and the game are unaffected.
 
 `tools\test.ps1 -Group Launcher` builds and runs `tsr-bug-report-tests` (no window, no network: a stand-in transport and
 synthetic logs) and then the Worker's tests with Node's own runner on an in-memory database. The launcher test leaves the
-request its client builds, and the Worker test checks that the service accepts it.
+request its client builds, and the Worker test checks that the service accepts it. `tools\test.ps1 -Issue 3,5` runs the
+tests of the unsupported version reports, on Windows and Linux.
 
 ## Minimal production test
 

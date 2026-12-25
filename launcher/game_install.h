@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "build_diagnostics.h"
 #include "game_files.h"
 
 namespace tsr {
@@ -55,6 +56,7 @@ struct InstallResult {
     InstallSource source = InstallSource::kPackage;
     std::string detail; // for the log, not the UI
     std::vector<std::string> diagnostics; // an unsupported build or an unusable eboot.bin: the block for the log
+    DiagnosedGame diagnosed;              // the game the diagnostics describe
     std::string recognition; // what a package or folder was recognized as, for the log
     std::string file;        // the game file the message names
     std::string mixed;       // kMixedFiles: which file is from which build, for the player

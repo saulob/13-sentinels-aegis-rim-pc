@@ -146,7 +146,7 @@ void IncidentPage::Draw(trg::Ui& ui, const ReportFacts& facts) {
     CollectDelivery();
     my_reports_.Collect();
     const bool sending = delivery_ != nullptr;
-    if (CheckDraft(description_, !logs_.empty()) != problem_) problem_ = DraftProblem::kNone;
+    if (CheckDraft(description_, HasSource()) != problem_) problem_ = DraftProblem::kNone;
     KeepClearOfScrollbar(std::floor(trg::layout::kContentPadding * ui.scale()));
     AccentText(ui, kPrivacyHeadline);
     ui.Paragraph(kPrivacyNote);
@@ -163,7 +163,8 @@ void IncidentPage::Draw(trg::Ui& ui, const ReportFacts& facts) {
     }
     ui.Heading("1. Report the problem");
     DrawDescription(ui, sending);
-    ui.Heading("2. Choose one game log");
+    ui.Heading(attempt_ ? "2. Choose the installation report or one game log" : "2. Choose one game log");
+    if (attempt_) DrawAttempt(ui, sending);
     DrawLogs(ui, sending);
     ui.Heading("3. Preview what will be sent");
     DrawPreview(ui, facts, sending);
@@ -180,6 +181,27 @@ void IncidentPage::FindLogs() {
     selected_ = DefaultGameLog(logs_);
 }
 
+void IncidentPage::SetDescription(const std::string& text) {
+    const size_t bytes = std::min(text.size(), sizeof(description_) - 1);
+    std::memcpy(description_, text.data(), bytes);
+    description_[bytes] = '\0';
+}
+
+std::shared_ptr<const IncidentPackage> IncidentPage::SetAttempt(std::shared_ptr<const AttemptReport> attempt, const ReportFacts& facts) {
+    const bool untouched = !description_[0] || (attempt_ && description_ == AttemptDescription(*attempt_));
+    attempt_ = std::move(attempt);
+    attempt_selected_ = attempt_ != nullptr;
+    ForgetPreview();
+    result_.reset();
+    saved_report_.clear();
+    save_failed_ = false;
+    if (untouched) SetDescription(attempt_ ? AttemptDescription(*attempt_) : std::string());
+    if (!attempt_) return nullptr;
+    std::optional<IncidentPackage> package =
+        BuildAttemptPackage(AttemptDescription(*attempt_), *attempt_, facts, GatherPrivateFacts(places_.install_folders));
+    return package ? std::make_shared<const IncidentPackage>(std::move(*package)) : nullptr;
+}
+
 void IncidentPage::ForgetPreview() {
     previewed_.reset();
     preview_text_.clear();
@@ -187,7 +209,7 @@ void IncidentPage::ForgetPreview() {
 }
 
 bool IncidentPage::AcceptDraft() {
-    problem_ = CheckDraft(description_, !logs_.empty());
+    problem_ = CheckDraft(description_, HasSource());
     problem_time_ = ImGui::GetTime();
     bring_problem_into_view_ = problem_ != DraftProblem::kNone;
     return problem_ == DraftProblem::kNone;
@@ -199,8 +221,10 @@ void IncidentPage::CollectDelivery() {
     if (result_->outcome == ReportOutcome::kSent) {
         Log("Bug report: sent as " + result_->ticket);
         sent_report_remembered_ = my_reports_.Remember(*delivery_->package, *result_);
-        description_[0] = '\0';
-        ForgetPreview();
+        if (previewed_ == delivery_->package) {
+            description_[0] = '\0';
+            ForgetPreview();
+        }
     } else {
         Log(std::string("Bug report: not sent (") + OutcomeTitle(result_->outcome) + ")");
     }
@@ -211,7 +235,9 @@ void IncidentPage::CollectDelivery() {
 std::shared_ptr<const IncidentPackage> IncidentPage::BuildPackage(const ReportFacts& facts) {
     log_failed_ = false;
     const PrivateFacts private_facts = GatherPrivateFacts(places_.install_folders);
-    std::optional<IncidentPackage> package = BuildIncidentPackage(description_, logs_[selected_], facts, private_facts);
+    std::optional<IncidentPackage> package = attempt_selected_
+                                                 ? BuildAttemptPackage(description_, *attempt_, facts, private_facts)
+                                                 : BuildIncidentPackage(description_, logs_[selected_], facts, private_facts);
     if (!package) {
         log_failed_ = true;
         bring_problem_into_view_ = true;
@@ -292,8 +318,25 @@ void IncidentPage::DrawDescription(trg::Ui& ui, bool sending) {
     ui.Help("What were you doing, what went wrong, and does it happen every time?");
 }
 
+void IncidentPage::DrawAttempt(trg::Ui& ui, bool sending) {
+    ui.RowLeft("The installation that was just refused", attempt_->game.c_str());
+    ImGui::PushFont(nullptr, trg::layout::kTextHelp);
+    AccentText(ui, "Technical report \xC2\xB7 no log and no game files");
+    ImGui::PopFont();
+    ui.RowControl();
+    ImGui::BeginDisabled(sending);
+    ImGui::AlignTextToFramePadding();
+    if (ImGui::RadioButton(Tr("Use this report"), attempt_selected_) && !attempt_selected_) {
+        attempt_selected_ = true;
+        ForgetPreview();
+    }
+    ImGui::EndDisabled();
+    ui.EndRows();
+}
+
 void IncidentPage::DrawLogs(trg::Ui& ui, bool sending) {
     if (logs_.empty()) {
+        if (attempt_) return;
         ui.Paragraph("No game log is available yet, so a report cannot be made. Start the game once and try again. With "
                      "Detailed logging off on the About page, only sessions that crashed keep a log.");
         if (problem_ == DraftProblem::kNoLog) {
@@ -311,8 +354,10 @@ void IncidentPage::DrawLogs(trg::Ui& ui, bool sending) {
         ImGui::PushID(int(i));
         ImGui::BeginDisabled(sending);
         ImGui::AlignTextToFramePadding();
-        if (ImGui::RadioButton(Tr("Use this log"), selected_ == i) && selected_ != i) {
+        const bool selected = !attempt_selected_ && selected_ == i;
+        if (ImGui::RadioButton(Tr("Use this log"), selected) && !selected) {
             selected_ = i;
+            attempt_selected_ = false;
             ForgetPreview();
         }
         ImGui::EndDisabled();
@@ -323,6 +368,7 @@ void IncidentPage::DrawLogs(trg::Ui& ui, bool sending) {
         if (std::exchange(bring_problem_into_view_, false)) ImGui::SetScrollHereY();
         WarningText(ui, "That log could not be read. Choose another one and try again.");
     }
+    if (attempt_selected_) return;
     const GameLog& log = logs_[selected_];
     if (DrawLogFacts(ui, log)) trg::OpenUrl(Utf8(log.path));
 }
@@ -372,7 +418,7 @@ void IncidentPage::DrawConfirmation(trg::Ui& ui) {
     ImGui::PopFont();
     ImGui::PushTextWrapPos(kConfirmWidth * scale);
     ImGui::TextUnformatted(Tr("The preview shows exactly what is sent: your description, your system details and the selected "
-                              "log after the privacy filter. Nothing else leaves this PC."));
+                              "log or report after the privacy filter. Nothing else leaves this PC."));
     ImGui::PopTextWrapPos();
     ImGui::Dummy(ImVec2(kConfirmWidth * scale, 6 * scale));
     if (ui.AccentButton("Send report", ImVec2(kConfirmButtonWidth * scale, 0))) {

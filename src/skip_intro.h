@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "code_survey.h"
 #include "guest_hook.h"
 
 #ifdef __cplusplus
@@ -27,6 +28,9 @@ SkipIntroLocate skip_intro_locate(const uint8_t *image, uint64_t size, const cha
  * another offset, or the poll call or function differing. */
 SkipIntroLocate skip_intro_locate_why(const uint8_t *image, uint64_t size, const char *build, uint32_t *site, char *why,
                                       size_t why_size);
+
+/* Looks for the scene code of every known form and checks the poll it calls. */
+void skip_intro_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey);
 
 size_t skip_intro_stub_bytes(void);
 

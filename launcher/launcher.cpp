@@ -41,6 +41,7 @@
 #include "header_art.h"
 #include "host.h"
 #include "incident_page.h"
+#include "install_report.h"
 #include "install_source.h"
 #include "launcher_quit.h"
 #include "localization/ui_text.h"
@@ -727,13 +728,8 @@ private:
                                    : mixed_files_.empty() ? StatusDetail(files_)
                                                           : mixed_files_ + Tr(" Install the game again.");
         ui.StatusCard(ready ? trg::Status::kReady : trg::Status::kAttention, title.c_str(), detail.c_str());
-        if (!install_failure_.empty()) {
-            ui.Spacer(4);
-            ImGui::PushStyleColor(ImGuiCol_Text, ui.theme().warn_dot);
-            ImGui::TextUnformatted(Tr(install_failure_.c_str()));
-            ImGui::PopStyleColor();
-            ui.Help(install_failure_text_.c_str());
-            ui.Spacer(4);
+        if (install_failure_.Draw(ui)) {
+            launcher_->GoToPage(launcher_->FindPage(PageName(PageId::kBugReport)));
         }
         ui.Row("Game files");
         if (!ui.TaskProgress(install_)) {
@@ -850,8 +846,8 @@ private:
         if (picked.empty() || BuildPinned()) {
             return;
         }
-        install_failure_.clear();
-        install_failure_text_.clear();
+        install_failure_.Clear();
+        incident_page_->SetAttempt(nullptr, CurrentReportFacts());
         outcome_ = std::make_shared<InstallResult>();
         InstallHooks hooks;
         hooks.replace_active = files_ == GameFileState::kValid;
@@ -913,9 +909,11 @@ private:
             std::printf("%s\n", line.c_str());
         }
         Log("game install failed: %s (%s)", message.title.c_str(), outcome->detail.c_str());
-        install_failure_ = message.title;
-        install_failure_text_ = message.text;
-        launcher_->SetStatus(Tr("Install failed: ") + install_failure_, 8.0);
+        const IncidentPage::Places places = IncidentPlaces();
+        install_failure_.Show(message,
+                              incident_page_->SetAttempt(ReportOfAttempt(*outcome, Utf8(places.running_log.filename())), CurrentReportFacts()),
+                              places.logs_dir / "reports");
+        launcher_->SetStatus(Tr("Install failed: ") + message.title, 8.0);
     }
 
     const Display* SelectedDisplay() const { return DisplayForSetting(displays_, settings_.GetInt(kMonitorKey, 1)); }
@@ -1453,8 +1451,7 @@ private:
     trg::Task refresh_;
     PackageBrowser browser_;
     std::vector<const GameBuild*> installed_builds_;
-    std::string install_failure_;
-    std::string install_failure_text_;
+    InstallFailureNotice install_failure_;
     bool skip_finish_save_ = false;
     bool game_process_started_ = false;
 };

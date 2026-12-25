@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "code_survey.h"
 #include "guest_hook.h"
 #include "isa_emulate.h"
 
@@ -48,6 +49,13 @@ const char *lzcnt_compat_status_text(LzcntCompatStatus status);
 
 /* Whether the host needs the rewrite. */
 int lzcnt_compat_needed(IsaHostFeatures host);
+
+/* Checks the image against the known build of its size and entry without writing: LZCNT_COMPAT_OK when its sites are the
+ * known ones. `build` gets that build. */
+LzcntCompatStatus lzcnt_compat_check(const uint8_t *image, uint64_t size, uint64_t entry, const LzcntBuild **build);
+
+/* Counts the LZCNT instructions in the `code` ranges and compares them, in order, with every known build's. */
+void lzcnt_compat_survey(const uint8_t *image, uint64_t size, const CodeRange *code, size_t code_count, CodeSurvey *survey);
 
 /* Bytes of stub area the rewrite of any known build needs. */
 size_t lzcnt_compat_stub_bytes(void);

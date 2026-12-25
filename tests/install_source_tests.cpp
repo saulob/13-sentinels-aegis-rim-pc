@@ -16,12 +16,10 @@
 #include <shobjidl.h>
 #endif
 
-#include <imgui.h>
-#include <imgui_internal.h>
-
 #include "file_browser.h"
 #include "folder_dialog.h"
 #include "game_install_ui.h"
+#include "headless_ui.h"
 #include "install_source.h"
 #include "launcher_quit.h"
 #include "package_browser.h"
@@ -45,35 +43,6 @@ ImGuiKey Down(Input input) { return input == Input::kController ? ImGuiKey_Gamep
 ImGuiKey Right(Input input) { return input == Input::kController ? ImGuiKey_GamepadDpadRight : ImGuiKey_RightArrow; }
 ImGuiKey Up(Input input) { return input == Input::kController ? ImGuiKey_GamepadDpadUp : ImGuiKey_UpArrow; }
 
-class Environment {
-public:
-    Environment(const char* name, const std::optional<std::string>& value) : name_(name) {
-        if (const char* old = std::getenv(name)) {
-            saved_ = old;
-        }
-        Set(value);
-    }
-    ~Environment() { Set(saved_); }
-    Environment(const Environment&) = delete;
-    Environment& operator=(const Environment&) = delete;
-
-private:
-    void Set(const std::optional<std::string>& value) {
-#ifdef _WIN32
-        _putenv_s(name_, value ? value->c_str() : "");
-#else
-        if (value) {
-            setenv(name_, value->c_str(), 1);
-        } else {
-            unsetenv(name_);
-        }
-#endif
-    }
-
-    const char* name_;
-    std::optional<std::string> saved_;
-};
-
 // A button of the page as it was last drawn. `named` is the ID its expected label gives.
 struct Control {
     ImGuiID id = 0, named = 0;
@@ -85,14 +54,7 @@ struct Control {
 class TestLauncher {
 public:
     explicit TestLauncher(bool game_ready = false, float scale = 1.0f, ImVec2 logical_size = {1280, 720})
-        : ready(game_ready), scale_(scale), context_(ImGui::CreateContext()) {
-        ImGuiIO& io = ImGui::GetIO();
-        io.IniFilename = nullptr;
-        io.LogFilename = nullptr;
-        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_HasGamepad;
-        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
-        io.DisplaySize = ImVec2(logical_size.x * scale, logical_size.y * scale);
-        ImGui::GetStyle().FontScaleDpi = scale;
+        : ready(game_ready), scale_(scale), ui_(logical_size, scale) {
         fonts_ = trg::LoadSystemFonts(trg::layout::kTextBody);
 
         trg::LauncherConfig config;
@@ -107,33 +69,16 @@ public:
         launcher_ = std::make_unique<trg::Launcher>(std::move(config));
         Frames(3);
     }
-    ~TestLauncher() {
-        launcher_.reset();
-        for (ImTextureData* texture : ImGui::GetPlatformIO().Textures) {
-            texture->SetTexID(ImTextureID_Invalid);
-            texture->SetStatus(ImTextureStatus_Destroyed);
-        }
-        ImGui::DestroyContext(context_);
-    }
-    TestLauncher(const TestLauncher&) = delete;
-    TestLauncher& operator=(const TestLauncher&) = delete;
-
     void Frames(int count = 1) {
         for (int i = 0; i < count; ++i) {
-            ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
-            ImGui::NewFrame();
-            const trg::Result result = launcher_->Frame();
-            if (std::optional<fs::path> path = browser.Draw(fonts_.regular, fonts_.size, theme)) {
-                picked = std::move(path);
-            }
-            plays += result == trg::Result::kPlay;
-            quits += result == trg::Result::kQuit && LauncherQuitAllowed(ImGui::IsKeyPressed(ImGuiKey_Escape, false));
-            ImGui::Render();
-            for (ImTextureData* texture : ImGui::GetPlatformIO().Textures) {
-                const bool destroy = texture->Status == ImTextureStatus_WantDestroy;
-                texture->SetTexID(destroy ? ImTextureID_Invalid : ImTextureID(1));
-                texture->SetStatus(destroy ? ImTextureStatus_Destroyed : ImTextureStatus_OK);
-            }
+            ui_.Frame([this] {
+                const trg::Result result = launcher_->Frame();
+                if (std::optional<fs::path> path = browser.Draw(fonts_.regular, fonts_.size, theme)) {
+                    picked = std::move(path);
+                }
+                plays += result == trg::Result::kPlay;
+                quits += result == trg::Result::kQuit && LauncherQuitAllowed(ImGui::IsKeyPressed(ImGuiKey_Escape, false));
+            });
         }
     }
 
@@ -156,7 +101,7 @@ public:
         Frames(2);
     }
 
-    ImGuiID Focused() const { return context_->NavId; }
+    ImGuiID Focused() const { return ui_.context().NavId; }
     const Control& ButtonOf(PackageKind kind) const { return kind == kUpdate ? update_ : game_; }
 
     void FocusOn(PackageKind kind) {
@@ -173,10 +118,7 @@ public:
         }
     }
 
-    ImGuiWindow* Popup() const {
-        const ImVector<ImGuiPopupData>& open = context_->OpenPopupStack;
-        return open.Size == 1 ? open[0].Window : nullptr;
-    }
+    ImGuiWindow* Popup() const { return ui_.Popup(); }
     ImGuiWindow& Opened() const {
         ImGuiWindow* window = Popup();
         if (!window) {
@@ -185,10 +127,8 @@ public:
         return *window;
     }
     ImGuiWindow& Child(std::string_view name) const {
-        for (ImGuiWindow* window : context_->Windows) {
-            if (window->Active && std::string_view(window->Name).find(name) != std::string_view::npos) {
-                return *window;
-            }
+        if (ImGuiWindow* window = ui_.Window(name)) {
+            return *window;
         }
         throw std::runtime_error("no window " + std::string(name));
     }
@@ -204,7 +144,7 @@ public:
             const float part = static_cast<float>(i) / static_cast<float>(steps);
             const ImVec2 at(from.x + (to.x - from.x) * part, from.y + (to.y - from.y) * part);
             MoveMouse(at);
-            if (context_->HoveredId == id) {
+            if (ui_.context().HoveredId == id) {
                 found = ImRect(found ? found->Min : at, at);
             }
         }
@@ -387,7 +327,7 @@ private:
     }
 
     float scale_;
-    ImGuiContext* context_;
+    HeadlessUi ui_;
     trg::MemorySettings settings_;
     trg::Fonts fonts_;
     std::unique_ptr<trg::Launcher> launcher_;

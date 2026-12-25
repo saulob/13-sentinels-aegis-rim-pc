@@ -20,6 +20,10 @@ the `.CPK` archives. It holds a base game, an update alone, or a base game with 
 Its files are copied, so it can be moved or deleted once the installation is complete
 ([README](../README.md#installing-from-an-extracted-folder)). See also `packaging/README-linux.txt`.
 
+A version that is not supported is refused with a technical report, as on Windows: **View diagnostics**, **Save report**
+(into `logs/reports/`) and **Open Bug Report** on the Play page. That report is all that is needed, never the game's files
+([README](../README.md#not-supported-yet-and-executable-not-recognized)).
+
 | Data | Where |
 | --- | --- |
 | `game/` (installed builds, boot images), `user/` (`tsr.ini`, saves, trophies, Trophy Key, shader cache, `bug_reports.json`), `logs/` | next to the AppImage file (`$APPIMAGE`) |
@@ -49,7 +53,7 @@ pins change.
 | Command | Result |
 | --- | --- |
 | `tools/build.sh` | fetches `gpu/deps.txt`, builds FFmpeg once, builds `build/cmake/linux/bin/13_sentinels_aegis_rim` |
-| `tools/build.sh --test` | also builds and runs the 28 headless Linux tests (`TSR_TEST_IMAGES`: the real boot images of the nine builds) |
+| `tools/build.sh --test` | also builds and runs the 30 headless Linux tests (`TSR_TEST_IMAGES`: the real boot images of the nine builds) |
 | `tools/test-linux.sh TEST...` | brings a Linux mirror of the checkout up to date and builds and runs only those tests there |
 | `tools/package-linux.sh` | `dist/13SentinelsAegisRimPC-v<version>-x86_64.AppImage` and `.sha256`; debug symbols in `dist/<name>-symbols/` |
 | `tools/package-linux.sh --self-test` | runs every release check on fixtures that must pass and fixtures that must fail |
@@ -87,7 +91,7 @@ downloads are kept under `build/`.
 ### Tests of one issue
 
 `tools\test.ps1 -Issue 7` builds and runs only the test programs listed for that issue in `tools\test.ps1` (`$issues`),
-on Windows and in `UbuntuBuild`; `-Issue 3,7` takes several, `-Platform Windows|Linux|All` limits the platforms and
+on Windows and in `UbuntuBuild`; `-Issue 3,5` takes several, `-Platform Windows|Linux|All` limits the platforms and
 `-List` only names the programs. The game is not built. The last line on the terminal is the path of the run's
 `validation.log`, which alone holds everything needed to look into a failure (below). Exit codes: 0 every test passed on
 every platform asked for, 1 a test or its build failed, 3 a platform could not be tested (for example without

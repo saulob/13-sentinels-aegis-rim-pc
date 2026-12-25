@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "code_survey.h"
 #include "guest_hook.h"
 #include "tsrgpu.h"
 
@@ -23,6 +24,9 @@ typedef enum {
  * verified ones; on a mismatch `why` names the check that failed. */
 CaptureReadbackLocate capture_readback_locate(const uint8_t *image, uint64_t size, const char *build, uint32_t *site,
                                               char *why, size_t why_size);
+
+/* Looks for the detiler by its code: the one that code elsewhere calls, which only the thumbnail encoder does. */
+void capture_readback_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey);
 
 /* Brings the surface's pixels to guest memory; 1 when it did. */
 typedef int (*CaptureReadbackHandler)(const TsrGpuSurface *surface);

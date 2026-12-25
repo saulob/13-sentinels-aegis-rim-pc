@@ -32,10 +32,11 @@ target_link_libraries(tsr_imgui_sdl PUBLIC SDL3::SDL3)
 # Game files (check, PKG unpacking, install, boot image), the trophies (src/trophies), the settings file and the Display
 # options: no window needed (tests link only this).
 find_package(ZLIB REQUIRED)
-add_library(tsr_launcher_core STATIC boot_image.cpp build_diagnostics.cpp controller_prompts.cpp cpk_patch.cpp language_support.cpp
+add_library(tsr_launcher_core STATIC boot_image.cpp build_diagnostics.cpp build_survey.cpp controller_prompts.cpp cpk_patch.cpp
+    language_support.cpp
     executable_identity.cpp file_browser.cpp folder_dialog.cpp game_files.cpp game_install.cpp
     game_process.cpp game_profile.cpp header_art.cpp http_post.cpp incident_client.cpp incident_report.cpp install_fs.cpp
-    install_lock.cpp install_source.cpp json_lite.cpp
+    install_lock.cpp install_report.cpp install_source.cpp json_lite.cpp
     log_scrubber.cpp options.cpp page_icons.cpp paths.cpp pkg_extract.cpp report_history.cpp resolution.c settings.cpp
     trophy_content.cpp
     ${PROJECT_SOURCE_DIR}/src/trophies/trophy_data.cpp ${PROJECT_SOURCE_DIR}/src/trophies/trophy_key.cpp
@@ -44,7 +45,7 @@ add_library(tsr_launcher_core STATIC boot_image.cpp build_diagnostics.cpp contro
     ${PROJECT_SOURCE_DIR}/src/trophies/trophy_view.cpp ${PROJECT_SOURCE_DIR}/src/trophies/trp_archive.cpp)
 target_include_directories(tsr_launcher_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(tsr_launcher_core PRIVATE TSR_PORT_VERSION="${PROJECT_VERSION}")
-target_link_libraries(tsr_launcher_core PUBLIC trg_core SDL3::SDL3 tsr_keys tsr_startup_phase PRIVATE ZLIB::ZLIB)
+target_link_libraries(tsr_launcher_core PUBLIC trg_core SDL3::SDL3 tsr_keys tsr_startup_phase PRIVATE tsr_hooks ZLIB::ZLIB)
 # Hashes and ciphers, and the Bug Report's HTTPS: CNG and WinHTTP on Windows, OpenSSL elsewhere.
 if (WIN32)
     target_sources(tsr_launcher_core PRIVATE crypto_win.cpp)
@@ -176,7 +177,12 @@ add_executable(tsr-folder-install-tests EXCLUDE_FROM_ALL ../tests/folder_install
 target_link_libraries(tsr-folder-install-tests PRIVATE tsr_launcher_core)
 add_executable(tsr-install-source-tests EXCLUDE_FROM_ALL ../tests/install_source_tests.cpp game_install_ui.cpp package_browser.cpp)
 target_link_libraries(tsr-install-source-tests PRIVATE tsr_launcher_core trg_launcher_headless)
-foreach(test tsr-folder-install-tests tsr-install-source-tests)
+# The diagnosis of a version the port does not support, up to the page that offers its report.
+add_executable(tsr-build-diagnosis-tests EXCLUDE_FROM_ALL ../tests/build_diagnosis_tests.cpp game_install_ui.cpp incident_page.cpp
+    my_reports_page.cpp)
+target_link_libraries(tsr-build-diagnosis-tests PRIVATE tsr_launcher_core trg_launcher_headless)
+target_include_directories(tsr-build-diagnosis-tests PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
+foreach(test tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnosis-tests)
     target_compile_definitions(${test} PRIVATE TSR_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     set_target_properties(${test} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     target_compile_options(${test} PRIVATE -Wall -Wextra)

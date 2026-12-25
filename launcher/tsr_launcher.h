@@ -109,6 +109,7 @@ typedef struct {
     const char *title_id;
     const char *version;         /* the build's profile version: with title_id, the build key */
     const char *code_key;        /* the build key whose executable code it runs; empty: its own */
+    const char *edition;         /* the last part of its build key; empty for a title's only edition */
     const char *region;
 } TsrGameBuild;
 

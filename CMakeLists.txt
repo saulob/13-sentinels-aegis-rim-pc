@@ -118,6 +118,10 @@ set(TSR_EXIT_GAME_LABELS ${CMAKE_SOURCE_DIR}/assets/exit_game/title-labels.bin)
 set_source_files_properties(src/exit_game_data.c PROPERTIES
     COMPILE_DEFINITIONS "TSR_EXIT_GAME_LABELS_PATH=\"${TSR_EXIT_GAME_LABELS}\""
     OBJECT_DEPENDS "${TSR_EXIT_GAME_LABELS}")
+# The same locators and validators for the launcher's read-only diagnosis of a build it does not know.
+add_library(tsr_hooks STATIC ${TSR_HOOK_SOURCES} src/lzcnt_compat.c)
+target_include_directories(tsr_hooks PRIVATE src)
+target_compile_options(tsr_hooks PRIVATE -Wall -Wextra -Werror)
 set(TSR_GAME_SOURCES src/loader.c src/isa_emulate.c src/lzcnt_compat.c ${TSR_PLATFORM_SOURCES} ${TSR_RUNTIME_SOURCES}
     ${TSR_HOOK_SOURCES})
 if (WIN32)
@@ -235,6 +239,8 @@ target_link_libraries(tsr-build-parity-tests PRIVATE tsr_launcher_core)
 tsr_add_test(tsr-executable-identity-tests tests/executable_identity_tests.cpp ${TSR_HOOK_SOURCES} src/lzcnt_compat.c
     src/isa_emulate.c)
 target_link_libraries(tsr-executable-identity-tests PRIVATE tsr_launcher_core)
+tsr_add_test(tsr-regional-edition-tests tests/regional_edition_tests.cpp)
+target_link_libraries(tsr-regional-edition-tests PRIVATE tsr_launcher_core)
 # Windows and Linux offer the same features: the shared feature contract of the nine builds and the platform matrix.
 tsr_add_test(tsr-platform-parity-tests tests/platform_parity_tests.cpp ${TSR_HOOK_SOURCES} src/lzcnt_compat.c src/isa_emulate.c
     launcher/update_config.cpp launcher/updater/update_platform.cpp launcher/updater/update_paths.cpp

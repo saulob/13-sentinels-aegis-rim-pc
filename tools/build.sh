@@ -49,6 +49,8 @@ linux_tests=(
     tsr-game-profile-tests
     tsr-folder-install-tests
     tsr-executable-identity-tests
+    tsr-regional-edition-tests
+    tsr-build-diagnosis-tests
     tsr-build-parity-tests
     tsr-platform-parity-tests
     tsr-launcher-tests

@@ -24,6 +24,7 @@ namespace {
 
 constexpr std::string_view kLogPrefix = "13_sentinels_aegis_rim_";
 constexpr std::string_view kLogSuffix = ".log";
+constexpr char kNoLogName[] = "13_sentinels_aegis_rim_000.log"; // the service asks for a name even when no log was opened
 constexpr size_t kFewestLogDigits = 3, kMostLogDigits = 10;
 constexpr size_t kLogsLookedAt = 200;
 constexpr size_t kMostMetadataCharacters = 64, kMostDetailCharacters = 96;
@@ -216,6 +217,34 @@ std::string_view Between(std::string_view text, std::string_view from, std::stri
     return text.substr(0, end);
 }
 
+// nullopt when the description, once filtered, is too short.
+std::optional<IncidentPackage> MakePackage(std::string_view description, const ReportFacts& facts, const LogDiagnostics& graphics,
+                                           const std::string& log_name, bool clipped, std::string text, const PrivateFacts& private_facts) {
+    std::string summary = ScrubText(TrimmedDescription(description), private_facts);
+    summary.resize(BytesOfCharacters(summary, kMostDescriptionCharacters));
+    summary = TrimmedDescription(summary);
+    if (CountCharacters(summary) < kFewestDescriptionCharacters) return std::nullopt;
+
+    std::string values[] = {std::move(summary),
+                            Clamped(facts.launcher_version, kMostMetadataCharacters),
+                            Clamped(facts.game_build, kMostMetadataCharacters),
+                            IsGameVersion(facts.game_version) ? facts.game_version : std::string(),
+                            IsTitleId(facts.cusa) ? facts.cusa : std::string(),
+                            IsSha256(facts.eboot_sha256) ? facts.eboot_sha256 : std::string(),
+                            Clamped(facts.operating_system, kMostMetadataCharacters),
+                            Clamped(graphics.renderer, kMostMetadataCharacters),
+                            Clamped(graphics.gpu, kMostDetailCharacters),
+                            Clamped(graphics.driver, kMostDetailCharacters),
+                            Clamped(graphics.render_resolution, kMostMetadataCharacters),
+                            log_name,
+                            clipped ? "yes" : "no",
+                            std::move(text)};
+    static_assert(std::size(values) == std::size(kFieldNames), "one value per field");
+    IncidentPackage package;
+    for (size_t i = 0; i < std::size(kFieldNames); ++i) package.fields.push_back({kFieldNames[i].key, kFieldNames[i].label, std::move(values[i])});
+    return package;
+}
+
 } // namespace
 
 LogDiagnostics ReadLogDiagnostics(std::string_view log_start) {
@@ -359,6 +388,17 @@ std::string LastBytes(std::string_view text, size_t most) {
     return std::string(tail);
 }
 
+std::string FirstLines(std::string_view text, size_t most) {
+    if (text.size() <= most) return std::string(text);
+    constexpr size_t kNoticeBytes = 64;
+    const size_t room = most > kNoticeBytes ? most - kNoticeBytes : 0;
+    const size_t line = room ? text.rfind('\n', room - 1) : std::string_view::npos;
+    const size_t kept = line == std::string_view::npos ? 0 : line + 1;
+    const std::string_view rest = text.substr(kept);
+    const size_t left_out = size_t(std::count(rest.begin(), rest.end(), '\n')) + (rest.ends_with('\n') ? 0 : 1);
+    return std::string(text.substr(0, kept)) + "... " + std::to_string(left_out) + " more lines do not fit this report\n";
+}
+
 std::optional<IncidentPackage> BuildIncidentPackage(std::string_view description, const GameLog& log, const ReportFacts& facts,
                                                     const PrivateFacts& private_facts) {
     std::error_code ec;
@@ -375,31 +415,29 @@ std::optional<IncidentPackage> BuildIncidentPackage(std::string_view description
     std::string text = LastBytes(scrubbed, kMostLogBytes);
     if (text.find_first_not_of(" \t\n") == std::string::npos) return std::nullopt;
     const bool clipped = offset > 0 || text.size() < scrubbed.size();
-
-    std::string summary = ScrubText(TrimmedDescription(description), private_facts);
-    summary.resize(BytesOfCharacters(summary, kMostDescriptionCharacters));
-    summary = TrimmedDescription(summary);
-    if (CountCharacters(summary) < kFewestDescriptionCharacters) return std::nullopt;
-
     const LogDiagnostics graphics = ReadLogDiagnostics(ScrubText(ReadPart(log.path, 0, kSessionHeadBytes), private_facts));
-    std::string values[] = {std::move(summary),
-                            Clamped(facts.launcher_version, kMostMetadataCharacters),
-                            Clamped(facts.game_build, kMostMetadataCharacters),
-                            IsGameVersion(facts.game_version) ? facts.game_version : std::string(),
-                            IsTitleId(facts.cusa) ? facts.cusa : std::string(),
-                            IsSha256(facts.eboot_sha256) ? facts.eboot_sha256 : std::string(),
-                            Clamped(facts.operating_system, kMostMetadataCharacters),
-                            Clamped(graphics.renderer, kMostMetadataCharacters),
-                            Clamped(graphics.gpu, kMostDetailCharacters),
-                            Clamped(graphics.driver, kMostDetailCharacters),
-                            Clamped(graphics.render_resolution, kMostMetadataCharacters),
-                            log.name,
-                            clipped ? "yes" : "no",
-                            std::move(text)};
-    static_assert(std::size(values) == std::size(kFieldNames), "one value per field");
-    IncidentPackage package;
-    for (size_t i = 0; i < std::size(kFieldNames); ++i) package.fields.push_back({kFieldNames[i].key, kFieldNames[i].label, std::move(values[i])});
-    return package;
+    return MakePackage(description, facts, graphics, log.name, clipped, std::move(text), private_facts);
+}
+
+std::string AttemptDescription(const AttemptReport& attempt) {
+    std::string text = "The game could not be installed: " + attempt.reason;
+    if (attempt.reason.find(attempt.game) == std::string::npos) text += " (" + attempt.game + ")";
+    text.resize(BytesOfCharacters(text, kMostDescriptionCharacters));
+    return text;
+}
+
+std::optional<IncidentPackage> BuildAttemptPackage(std::string_view description, const AttemptReport& attempt, const ReportFacts& facts,
+                                                   const PrivateFacts& private_facts) {
+    const std::string scrubbed = ScrubText(attempt.text, private_facts);
+    if (scrubbed.find_first_not_of(" \t\n") == std::string::npos) return std::nullopt;
+    ReportFacts selected = facts;
+    selected.game_build = attempt.game;
+    selected.game_version = attempt.app_ver;
+    selected.cusa = attempt.title_id;
+    selected.eboot_sha256 = attempt.eboot_sha256;
+    const std::string log_name = IsGameLogName(attempt.log_name) ? attempt.log_name : kNoLogName;
+    return MakePackage(description, selected, {}, log_name, scrubbed.size() > kMostLogBytes, FirstLines(scrubbed, kMostLogBytes),
+                       private_facts);
 }
 
 std::string IncidentPreviewText(const IncidentPackage& package) {

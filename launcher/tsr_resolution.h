@@ -31,6 +31,10 @@ typedef struct {
     int height;
 } TsrResolutionSite;
 
+/* Whether every site holds its original instruction and no two overlap; says why not in `error`. */
+int tsr_check_resolution(const unsigned char *image, uint64_t image_size, const TsrResolutionSite *sites, size_t count,
+                         char *error, size_t error_size);
+
 /* Writes the resolution's width and height into every site after checking that each one still holds its original
  * instruction and that no two overlap. Returns 0 and a message in `error` otherwise; nothing is written then. */
 int tsr_apply_resolution(unsigned char *image, uint64_t image_size, const TsrResolutionSite *sites, size_t count,

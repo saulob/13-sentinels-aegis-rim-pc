@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "code_survey.h"
 #include "exit_game_assets.h"
 #include "guest_hook.h"
 
@@ -42,6 +43,9 @@ typedef enum {
 /* The verified sites of a build key ("CUSA19610-1.02"); on a mismatch `reason` names the site. */
 ExitGameLocate exit_game_locate(const uint8_t *image, uint64_t size, const char *build, ExitGameSites *sites,
                                 const char **reason);
+
+/* Looks for every site by its code alone and checks the ones found together. */
+void exit_game_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey);
 
 /* Asks the host to close; nonzero when the request was taken. */
 typedef int (*ExitGameHandler)(void);

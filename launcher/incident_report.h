@@ -105,9 +105,27 @@ struct IncidentPackage {
 // The end of `text`, at most `most` bytes, starting on a whole line.
 std::string LastBytes(std::string_view text, size_t most);
 
+// The first whole lines of `text`, at most `most` bytes; when some are left out, a last line says how many.
+std::string FirstLines(std::string_view text, size_t most);
+
 // Scrubs the log's text and bounds it. nullopt when the log cannot be read or holds nothing.
 std::optional<IncidentPackage> BuildIncidentPackage(std::string_view description, const GameLog& log, const ReportFacts& facts,
                                                     const PrivateFacts& private_facts);
+
+// One refused installation: its technical report takes a log's place, so no other session's log can be sent for it.
+struct AttemptReport {
+    std::string reason; // why it was refused, as the player was told
+    std::string game;   // the game that was selected; the installed one has nothing to do with it
+    std::string app_ver, title_id, eboot_sha256;
+    std::string text;
+    std::string log_name; // the log that also holds it
+};
+
+// Fills the description while the player has written none.
+std::string AttemptDescription(const AttemptReport& attempt);
+// `facts` names the launcher and this PC. nullopt when the report is empty or the description too short.
+std::optional<IncidentPackage> BuildAttemptPackage(std::string_view description, const AttemptReport& attempt, const ReportFacts& facts,
+                                                   const PrivateFacts& private_facts);
 
 std::string IncidentPreviewText(const IncidentPackage& package);
 

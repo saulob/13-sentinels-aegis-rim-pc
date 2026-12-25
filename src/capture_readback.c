@@ -79,14 +79,8 @@ static CaptureReadbackLocate mismatch(char *why, size_t why_size, const char *fo
     return CAPTURE_READBACK_MISMATCH;
 }
 
-CaptureReadbackLocate capture_readback_locate(const uint8_t *image, uint64_t size, const char *build, uint32_t *site,
-                                              char *why, size_t why_size) {
-    if (why && why_size) why[0] = 0;
-    const BuildSite *known = NULL;
-    for (size_t i = 0; build && i < sizeof(kBuilds) / sizeof(*kBuilds); ++i) {
-        if (!strcmp(build, kBuilds[i].build)) known = &kBuilds[i];
-    }
-    if (!known) return CAPTURE_READBACK_UNKNOWN_BUILD;
+static CaptureReadbackLocate check_site(const uint8_t *image, uint64_t size, const BuildSite *known, uint32_t *site, char *why,
+                                        size_t why_size) {
     if ((uint64_t)known->detiler + kDetilerLength > size)
         return mismatch(why, why_size, "detiler: outside the image");
     if (!code_signature_matches(image + known->detiler, kDetiler, kDetilerLength))
@@ -101,6 +95,64 @@ CaptureReadbackLocate capture_readback_locate(const uint8_t *image, uint64_t siz
     }
     if (site) *site = known->detiler;
     return CAPTURE_READBACK_FOUND;
+}
+
+CaptureReadbackLocate capture_readback_locate(const uint8_t *image, uint64_t size, const char *build, uint32_t *site,
+                                              char *why, size_t why_size) {
+    if (why && why_size) why[0] = 0;
+    for (size_t i = 0; build && i < sizeof(kBuilds) / sizeof(*kBuilds); ++i) {
+        if (!strcmp(build, kBuilds[i].build)) return check_site(image, size, &kBuilds[i], site, why, why_size);
+    }
+    return CAPTURE_READBACK_UNKNOWN_BUILD;
+}
+
+/* The calls to `detiler` from outside the detiling library, where its functions call themselves and each other. */
+static uint32_t find_encoder_calls(const uint8_t *image, uint64_t size, uint64_t detiler, BuildSite *found) {
+    enum { LIBRARY_REACH = 0x1000 };
+    uint32_t count = 0;
+    for (uint64_t call = 0; call + kCallLength <= size; ++call) {
+        if (image[call] != 0xe8) continue;
+        int32_t displacement;
+        memcpy(&displacement, image + call + 1, 4);
+        if ((int64_t)call + kCallLength + displacement != (int64_t)detiler) continue;
+        if (call + LIBRARY_REACH > detiler && call < detiler + LIBRARY_REACH) continue;
+        if (count < kMaxCalls) found->calls[count] = (uint32_t)call;
+        ++count;
+    }
+    return count;
+}
+
+void capture_readback_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey) {
+    memset(survey, 0, sizeof(*survey));
+    BuildSite found = {"", 0, {0}};
+    uint32_t detilers = 0, calls = 0;
+    for (uint64_t offset = 0; offset + kDetilerLength <= size; ++offset) {
+        uint64_t next = 0;
+        if (!code_signature_count(image + offset, size - offset, kDetiler, kDetilerLength, &next)) break;
+        offset += next;
+        BuildSite candidate = {"", (uint32_t)offset, {0}};
+        const uint32_t callers = find_encoder_calls(image, size, offset, &candidate);
+        if (!callers) continue;
+        if (!detilers++) {
+            found = candidate;
+            calls = callers;
+        }
+    }
+    code_survey_check(survey, "surface detiler", 1, detilers, found.detiler);
+    if (!detilers) return;
+    size_t like_calls = 0;
+    for (size_t i = 0; i < sizeof(kBuilds) / sizeof(*kBuilds); ++i) {
+        size_t known = 0;
+        while (known < kMaxCalls && kBuilds[i].calls[known]) ++known;
+        if (known != calls) continue;
+        like_calls = known;
+        code_survey_like(survey, kBuilds[i].build);
+    }
+    code_survey_check(survey, "thumbnail encoder calls", like_calls ? (uint32_t)like_calls : 2, calls, found.calls[0]);
+    if (detilers != 1) return;
+    survey->validated = 1;
+    check_site(image, size, &found, NULL, survey->problem, sizeof(survey->problem));
+    code_survey_range(survey, found.detiler, kHookLength);
 }
 
 size_t capture_readback_stub_bytes(void) { return guest_hook_stub_size(); }
