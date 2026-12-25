@@ -54,9 +54,9 @@ struct InstallResult {
     InstallStatus status = InstallStatus::kInstalled;
     InstallSource source = InstallSource::kPackage;
     std::string detail; // for the log, not the UI
-    std::vector<std::string> diagnostics; // an unsupported build or executable: the block for the log
+    std::vector<std::string> diagnostics; // an unsupported build or an unusable eboot.bin: the block for the log
     std::string recognition; // what a package or folder was recognized as, for the log
-    std::string file;        // the game file the message names, of a folder
+    std::string file;        // the game file the message names
     std::string mixed;       // kMixedFiles: which file is from which build, for the player
     uint64_t space_needed = 0, space_available = 0; // kNoSpace of a folder, when known
     std::string update_title_id, installed_title_id; // kUpdateForOtherTitle

@@ -9,8 +9,6 @@
 #include <string_view>
 #include <system_error>
 
-#include "crypto.h"
-#include "game_files.h"
 #include "install_fs.h"
 #include "utf8.h"
 
@@ -129,9 +127,10 @@ public:
             std::vsnprintf(text.data(), text.size() + 1, format, args);
         }
         va_end(args);
+        // Names and values of the game's files can hold anything; a line of the log stays one line.
+        std::replace_if(text.begin(), text.end(), [](unsigned char c) { return c < 0x20 || c == 0x7f; }, '?');
         lines_.push_back(std::move(text));
     }
-    void Add(const std::string& text) { lines_.push_back(text); }
     std::vector<std::string>& Take() { return lines_; }
 
 private:
@@ -141,20 +140,6 @@ private:
 std::string Lower(std::string text) {
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return text;
-}
-
-std::string Sha256Of(const Bytes& data) {
-    uint8_t digest[32];
-    if (!crypto::Sha256(data.data(), data.size(), digest)) {
-        return {};
-    }
-    static const char digits[] = "0123456789abcdef";
-    std::string hex;
-    for (const uint8_t byte : digest) {
-        hex += digits[byte >> 4];
-        hex += digits[byte & 15];
-    }
-    return hex;
 }
 
 std::string Shown(const std::string& value) {
@@ -171,7 +156,7 @@ bool NamesGame(const std::string& sfo) {
     return title.find("13 sentinels") != std::string::npos || content.find("13sentinels") != std::string::npos;
 }
 
-void DescribeIdentity(Lines& out, const std::string& sfo, const GameSource& source) {
+void DescribeIdentity(Lines& out, const std::string& sfo, const GameSource& source, std::span<const GameBuild> builds) {
     out.Add("Game identification:");
     out.Add("  source: %s", source.Kind().c_str());
     for (const char* key : {"TITLE", "TITLE_ID", "CONTENT_ID", "APP_VER", "VERSION", "CATEGORY"}) {
@@ -181,7 +166,10 @@ void DescribeIdentity(Lines& out, const std::string& sfo, const GameSource& sour
     out.Add("  this is %s", category == "gp" ? "an update package or folder (CATEGORY gp)"
                            : category == "gd" ? "a base game package or folder (CATEGORY gd)"
                                               : "of unknown kind (CATEGORY is not gd or gp)");
-    for (const GameBuild& build : SupportedBuilds()) {
+    const auto title = std::find_if(builds.begin(), builds.end(),
+                                    [&](const GameBuild& build) { return SfoString(sfo, "TITLE_ID") == build.title_id; });
+    out.Add("  region: %s", title == builds.end() ? "unknown" : title->region);
+    for (const GameBuild& build : builds) {
         if (SfoString(sfo, "TITLE_ID") == build.title_id) {
             const PackageLayer& layer = FinishedLayer(build);
             out.Add("  supported build of this TITLE_ID: %s (%s, APP_VER %s, VERSION %s, eboot SHA-256 %s)", build.label,
@@ -189,50 +177,94 @@ void DescribeIdentity(Lines& out, const std::string& sfo, const GameSource& sour
                     build.eboot_sha256);
         }
     }
-    const GameCheck identity = CheckPackageIdentity(sfo);
+    const GameCheck identity = CheckPackageIdentity(sfo, builds);
     out.Add("  identity check: %s", identity.detail.empty() ? "matches a supported build" : identity.detail.c_str());
 }
 
-// Several titles can share an executable (EUR runs the American code), so the one param.sfo names comes first.
-const GameBuild* BuildOfExecutable(const std::string& sha, const std::string& title) {
-    const GameBuild* found = nullptr;
-    for (const GameBuild& build : SupportedBuilds()) {
-        if (IsBuildExecutable(build, sha) && (!found || title == build.title_id)) {
-            found = &build;
-            if (title == build.title_id) {
-                break;
-            }
-        }
+// What the loader would use of a file that is no registered one, for comparing it with another copy by its hashes alone.
+void DescribeStructure(Lines& out, const Bytes& bytes, const FileIdentity& found) {
+    if (found.exact) {
+        return;
     }
-    return found;
+    if (!found.problem.empty()) {
+        out.Add("  structure: %s", found.problem.c_str());
+    }
+    for (const std::string& line : DescribeSelf(bytes, ReadSelf(bytes))) {
+        out.Add("  %s", line.c_str());
+    }
 }
 
-void DescribeExecutables(Lines& out, const GameSource& source, const std::string& sfo) {
+void DescribeCanonical(Lines& out, const FileIdentity& found) {
+    out.Add("  canonical identity (%s): %s", kCanonicalAlgorithm,
+            found.canonical_sha256.empty() ? "none" : found.canonical_sha256.c_str());
+}
+
+const char* Compatibility(const FileIdentity& found) {
+    switch (found.kind) {
+    case FileKind::kOfficial: return "proven: the supported file itself";
+    case FileKind::kKnownVariant: return "proven: a known packaging of the supported executable";
+    case FileKind::kEquivalent: return "proven: everything the loader uses is the supported executable's";
+    case FileKind::kOtherBuild: return "refused: the executable of another build than param.sfo names";
+    case FileKind::kUnknown:
+        return found.canonical_sha256.empty() ? "unknown: its structure is not the one of a supported executable"
+                                              : "unknown: code or data the loader uses is no supported executable's";
+    case FileKind::kIncomplete: return "none: the file is empty, cut off or lacks a segment";
+    case FileKind::kCorrupted: return "none: the file is damaged";
+    case FileKind::kUnsupportedFormat: return "unknown: only a decrypted PS4 executable can be read";
+    case FileKind::kUnreadable: return "unknown: the file cannot be read";
+    }
+    return "unknown";
+}
+
+void DescribeExecutable(Lines& out, const Bytes& bytes, const std::string& sfo, std::span<const GameBuild> builds) {
+    const GameBuild* named = CheckSfoIdentity(sfo, builds).build;
+    const FileIdentity found = IdentifyExecutable(bytes, named, SfoString(sfo, "TITLE_ID"), builds);
+    out.Add("eboot.bin: %zu bytes, SHA-256 %s", bytes.size(), Shown(found.sha256).c_str());
+    DescribeCanonical(out, found);
+    const char* what = found.exact ? "the executable" : "another packaging of the executable";
+    if (!found.build) {
+        out.Add("  eboot.bin matches no supported executable (%s)", SupportedBuildsText().c_str());
+        out.Add("  Skip Intro, Exit Game and Render resolution are tied to a supported build's exact code and stay off");
+    } else if (found.build != named) {
+        out.Add("  eboot.bin is %s of %s, but param.sfo %s: the executable or the update is stale or mismatched", what,
+                found.build->label, named ? (std::string("names ") + named->label).c_str() : "names no supported build");
+    } else {
+        out.Add("  eboot.bin is %s of %s", what, found.build->label);
+    }
+    if (named && !found.exact) {
+        out.Add("  expected of %s: SHA-256 %s, canonical identity %s", named->label, named->eboot_sha256, named->eboot_canonical_sha256);
+    }
+    out.Add("  recognized as: %s", FileKindName(found.kind));
+    out.Add("  compatibility %s", Compatibility(found));
+    DescribeStructure(out, bytes, found);
+}
+
+void DescribeModule(Lines& out, size_t module, const std::string& path, const Bytes& bytes, const std::string& sfo,
+                    std::span<const GameBuild> builds) {
+    const FileIdentity found =
+        IdentifyModule(bytes, module, CheckSfoIdentity(sfo, builds).build, SfoString(sfo, "TITLE_ID"), builds);
+    out.Add("%s: %zu bytes, SHA-256 %s", path.c_str(), bytes.size(), Shown(found.sha256).c_str());
+    if (found.exact) {
+        out.Add("  the one of %s", BuildsWithModule(module, found.sha256, builds).c_str());
+        return;
+    }
+    DescribeCanonical(out, found);
+    out.Add("  %s", found.build ? (std::string("another packaging of the one of ") + found.build->label).c_str()
+                                : "matches no supported build");
+    DescribeStructure(out, bytes, found);
+}
+
+void DescribeExecutables(Lines& out, const GameSource& source, const std::string& sfo, std::span<const GameBuild> builds) {
     Bytes bytes;
     if (source.Read("eboot.bin", kMaxExecutable, bytes)) {
-        const std::string sha = Sha256Of(bytes);
-        out.Add("eboot.bin: %zu bytes, SHA-256 %s", bytes.size(), Shown(sha).c_str());
-        const GameBuild* executable = BuildOfExecutable(sha, SfoString(sfo, "TITLE_ID"));
-        const GameBuild* named = CheckSfoIdentity(sfo).build;
-        if (!executable) {
-            out.Add("  eboot.bin matches no supported executable (%s)", SupportedBuildsText().c_str());
-            out.Add("  Skip Intro, Exit Game and Render resolution are tied to a supported build's exact code and stay off");
-        } else if (named != executable) {
-            out.Add("  eboot.bin is the executable of %s, but param.sfo %s: the executable or the update is stale or "
-                    "mismatched",
-                    executable->label, named ? (std::string("names ") + named->label).c_str() : "names no supported build");
-        } else {
-            out.Add("  eboot.bin is the executable of %s", executable->label);
-        }
+        DescribeExecutable(out, bytes, sfo, builds);
     } else {
         out.Add("eboot.bin: missing or unreadable");
     }
     for (size_t i = 0; i < std::size(kBundledModules); ++i) {
         const std::string path = std::string("sce_module/") + kBundledModules[i];
         if (source.Read(path, kMaxModule, bytes)) {
-            const std::string sha = Sha256Of(bytes), builds = BuildsWithModule(i, sha);
-            out.Add("%s: %zu bytes, SHA-256 %s", path.c_str(), bytes.size(), Shown(sha).c_str());
-            out.Add("  %s", builds.empty() ? "matches no supported build" : ("the one of " + builds).c_str());
+            DescribeModule(out, i, path, bytes, sfo, builds);
         } else {
             out.Add("%s: missing or unreadable", path.c_str());
         }
@@ -256,23 +288,27 @@ std::unique_ptr<GameSource> OpenPackageSource(Package& package) {
     return std::make_unique<PackageSource>(package);
 }
 
-bool ExecutableDiffers(const GameSource& source, const GameBuild& build) {
+std::optional<FileIdentity> IdentifySourceExecutable(const GameSource& source, const GameBuild& build,
+                                                     std::span<const GameBuild> builds) {
     Bytes eboot;
-    return source.Read("eboot.bin", kMaxExecutable, eboot) && !IsBuildExecutable(build, Sha256Of(eboot));
+    if (!source.Read("eboot.bin", kMaxExecutable, eboot)) {
+        return std::nullopt;
+    }
+    return IdentifyExecutable(eboot, &build, build.title_id, builds);
 }
 
-UnsupportedReport DiagnoseUnsupportedBuild(const GameSource& source, const std::string& sfo) {
+UnsupportedReport DiagnoseUnsupportedBuild(const GameSource& source, const std::string& sfo, std::span<const GameBuild> builds) {
     UnsupportedReport report;
     if (!KnownTitleId(SfoString(sfo, "TITLE_ID")) && !NamesGame(sfo)) {
         return report;
     }
     Lines out;
-    out.Add(kDiagnosticsBegin);
+    out.Add("%s", kDiagnosticsBegin);
     out.Add("The game was recognized as 13 Sentinels: Aegis Rim, but this exact build is not supported; nothing was installed.");
-    DescribeIdentity(out, sfo, source);
-    DescribeExecutables(out, source, sfo);
+    DescribeIdentity(out, sfo, source, builds);
+    DescribeExecutables(out, source, sfo, builds);
     DescribeFiles(out, source.Files());
-    out.Add(kDiagnosticsEnd);
+    out.Add("%s", kDiagnosticsEnd);
     report.recognized = true;
     report.lines = std::move(out.Take());
     return report;

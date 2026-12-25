@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import game_profiles  # noqa: E402
 import game_view  # noqa: E402
 import pkg_info  # noqa: E402
+import ps4_module  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -27,6 +28,13 @@ ROOT = Path(__file__).resolve().parent.parent
 def fail(message):
     print(f'error: {message}', file=sys.stderr)
     sys.exit(1)
+
+
+def canonical_sha256(path):
+    try:
+        return ps4_module.canonical_sha256(path.read_bytes())
+    except ValueError:
+        return None
 
 
 def sha256(path):
@@ -146,7 +154,7 @@ def main():
     eboot = view / profile['entry']
     if not eboot.is_file():
         problems.append(f'{profile["entry"]} missing')
-    elif not game_profiles.accepts_eboot(build, sha256(eboot)):
+    elif not game_profiles.accepts_eboot(build, sha256(eboot), canonical_sha256(eboot)):
         problems.append(f'{profile["entry"]} sha256 does not match the known {version} build')
     for name in profile['modules']:
         if not (view / 'sce_module' / name).is_file():

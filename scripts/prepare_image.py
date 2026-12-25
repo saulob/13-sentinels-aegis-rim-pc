@@ -225,6 +225,7 @@ def build(game, out, module_names):
     libraries = collections.Counter(n.split('#')[1] for n in names)
     report = dict(
         title_id=sfo.get('TITLE_ID'), app_ver=sfo.get('APP_VER'), eboot_sha256=main['sha256'],
+        eboot_canonical_sha256=main['canonical_sha256'],
         entry=hex(entry), image_bytes=len(image), eboot_image_bytes=eboot_size,
         sdk_version=hex(procparam_sdk_version(main) or 0), needed_modules=main['needed'],
         init_env_is_ret=init_env_ret, fs_loads_patched=fs_patched,

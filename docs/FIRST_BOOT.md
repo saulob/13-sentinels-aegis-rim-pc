@@ -47,8 +47,39 @@ SHA-256 of `libc.prx`, `libSceFios2.prx` and `libSceNpToolkit2.prx`; the profile
 | CUSA18093 1.00 | `1134dd79…c5ea`, `ad2ab8c6…12a9`, `91183ec4…e2b5` |
 
 USA 1.01 and Europe 1.01 ship no modules and run with the base game's. Every executable's imports bind against every set,
-so a mix can only be recognized by these hashes; the installer refuses one. The modules of Europe 1.01's older-firmware
-packaging (`123730cd…6b28`) are not known: with that executable only damaged modules are refused.
+so a mix can only be recognized by these hashes; the installer refuses one. Europe 1.01's older-firmware packaging
+(`123730cd…6b28`) brings modules of its own (`01d6f046…13d7`, `d2b9c448…b2de`, `4b428a5c…795d`), which are not
+registered: with that executable only damaged modules are refused.
+
+## Executable identity
+
+`launcher/executable_identity.cpp` decides what an `eboot.bin` or module is, for packages, folders, updates, the
+readiness check and the diagnostics alike:
+
+1. The SHA-256 of the whole file, against the registered ones.
+2. Only if no build has it, the canonical identity (`13S-CANON-EXE-V1`): a SHA-256 of the ELF type, machine and entry
+   point and of every program header with its flags, address, sizes, alignment and bytes. Left out are the parts no
+   loader maps: the build comment (`0x6fffff00`), the library version list (`0x6fffff01`), and the SELF's offsets,
+   digests and signature. Files with the same canonical identity give the same `boot.bin`.
+
+| Result | Meaning | Installed |
+|---|---|---|
+| official, known variant | a registered SHA-256 of the build `param.sfo` names | yes |
+| equivalent | another SHA-256, the canonical identity of that build | yes |
+| another build's | a supported build's, but not the one `param.sfo` names | no |
+| unknown | readable, but its code, data or structure is no supported build's | no |
+| incomplete, corrupted, unsupported format | cut off, contradictory, or not a plaintext PS4 SELF | no |
+
+`image.json` records both values, and the game is ready only while the installed `eboot.bin` still has the SHA-256 its
+boot image was built from. The features keep their own checks: each compares the original bytes of its sites before it
+changes anything.
+
+`python scripts/game_report.py --structure <folder>` prints the same lines as the launcher's log for an unrecognized
+executable (one SHA-256 per segment), so a player's log shows which segment differs from a local copy.
+
+**Not proven:** issue 4 reports a CUSA19620 1.00 whose `eboot.bin` has the registered size (15,083,161 bytes) but the
+SHA-256 `bcee9bea…8039`, next to a `libc.prx` `563d2245…01ea` that is not registered either. Its log has no segment
+hashes, so whether only the packaging differs is unknown. Neither hash is registered.
 
 ## Executable
 

@@ -194,30 +194,23 @@ InstallStatus FromCheck(const GameCheck& check) {
     return InstallStatus::kIncomplete;
 }
 
-// A 13 Sentinels: Aegis Rim the port does not support is reported with its diagnostics; anything else keeps its failure.
-InstallResult UnsupportedOrFailure(const GameCheck& check, const GameSource& source, const std::string& sfo) {
-    if (check.state == GameFileState::kDifferentVersion) {
-        UnsupportedReport report = DiagnoseUnsupportedBuild(source, sfo);
-        if (report.recognized) {
-            InstallResult result = Failure(InstallStatus::kUnsupportedBuild, check.detail);
-            result.diagnostics = std::move(report.lines);
-            return result;
-        }
-        if (!report.rejection.empty()) {
-            return Failure(FromCheck(check), check.detail + "; " + report.rejection);
-        }
+// A 13 Sentinels: Aegis Rim the port does not support, or whose eboot.bin is damaged, is reported with its diagnostics;
+// anything else keeps its failure.
+InstallResult UnsupportedOrFailure(const GameCheck& check, const GameSource& source, const std::string& sfo,
+                                   std::span<const GameBuild> builds) {
+    InstallResult result = Failure(FromCheck(check), check.detail);
+    const bool unsupported = check.state == GameFileState::kDifferentVersion;
+    if (!unsupported && check.executable.kind != FileKind::kIncomplete && check.executable.kind != FileKind::kCorrupted) {
+        return result;
     }
-    return Failure(FromCheck(check), check.detail);
-}
-
-InstallResult UnsupportedOrFailure(const GameCheck& check, const fs::path& folder) {
-    if (check.state != GameFileState::kDifferentVersion) {
-        return Failure(FromCheck(check), check.detail);
+    UnsupportedReport report = DiagnoseUnsupportedBuild(source, sfo, builds);
+    if (report.recognized) {
+        result.status = unsupported ? InstallStatus::kUnsupportedBuild : result.status;
+        result.diagnostics = std::move(report.lines);
+    } else if (!report.rejection.empty()) {
+        result.detail += "; " + report.rejection;
     }
-    const std::unique_ptr<GameSource> source = OpenFolderSource(folder);
-    std::vector<uint8_t> sfo;
-    source->Read("sce_sys/param.sfo", 1u << 20, sfo);
-    return UnsupportedOrFailure(check, *source, std::string(sfo.begin(), sfo.end()));
+    return result;
 }
 
 InstallResult FileFailure(InstallStatus status, std::string file, std::string detail) {
@@ -227,17 +220,25 @@ InstallResult FileFailure(InstallStatus status, std::string file, std::string de
 }
 
 // A file of another supported build means the game mixes two.
-InstallResult GameTreeFailure(const GameCheck& check, const fs::path& folder) {
+InstallResult GameTreeFailure(const GameCheck& check, const GameSource& source, const std::string& sfo,
+                              std::span<const GameBuild> builds) {
     if (check.state == GameFileState::kMissing) {
         return FileFailure(InstallStatus::kIncomplete, check.missing, check.detail);
     }
-    InstallResult result = UnsupportedOrFailure(check, folder);
+    InstallResult result = UnsupportedOrFailure(check, source, sfo, builds);
     result.file = check.file;
     if (check.foreign) {
         result.status = InstallStatus::kMixedFiles;
         result.mixed = MixedFilesText(check);
     }
     return result;
+}
+
+InstallResult GameTreeFailure(const GameCheck& check, const fs::path& folder, std::span<const GameBuild> builds) {
+    const std::unique_ptr<GameSource> source = OpenFolderSource(folder);
+    std::vector<uint8_t> sfo;
+    source->Read("sce_sys/param.sfo", 1u << 20, sfo);
+    return GameTreeFailure(check, *source, std::string(sfo.begin(), sfo.end()), builds);
 }
 
 // The folders the installer writes: the prepared game and the boot image, each with a staging and a backup folder.
@@ -573,20 +574,13 @@ std::optional<InstallResult> RefuseUnreachableFolder(const Layout& layout, const
 
 // A package that names a supported build but carries another executable is diagnosed in place, before anything is
 // unpacked; nothing is returned when the installation should go on.
-std::optional<InstallResult> RejectForeignExecutable(Package& package, const GameCheck& identity) {
+std::optional<InstallResult> RejectForeignExecutable(Package& package, const GameBuild& build, std::span<const GameBuild> builds) {
     const std::unique_ptr<GameSource> source = OpenPackageSource(package);
-    if (!ExecutableDiffers(*source, *identity.build)) {
+    const std::optional<FileIdentity> found = IdentifySourceExecutable(*source, build, builds);
+    if (!found || found->accepted()) {
         return std::nullopt;
     }
-    GameCheck check;
-    check.state = GameFileState::kDifferentVersion;
-    check.detail = "eboot.bin is not the supported build";
-    check.build = identity.build;
-    InstallResult result = UnsupportedOrFailure(check, *source, package.sfo());
-    if (result.status != InstallStatus::kUnsupportedBuild) {
-        return std::nullopt;
-    }
-    return result;
+    return GameTreeFailure(CheckExecutable(*found, build, builds), *source, package.sfo(), builds);
 }
 
 // Checks the staged game and activates it.
@@ -599,7 +593,7 @@ InstallResult FinishStaged(const fs::path& source, size_t files, uint64_t total,
     EnterPhase(hooks, phases.checking);
     const GameCheck staged = CheckGameTree(layout.app0_stage, builds);
     if (staged.state != GameFileState::kValid || staged.build != &build) {
-        return GameTreeFailure(staged, layout.app0_stage);
+        return GameTreeFailure(staged, layout.app0_stage, builds);
     }
     if (InstallResult activated = BuildAndActivate(layout, app0_guard, image_guard, hooks, builds, build, total, phases);
         !activated.ok()) {
@@ -919,7 +913,7 @@ InstallResult InstallFromPackage(const fs::path& package_file, const GameRoots& 
     const GameCheck identity = CheckPackageIdentity(package.sfo(), builds);
     if (identity.state != GameFileState::kValid) {
         if (identity.state == GameFileState::kDifferentVersion && package.LoadFiles().ok()) {
-            return UnsupportedOrFailure(identity, *OpenPackageSource(package), package.sfo());
+            return UnsupportedOrFailure(identity, *OpenPackageSource(package), package.sfo(), builds);
         }
         return Failure(FromCheck(identity), identity.detail);
     }
@@ -943,7 +937,7 @@ InstallResult InstallFromPackage(const fs::path& package_file, const GameRoots& 
     }
     const PackageResult loaded = package.LoadFiles();
     if (loaded.ok()) {
-        if (std::optional<InstallResult> foreign = RejectForeignExecutable(package, identity)) {
+        if (std::optional<InstallResult> foreign = RejectForeignExecutable(package, build, builds)) {
             return recognized(*foreign);
         }
     }
@@ -967,8 +961,8 @@ struct FolderGame {
     bool update_only = false;
 };
 
-InstallResult FolderFailure(const GameCheck& check, const fs::path& folder) {
-    InstallResult result = GameTreeFailure(check, folder);
+InstallResult FolderFailure(const GameCheck& check, const fs::path& folder, std::span<const GameBuild> builds) {
+    InstallResult result = GameTreeFailure(check, folder, builds);
     if (result.status == InstallStatus::kUnsupportedBuild && !check.eboot_sha256.empty()) {
         result.status = InstallStatus::kUnknownExecutable;
     }
@@ -1056,7 +1050,7 @@ InstallResult RecognizeFolder(const fs::path& chosen, const GameRoots& roots, co
     }
     const GameCheck identity = CheckSfoIdentity(sfo, builds);
     if (identity.state != GameFileState::kValid) {
-        return UnsupportedOrFailure(identity, *folder, sfo);
+        return UnsupportedOrFailure(identity, *folder, sfo, builds);
     }
     game.build = identity.build;
     game.update_only = HoldsUpdateOnly(game.path, *game.build, builds);
@@ -1099,7 +1093,7 @@ InstallResult InstallRecognizedFolder(const FolderGame& game, const GameRoots& r
     }
     const GameCheck check = game.update_only ? CheckUpdateTree(game.path, builds) : CheckGameTree(game.path, builds);
     if (check.state != GameFileState::kValid) {
-        return FolderFailure(check, game.path);
+        return FolderFailure(check, game.path, builds);
     }
     std::string why;
     if (std::string damaged = DamagedArchive(game.path, build, why); !damaged.empty()) {
@@ -1309,6 +1303,12 @@ InstallMessage DescribeInstall(const InstallResult& result) {
     if (result.status == InstallStatus::kUpdateForOtherTitle) {
         message.title = Tr("This update is for ") + result.update_title_id + Tr(", but the installed game is ") +
                         result.installed_title_id;
+    }
+    if (result.status == InstallStatus::kUnsupportedBuild && result.source == InstallSource::kPackage && result.file == "eboot.bin") {
+        message = {Tr("Executable not recognized"),
+                   Tr("The package is a supported version, but its eboot.bin is not one this port knows, so nothing was "
+                      "installed. Diagnostic information was written to the latest log. Please share the latest log when "
+                      "reporting it on GitHub.")};
     }
     if (!result.mixed.empty()) {
         message.text = result.mixed + " " + message.text;

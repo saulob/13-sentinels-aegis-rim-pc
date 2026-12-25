@@ -97,17 +97,16 @@ bool StartsWith(const std::filesystem::path& path, std::string_view magic) {
     return in.read(head.data(), static_cast<std::streamsize>(head.size())) && head == magic;
 }
 
-GameCheck Result(GameFileState state, std::string detail, std::string sha = {}, const GameBuild* build = nullptr) {
+GameCheck Result(GameFileState state, std::string detail, const GameBuild* build = nullptr) {
     GameCheck check;
     check.state = state;
     check.detail = std::move(detail);
-    check.eboot_sha256 = std::move(sha);
     check.build = build;
     return check;
 }
 
 GameCheck MissingFile(const char* name, const GameBuild& build) {
-    GameCheck check = Result(GameFileState::kMissing, std::string("missing ") + name, {}, &build);
+    GameCheck check = Result(GameFileState::kMissing, std::string("missing ") + name, &build);
     check.missing = name;
     return check;
 }
@@ -133,16 +132,16 @@ const GameBuild* BuildOfSfo(const std::string& sfo, std::span<const GameBuild> b
 }
 
 // Why an executable is not the one param.sfo names, and when it is another supported build's, that the files mix builds.
-std::string ExecutableMismatch(const GameBuild& named, const std::string& sha, std::span<const GameBuild> builds) {
-    std::string text = "eboot.bin is not the supported build: SHA-256 " + sha + ", param.sfo names " + named.label +
+std::string ExecutableMismatch(const GameBuild& named, const FileIdentity& found, std::span<const GameBuild> builds) {
+    std::string text = "eboot.bin is not the supported build: SHA-256 " + found.sha256 + ", param.sfo names " + named.label +
                        " (executable " + named.eboot_sha256 + ")";
     for (const GameBuild& other : builds) {
-        if (&other != &named && IsBuildExecutable(other, sha)) {
-            text += "; it is the executable of " + std::string(other.label) +
+        if (&other != &named && (IsBuildExecutable(other, found.sha256) || IsBuildCanonical(other, found.canonical_sha256))) {
+            text += "; it is " + std::string(found.exact ? "" : "another packaging of ") + "the executable of " + other.label +
                     ", so the files mix builds (stale executable, or an update that was not applied)";
         }
     }
-    return text;
+    return text + (found.problem.empty() ? "" : "; " + found.problem);
 }
 
 bool IsBaseArchive(const GameBuild& base, std::string_view name) {
@@ -165,27 +164,8 @@ GameCheck CheckIdentity(const std::filesystem::path& app0, std::span<const GameB
     return CheckSfoIdentity(sfo, builds);
 }
 
-GameCheck CheckExecutable(const std::filesystem::path& app0, const GameBuild& build, std::span<const GameBuild> builds) {
-    const std::string sha = Sha256Hex(app0 / "eboot.bin");
-    if (sha.empty()) {
-        return Result(GameFileState::kReadError, "cannot read eboot.bin", {}, &build);
-    }
-    if (!IsBuildExecutable(build, sha)) {
-        GameCheck check = Result(GameFileState::kDifferentVersion, ExecutableMismatch(build, sha, builds), sha, &build);
-        for (const GameBuild& other : builds) {
-            // Regions share executables: a build of the same title explains the mix better.
-            if (IsBuildExecutable(other, sha) && (!check.foreign || std::string_view(other.title_id) == build.title_id)) {
-                check.foreign = &other;
-                check.file = "eboot.bin";
-            }
-        }
-        return check;
-    }
-    return Result(GameFileState::kValid, {}, sha, &build);
-}
-
-// Every known executable links against every known module set, so a mix shows only in the fingerprints. The modules an
-// alternate packaging of the executable goes with are not known; they only have to be whole.
+// Every known executable links against every known module set, so a mix shows only in the fingerprints. An alternate
+// packaging of the executable comes with modules of its own; they only have to be whole.
 GameCheck CheckModules(const std::filesystem::path& app0, GameCheck check, std::span<const GameBuild> builds) {
     if (check.state != GameFileState::kValid) {
         return check;
@@ -193,41 +173,46 @@ GameCheck CheckModules(const std::filesystem::path& app0, GameCheck check, std::
     const GameBuild& build = *check.build;
     for (size_t i = 0; i < std::size(kBundledModules); ++i) {
         const std::string name = std::string("sce_module/") + kBundledModules[i];
-        const std::filesystem::path file = installfs::Extended(app0 / name);
-        if (!IsRegularNonEmpty(file)) {
+        if (!IsRegularNonEmpty(app0 / name)) {
             continue; // an update that brings none
         }
-        const std::string sha = Sha256Hex(file);
-        if (i < build.modules.size() && sha == build.modules[i]) {
+        const FileIdentity found = IdentifyModule(app0 / name, i, build, builds);
+        if (found.kind == FileKind::kOfficial) {
             continue;
         }
-        const GameBuild* other = OtherModuleBuild(build, i, sha, builds);
-        if (other && check.eboot_sha256 == build.eboot_sha256) {
-            GameCheck mixed = Result(GameFileState::kDifferentVersion,
-                                     name + " is the one of " + other->label + ": SHA-256 " + sha + ", eboot.bin and param.sfo are " +
-                                         build.label + ", so the files mix builds (an update that was not applied completely)",
-                                     check.eboot_sha256, &build);
-            mixed.file = name;
-            mixed.foreign = other;
-            return mixed;
+        if (found.kind == FileKind::kOtherBuild && check.executable.packaging == 0) {
+            check.state = GameFileState::kDifferentVersion;
+            check.detail = name + " is the one of " + found.build->label + ": SHA-256 " + found.sha256 + ", eboot.bin and param.sfo are " +
+                           build.label + ", so the files mix builds (an update that was not applied completely)";
+            check.file = name;
+            check.foreign = found.build;
+            return check;
         }
-        if (const std::string problem = sha.empty() ? "cannot be read" : other ? "" : SelfProblem(file); !problem.empty()) {
-            GameCheck damaged = Result(GameFileState::kReadError, name + " is damaged: " + problem, check.eboot_sha256, &build);
-            damaged.file = name;
-            return damaged;
+        if (!found.accepted() && found.kind != FileKind::kOtherBuild && found.kind != FileKind::kUnknown) {
+            check.state = GameFileState::kReadError;
+            check.detail = name + " is damaged: " + found.problem;
+            check.file = name;
+            return check;
         }
-        check.detail += (check.detail.empty() ? "" : "; ") + name + " is not the known one of " + build.label + ": SHA-256 " + sha;
+        check.detail += (check.detail.empty() ? "" : "; ") + name +
+                        (found.accepted() ? " is another packaging of the one of " : " is not the known one of ") + build.label +
+                        ": SHA-256 " + found.sha256;
     }
     return check;
+}
+
+GameCheck CheckGameCode(const std::filesystem::path& app0, const GameBuild& build, std::span<const GameBuild> builds) {
+    return CheckModules(app0, CheckExecutable(IdentifyExecutable(app0 / "eboot.bin", build, builds), build, builds), builds);
 }
 
 const GameBuild* BuildOfImageReport(const std::string& report, std::span<const GameBuild> builds) {
     const std::string title = JsonString(report, "title_id");
     const std::string sha = JsonString(report, "eboot_sha256");
+    const std::string canonical = JsonString(report, "eboot_canonical_sha256"); // not in the reports of earlier versions
     const std::string app_ver = JsonString(report, "app_ver");
     const GameBuild* found = nullptr;
     for (const GameBuild& build : builds) {
-        if (title != build.title_id || !IsBuildExecutable(build, sha)) {
+        if (title != build.title_id || !(IsBuildExecutable(build, sha) || IsBuildCanonical(build, canonical))) {
             continue;
         }
         if (!app_ver.empty()) {
@@ -245,6 +230,41 @@ const GameBuild* BuildOfImageReport(const std::string& report, std::span<const G
 }
 
 } // namespace
+
+GameCheck CheckExecutable(const FileIdentity& found, const GameBuild& build, std::span<const GameBuild> builds) {
+    GameCheck check;
+    check.build = &build;
+    check.executable = found;
+    check.eboot_sha256 = found.sha256;
+    switch (found.kind) {
+    case FileKind::kOfficial:
+    case FileKind::kKnownVariant: check.state = GameFileState::kValid; break;
+    case FileKind::kEquivalent:
+        check.state = GameFileState::kValid;
+        check.detail = "eboot.bin is another packaging of the executable of " + std::string(build.label) + ": SHA-256 " +
+                       found.sha256 + ", canonical identity " + found.canonical_sha256;
+        break;
+    case FileKind::kUnreadable:
+        check.state = GameFileState::kReadError;
+        check.detail = "cannot read eboot.bin";
+        break;
+    case FileKind::kIncomplete:
+    case FileKind::kCorrupted:
+        check.state = GameFileState::kReadError;
+        check.detail = "eboot.bin is damaged: " + found.problem + ": SHA-256 " + found.sha256;
+        check.file = "eboot.bin";
+        break;
+    case FileKind::kOtherBuild:
+    case FileKind::kUnknown:
+    case FileKind::kUnsupportedFormat:
+        check.state = GameFileState::kDifferentVersion;
+        check.foreign = found.build;
+        check.file = "eboot.bin";
+        check.detail = ExecutableMismatch(build, found, builds);
+        break;
+    }
+    return check;
+}
 
 std::string PreparationScope(const std::filesystem::path& app0) {
     std::string marker;
@@ -476,7 +496,7 @@ PinnedBuild PinnedBuildFromEnvironment(const GameRoots& roots) {
 
 GameCheck CheckSfoIdentity(const std::string& sfo, std::span<const GameBuild> builds) {
     if (const GameBuild* build = BuildOfSfo(sfo, builds)) {
-        return Result(GameFileState::kValid, {}, {}, build);
+        return Result(GameFileState::kValid, {}, build);
     }
     const std::string title = SfoString(sfo, "TITLE_ID");
     const auto same_title = std::find_if(builds.begin(), builds.end(),
@@ -515,7 +535,7 @@ GameCheck CheckPackageIdentity(const std::string& sfo, std::span<const GameBuild
     }
     for (const GameBuild& build : builds) {
         if (title == build.title_id && SameIdentity(sfo, FinishedLayer(build))) {
-            GameCheck check = Result(GameFileState::kValid, {}, {}, &build);
+            GameCheck check = Result(GameFileState::kValid, {}, &build);
             check.layer = build.layers.size() - 1;
             return check;
         }
@@ -523,7 +543,7 @@ GameCheck CheckPackageIdentity(const std::string& sfo, std::span<const GameBuild
     return Result(GameFileState::kDifferentVersion,
                   "param.sfo APP_VER " + Shown(SfoString(sfo, "APP_VER")) + " / VERSION " +
                       Shown(SfoString(sfo, "VERSION")) + " is not part of a supported build",
-                  {}, &*same_title);
+                  &*same_title);
 }
 
 GameCheck CheckGameTree(const std::filesystem::path& app0, std::span<const GameBuild> builds) {
@@ -546,7 +566,7 @@ GameCheck CheckGameTree(const std::filesystem::path& app0, std::span<const GameB
             return MissingFile(name, build);
         }
     }
-    return CheckModules(app0, CheckExecutable(app0, build, builds), builds);
+    return CheckGameCode(app0, build, builds);
 }
 
 bool HoldsUpdateOnly(const std::filesystem::path& app0, const GameBuild& build, std::span<const GameBuild> builds) {
@@ -569,7 +589,7 @@ GameCheck CheckUpdateTree(const std::filesystem::path& app0, std::span<const Gam
     const GameBuild& build = *identity.build;
     const GameBuild* base = BaseBuildOf(build, builds);
     if (!base) {
-        return Result(GameFileState::kDifferentVersion, std::string(build.label) + " is not an update", {}, &build);
+        return Result(GameFileState::kDifferentVersion, std::string(build.label) + " is not an update", &build);
     }
     if (!IsRegularNonEmpty(app0 / "eboot.bin")) {
         return MissingFile("eboot.bin", build);
@@ -584,7 +604,7 @@ GameCheck CheckUpdateTree(const std::filesystem::path& app0, std::span<const Gam
             return MissingFile(name, build);
         }
     }
-    return CheckModules(app0, CheckExecutable(app0, build, builds), builds);
+    return CheckGameCode(app0, build, builds);
 }
 
 GameCheck CheckGameFiles(const GamePaths& paths, std::span<const GameBuild> builds) {
@@ -615,26 +635,30 @@ GameCheck CheckGameFiles(const GamePaths& paths, std::span<const GameBuild> buil
         return tree;
     }
     const GameBuild& build = *tree.build;
-    const std::string& sha = tree.eboot_sha256;
+    const auto refuse = [&](GameFileState state, std::string detail) {
+        GameCheck check = tree;
+        check.state = state;
+        check.detail = std::move(detail);
+        return check;
+    };
     if (version != build.version) {
-        return Result(GameFileState::kDifferentVersion,
-                      "prepared version " + version + " but the game files are " + build.label, sha, &build);
+        return refuse(GameFileState::kDifferentVersion, "prepared version " + version + " but the game files are " + build.label);
     }
     for (const char* name : kImageFiles) {
         if (!IsRegularNonEmpty(paths.image_dir / name)) {
-            return Result(GameFileState::kMissing, std::string("boot image: missing ") + name, sha, &build);
+            return refuse(GameFileState::kMissing, std::string("boot image: missing ") + name);
         }
     }
     if (!StartsWith(paths.image_dir / "boot.bin", kBootImageMagic) ||
         !StartsWith(paths.image_dir / "content.bin", kContentProfileMagic)) {
-        return Result(GameFileState::kMissing, "boot image: outdated format, install the game again", sha, &build);
+        return refuse(GameFileState::kMissing, "boot image: outdated format, install the game again");
     }
     std::string report;
     if (!ReadSmallFile(paths.image_dir / "image.json", report)) {
-        return Result(GameFileState::kReadError, "cannot read the boot image report", sha, &build);
+        return refuse(GameFileState::kReadError, "cannot read the boot image report");
     }
-    if (BuildOfImageReport(report, builds) != &build) {
-        return Result(GameFileState::kDifferentVersion, "the boot image was built from another eboot.bin", sha, &build);
+    if (BuildOfImageReport(report, builds) != &build || JsonString(report, "eboot_sha256") != tree.eboot_sha256) {
+        return refuse(GameFileState::kDifferentVersion, "the boot image was built from another eboot.bin");
     }
     return tree;
 }
@@ -654,7 +678,8 @@ std::string ImageBuildProblem(const char* image_dir) {
         return "the boot image report (image.json) cannot be read";
     }
     return "boot image of title " + Shown(JsonString(report, "title_id")) + ", APP_VER " + Shown(JsonString(report, "app_ver")) +
-           ", eboot SHA-256 " + Shown(JsonString(report, "eboot_sha256")) + " is not the executable of " + SupportedBuildsText();
+           ", eboot SHA-256 " + Shown(JsonString(report, "eboot_sha256")) + ", canonical identity " +
+           Shown(JsonString(report, "eboot_canonical_sha256")) + " is not the executable of " + SupportedBuildsText();
 }
 
 } // namespace tsr

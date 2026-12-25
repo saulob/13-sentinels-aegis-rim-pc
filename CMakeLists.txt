@@ -232,6 +232,9 @@ tsr_add_test(tsr-graphics-tests tests/graphics_tests.cpp)
 target_link_libraries(tsr-graphics-tests PRIVATE tsr_launcher_core)
 tsr_add_test(tsr-build-parity-tests tests/build_parity_tests.cpp ${TSR_HOOK_SOURCES} src/lzcnt_compat.c src/isa_emulate.c)
 target_link_libraries(tsr-build-parity-tests PRIVATE tsr_launcher_core)
+tsr_add_test(tsr-executable-identity-tests tests/executable_identity_tests.cpp ${TSR_HOOK_SOURCES} src/lzcnt_compat.c
+    src/isa_emulate.c)
+target_link_libraries(tsr-executable-identity-tests PRIVATE tsr_launcher_core)
 # Windows and Linux offer the same features: the shared feature contract of the nine builds and the platform matrix.
 tsr_add_test(tsr-platform-parity-tests tests/platform_parity_tests.cpp ${TSR_HOOK_SOURCES} src/lzcnt_compat.c src/isa_emulate.c
     launcher/update_config.cpp launcher/updater/update_platform.cpp launcher/updater/update_paths.cpp

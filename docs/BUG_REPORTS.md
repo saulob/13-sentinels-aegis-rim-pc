@@ -38,6 +38,19 @@ Exactly the fields of the preview, and nothing else:
 Not sent: saves, game files, screenshots, settings files, crash dumps, other logs. No report is sent for a crash by
 itself, and no log is sent without the player's confirmation.
 
+## Game files the port does not recognize
+
+When an installation is refused because of its `eboot.bin`, the launcher writes a block between `Unsupported 13 Sentinels:
+Aegis Rim build diagnostics begin` and `... end` to its log: TITLE, TITLE_ID, CONTENT_ID, APP_VER, VERSION, CATEGORY and
+region, whether a package or a folder was selected, the size, SHA-256 and canonical identity of `eboot.bin` and the three
+modules, what they were recognized as and why, the address, size and SHA-256 of each segment of an unrecognized file, and
+the names and sizes of the game's files.
+
+The block holds no contents of the game's files and no folder of the player's; another line of the raw log names the
+folder that was selected, which the filtered copy of **Save report** hides. Writing it sends nothing: it leaves the PC
+only when the player attaches the log to an issue or confirms a report. The log is all that is needed: never ask a
+player for `eboot.bin`, a module or a package. [FIRST_BOOT.md](FIRST_BOOT.md#executable-identity) explains the results.
+
 ## Privacy
 
 `launcher/log_scrubber.cpp` filters the description and the log before they are shown or sent. It removes or masks

@@ -1639,7 +1639,11 @@ void ModuleTable() {
         for (size_t i = 0; i < build.modules.size(); ++i) {
             const std::string_view sha256 = build.modules[i];
             CHECK(sha256.size() == 64 && sha256.find_first_not_of("0123456789abcdef") == std::string_view::npos);
-            CHECK(!OtherModuleBuild(build, i, sha256, SupportedBuilds()));
+            const GameBuild& made_up = Build(BuildKey(build));
+            const std::string module = ModuleFor(sha256);
+            const FileIdentity own = IdentifyModule({reinterpret_cast<const uint8_t*>(module.data()), module.size()}, i, &made_up,
+                                                    made_up.title_id, All());
+            CHECK(own.kind == FileKind::kOfficial && own.build == &made_up);
             CHECK(Has(BuildsWithModule(i, sha256), build.label));
             CHECK(BuildsWithModule((i + 1) % build.modules.size(), sha256).empty());
             CHECK(!base || build.update_modules == (sha256 != base->modules[i]));

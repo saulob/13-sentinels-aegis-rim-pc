@@ -202,7 +202,11 @@ void TestScriptsAgree() {
     CHECK(!script.empty());
     for (const GameBuild& build : SupportedBuilds()) {
         CHECK(script.find(build.eboot_sha256) != std::string::npos);
+        CHECK(script.find(build.eboot_canonical_sha256) != std::string::npos);
         for (const char* alternate : build.alternate_eboots) {
+            CHECK(script.find(alternate) != std::string::npos);
+        }
+        for (const char* alternate : build.alternate_canonical_sha256) {
             CHECK(script.find(alternate) != std::string::npos);
         }
         CHECK(script.find(std::string("'region': '") + build.region + "'") != std::string::npos);

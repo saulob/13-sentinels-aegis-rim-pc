@@ -45,6 +45,10 @@ hash, never by file name; an update is only laid over the base of its own title 
 repackaged for older firmware; both packagings are the same game and install as the one build. The European executables
 are the American ones (1.00 differs only in a build date string), so they share the American feature sites.
 
+An `eboot.bin` with another hash is accepted only when everything the game loads from it (code, data, addresses and
+linking information) is identical to a listed one, for example when only the build comment or the signature around it
+differs. The same file size, title ID or version is not enough.
+
 ## Using it
 
 1. Windows: run `13_sentinels_aegis_rim.exe`; the launcher opens. Linux: put the AppImage in a folder you can write to,
@@ -84,9 +88,22 @@ Select the folder that holds `eboot.bin`; its name does not matter:
   folder with the update applied.
 - Every file is copied, never moved or linked, so the full size has to be free even on the same drive. The folder is only
   read, and can be moved or deleted once the installation is complete.
-- A folder with missing or damaged files, with an `eboot.bin` that is not one of the listed ones, or that mixes files of
+- A folder with missing or damaged files, with an `eboot.bin` that is not recognized (see below), or that mixes files of
   different versions is refused with the reason and the file. So is one that contains symbolic links or junctions, or that
   overlaps the port's `game` folder.
+
+### "Executable not recognized"
+
+The game is a supported version, but the code or data of its `eboot.bin` is not that of a listed one, or could not be
+compared. Nothing is installed, and an earlier installation stays as it was. To report it:
+
+1. Before closing the launcher, open the **Bug Report** page, choose the log marked "Current launcher session" and press
+   **Save report**. The copy goes to `logs\reports\` with user names and personal folders filtered out. The log itself
+   also names the folder you selected.
+2. Read the copy and attach it to a GitHub issue. It holds the title ID, version, file names, sizes and SHA-256 hashes
+   needed to compare the file with the supported ones, and none of the game's contents.
+
+Nothing is sent by itself. Please do not upload or link `eboot.bin`, `sce_module` files or packages: the log is enough.
 
 ## Launcher
 

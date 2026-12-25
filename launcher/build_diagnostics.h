@@ -6,14 +6,15 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
+#include "game_files.h"
 #include "pkg_extract.h"
 
 namespace tsr {
-
-struct GameBuild;
 
 struct SourceEntry {
     std::string path; // relative, '/' separated
@@ -45,10 +46,13 @@ inline constexpr char kDiagnosticsBegin[] = "Unsupported 13 Sentinels: Aegis Rim
 inline constexpr char kDiagnosticsEnd[] = "Unsupported 13 Sentinels: Aegis Rim build diagnostics end";
 
 // Classifies the selection and, when it is 13 Sentinels: Aegis Rim, describes it. `sfo` is the selection's param.sfo
-// (empty when it has none). Nothing is written.
-UnsupportedReport DiagnoseUnsupportedBuild(const GameSource& source, const std::string& sfo);
+// (empty when it has none). Nothing is written, and of the game's files the lines hold only names, sizes, hashes and
+// header fields.
+UnsupportedReport DiagnoseUnsupportedBuild(const GameSource& source, const std::string& sfo,
+                                           std::span<const GameBuild> builds = SupportedBuilds());
 
-// True when the source carries an eboot.bin that is not `build`'s executable; false when it carries none.
-bool ExecutableDiffers(const GameSource& source, const GameBuild& build);
+// What the source's eboot.bin is next to a param.sfo that names `build`; nothing when it carries none that can be read.
+std::optional<FileIdentity> IdentifySourceExecutable(const GameSource& source, const GameBuild& build,
+                                                     std::span<const GameBuild> builds = SupportedBuilds());
 
 } // namespace tsr

@@ -10,6 +10,12 @@ import struct
 SELF_MAGIC = b'O\x15=\x1d'
 PT_LOAD, PT_DYNAMIC, PT_TLS = 1, 2, 7
 PT_SCE_DYNLIBDATA, PT_SCE_PROCPARAM, PT_SCE_MODULEPARAM, PT_SCE_RELRO = 0x61000000, 0x61000001, 0x61000002, 0x61000010
+PT_SCE_COMMENT, PT_SCE_LIBVERSION = 0x6fffff00, 0x6fffff01
+NEVER_LOADED = (PT_SCE_COMMENT, PT_SCE_LIBVERSION)
+TYPE_NAMES = {PT_LOAD: 'LOAD', PT_DYNAMIC: 'DYNAMIC', 3: 'INTERP', 4: 'NOTE', PT_TLS: 'TLS', PT_SCE_RELRO: 'RELRO',
+              PT_SCE_PROCPARAM: 'PROCPARAM', PT_SCE_MODULEPARAM: 'MODULEPARAM', PT_SCE_DYNLIBDATA: 'DYNLIBDATA',
+              0x6474e550: 'EH_FRAME', PT_SCE_COMMENT: 'COMMENT', PT_SCE_LIBVERSION: 'LIBVERSION'}
+CANONICAL_ALGORITHM = '13S-CANON-EXE-V1'
 DT_NEEDED = 1
 ID_TAGS = {'library': (0x61000013, 0x61000015), 'module': (0x6100000d, 0x6100000f)}
 ID_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-'
@@ -62,7 +68,7 @@ def parse_self(data):
     header_end = header[5] + header[10] * 56
     elf[:header_end] = span(data, base, header_end)
     covered = [(0, header_end)]
-    segments = []
+    segments, mapped = [], set()
     for i in range(count):
         flags, off, size, mem = unpack('<QQQQ', data, 32 + i * 32)
         segments.append(dict(flags=hex(flags), offset=off, size=size))
@@ -76,6 +82,9 @@ def parse_self(data):
         p = ph[index]
         if size != p['filesz'] or size != mem:
             raise ValueError('unsupported blocked segment layout')
+        if index in mapped:
+            raise ValueError(f'segment {index} is there twice')
+        mapped.add(index)
         elf[p['offset']:p['offset'] + size] = span(data, off, size)
         covered.append((p['offset'], p['offset'] + size))
     missing = []
@@ -85,6 +94,60 @@ def parse_self(data):
             if p['type'] in (PT_LOAD, PT_DYNAMIC, PT_SCE_PROCPARAM, PT_SCE_RELRO):
                 raise ValueError(f'required segment {i} is unavailable')
     return bytes(elf), header, ph, segments, missing
+
+
+def declared_size(data, ph, missing):
+    """What the SELF header declares plus the library version list, which follows it and which no segment entry covers."""
+    return unpack('<Q', data, 16)[0] + sum(ph[i]['filesz'] for i in missing if ph[i]['type'] in NEVER_LOADED)
+
+
+def canonical_sha256(data):
+    """The canonical identity of launcher/executable_identity.h; ValueError when the file has none."""
+    elf, _, ph, _, missing = parse_self(data)
+    if declared_size(data, ph, missing) != len(data):
+        raise ValueError(f'the header declares {declared_size(data, ph, missing)} bytes, the file has {len(data)}')
+    for i, p in enumerate(ph):
+        if i in missing and p['type'] not in NEVER_LOADED:
+            raise ValueError(f'segment {i} is not in the file')
+        if p['type'] not in (PT_LOAD, PT_SCE_RELRO):
+            continue
+        if p['filesz'] > p['memsz'] or p['vaddr'] + p['memsz'] > MAX_IMAGE:
+            raise ValueError(f'segment {i} does not fit in the image')
+        for j, other in enumerate(ph[:i]):
+            if (other['type'] in (PT_LOAD, PT_SCE_RELRO) and p['vaddr'] < other['vaddr'] + other['memsz']
+                    and other['vaddr'] < p['vaddr'] + p['memsz']):
+                raise ValueError(f'segments {j} and {i} overlap')
+    if not {PT_DYNAMIC, PT_SCE_DYNLIBDATA} <= {p['type'] for p in ph}:
+        raise ValueError('it has no dynamic linking data')
+    loaded = [p for p in ph if p['type'] not in NEVER_LOADED]
+    digest = hashlib.sha256(CANONICAL_ALGORITHM.encode() + b'\0' + elf[:7] + elf[16:20] + elf[24:32] + struct.pack('<I', len(loaded)))
+    for p in loaded:
+        digest.update(struct.pack('<IIQQQQ', *(p[key] for key in ('type', 'flags', 'vaddr', 'filesz', 'memsz', 'align'))))
+        digest.update(span(elf, p['offset'], p['filesz']))
+    return digest.hexdigest()
+
+
+def describe_self(data):
+    """The lines the launcher logs for an unrecognized executable or module (DescribeSelf in executable_identity.cpp)."""
+    elf, header, ph, _, missing = parse_self(data)
+    lines = [f'SDK version {unpack("<I", elf, p["offset"] + 16)[0]:#x}' for p in ph
+             if p['type'] in (PT_SCE_PROCPARAM, PT_SCE_MODULEPARAM) and p['filesz'] >= 20]
+    count, = unpack('<H', data, 24)
+    at = ((32 + count * 32 + header[5] + len(ph) * 56 + 15) & ~15) + 32
+    if declared_size(data, ph, missing) == len(data) and at + 32 <= len(data):
+        whole, tail = bytearray(elf), unpack('<Q', data, 16)[0]
+        for i in missing:
+            if ph[i]['type'] in NEVER_LOADED:
+                whole[ph[i]['offset']:ph[i]['offset'] + ph[i]['filesz']] = data[tail:tail + ph[i]['filesz']]
+                tail += ph[i]['filesz']
+        stored = data[at:at + 32]
+        lines.append(f'embedded digest {stored.hex()}, {"" if stored == hashlib.sha256(whole).digest() else "not "}the one of its contents')
+    for i, p in enumerate(ph):
+        lines.append(f'segment {i} {TYPE_NAMES.get(p["type"], "other")} {p["type"]:#x}, flags {p["flags"]:#x}, '
+                     f'address {p["vaddr"]:#x}, file {p["filesz"]:#x}, memory {p["memsz"]:#x}'
+                     + ('' if i in missing else f', SHA-256 {hashlib.sha256(span(elf, p["offset"], p["filesz"])).hexdigest()}')
+                     + (', never loaded' if p['type'] in NEVER_LOADED else ''))
+    return lines
 
 
 def parse_sfo(data):
@@ -151,9 +214,13 @@ def read_module(path):
             target, info, addend = unpack('<QQq', table, pos)
             relocations.append((target, info & 0xffffffff, info >> 32, addend))
     needed = [string(v) for t, v in dynamic if t == DT_NEEDED]
+    try:
+        content = canonical_sha256(source)
+    except ValueError:
+        content = None
     return dict(elf=elf, header=header, ph=ph, tags=tags, symbols=symbols, relocs=relocations,
                 identity=identity, libraries=libraries, modules=modules, needed=needed,
-                sha256=hashlib.sha256(source).hexdigest(), size=len(source), missing=missing)
+                sha256=hashlib.sha256(source).hexdigest(), canonical_sha256=content, size=len(source), missing=missing)
 
 
 def canonical(identity, fallback=None):

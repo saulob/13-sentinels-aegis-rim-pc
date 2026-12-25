@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "executable_identity.h"
 #include "game_profile.h"
 
 namespace tsr {
@@ -32,6 +33,7 @@ struct GameCheck {
     GameFileState state = GameFileState::kMissing;
     std::string detail;       // for the log, not the UI
     std::string eboot_sha256; // lower-case hex, set once eboot.bin was read
+    FileIdentity executable;  // what eboot.bin was found to be, likewise
     std::string missing;      // kMissing: the game file that is absent or empty
     std::string file;         // the game file that is damaged, or that belongs to `foreign`
     const GameBuild* foreign = nullptr; // kDifferentVersion: the supported build `file` was found to be from
@@ -82,6 +84,9 @@ bool HoldsUpdateOnly(const std::filesystem::path& app0, const GameBuild& build,
                      std::span<const GameBuild> builds = SupportedBuilds());
 // The same check as CheckGameTree for such a folder: everything the update's package brings.
 GameCheck CheckUpdateTree(const std::filesystem::path& app0, std::span<const GameBuild> builds = SupportedBuilds());
+
+// What the identity of an eboot.bin next to a param.sfo that names `build` means for the game: the same everywhere.
+GameCheck CheckExecutable(const FileIdentity& found, const GameBuild& build, std::span<const GameBuild> builds = SupportedBuilds());
 
 // TITLE_ID, CONTENT_ID, APP_VER and VERSION of a finished game's param.sfo name a supported build.
 GameCheck CheckSfoIdentity(const std::string& sfo, std::span<const GameBuild> builds = SupportedBuilds());

@@ -33,7 +33,7 @@ target_link_libraries(tsr_imgui_sdl PUBLIC SDL3::SDL3)
 # options: no window needed (tests link only this).
 find_package(ZLIB REQUIRED)
 add_library(tsr_launcher_core STATIC boot_image.cpp build_diagnostics.cpp controller_prompts.cpp cpk_patch.cpp language_support.cpp
-    file_browser.cpp folder_dialog.cpp game_files.cpp game_install.cpp
+    executable_identity.cpp file_browser.cpp folder_dialog.cpp game_files.cpp game_install.cpp
     game_process.cpp game_profile.cpp header_art.cpp http_post.cpp incident_client.cpp incident_report.cpp install_fs.cpp
     install_lock.cpp install_source.cpp json_lite.cpp
     log_scrubber.cpp options.cpp page_icons.cpp paths.cpp pkg_extract.cpp report_history.cpp resolution.c settings.cpp

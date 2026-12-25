@@ -1,5 +1,6 @@
 #include "game_profile.h"
 
+#include <algorithm>
 #include <string_view>
 
 namespace tsr {
@@ -30,6 +31,7 @@ constexpr const char* kJapanUpdate104Files[] = {"ROBO_PATCH.CPK", "sce_discmap_p
 constexpr const char* kAsiaFiles[] = {"ROBO_TW.CPK"};
 // EUR 1.01 also comes repackaged for older firmware: the same game, its eboot.bin differing only in the SDK version.
 constexpr const char* kEuropeUpdate101Alternates[] = {"123730cd2ee9b1ebbed4a6cc2fe7854154aad82645ef12da15d7e34b82da6b28"};
+constexpr const char* kEuropeUpdate101AlternateIdentities[] = {"113ca89794cc2b58b3d320396617e0f33256eeaacca84b109131cccdf2fddcd5"};
 
 // The sce_module files of the real installations. USA 1.01 and Europe 1.01 ship none and run with their base's.
 constexpr const char* kModulesUsa100[] = {"848c8fcaf423ea2a0dcc2c7caec35ad4579549ee208a0de653c1ff09fc47fdeb",
@@ -44,6 +46,20 @@ constexpr const char* kModulesJapan100[] = {"63d9c111e8dbac3febd7bc6a12f4f9010c1
 constexpr const char* kModulesAsia100[] = {"1134dd7992b58bfe818041ff140340c1fabd22542f07b4d16766bf24fc0ec5ea",
                                            "ad2ab8c60e09b87bf241ed59064232426780d07a26e4b37a49c3ab991f6212a9",
                                            "91183ec4e7085b8fc1f1f40570db7baad5f0d2152d091d0976f847fa3904e2b5"};
+
+// The canonical identities of the same files.
+constexpr const char* kModuleIdentitiesUsa100[] = {"5f8e2fe5c74a90cd8861bbffd39a13f090943e5e57cae9222650af6e4c1d06ca",
+                                                   "c269f7337cda1f4527c78f0b1f3a5967bc9688ddadc68939bfc0ee8b54d75738",
+                                                   "03d94343f6b56e1c7307dcfe4fcbb42181eb14a6bf65c7a551ab044c952cd441"};
+constexpr const char* kModuleIdentitiesUsa102[] = {"077ff804998397204d59fe89671941164c996e1d68b0ca2fc4789651eacfdcb7",
+                                                   "4678237f14aa53fd0315ea1701c907b473759815a713501b063b7f88f96fc96f",
+                                                   "0f916c0efef49cff3d96bf18cd1a0abfda45773acb832174a7dfb3258c80926f"};
+constexpr const char* kModuleIdentitiesJapan100[] = {"68a98296818ca37a44a99b09492b3d244b6b8084888dd720f4d41c9386d2b493",
+                                                     "e9ff3637fd76b20e2693ed8c5e140af1560a846540fee144900d1b9c84814dc7",
+                                                     "65364f390f328e56b45a0c07ddd6d20ef7b29fd09687db6d3cde71534e38bdd5"};
+constexpr const char* kModuleIdentitiesAsia100[] = {"dd00dbf473c0cc23987f0bcad8024b833c086728ba6f0d0f4aacd0e7bafe4eab",
+                                                    "5baa2493c48d099c2dc3bc3e4a1d6b09bbe5fa4e98d27b89df5b2bd95ee05d0e",
+                                                    "8bcedaeb2fa6718e8f267119380a4d8fdac60ba0d1a360f06855c549f4beb599"};
 
 constexpr const char* kBasePromptArchives[] = {"ROBO_US.CPK", "ROBO_FR.CPK", "ROBO_GE.CPK", "ROBO_IT.CPK", "ROBO_SP.CPK"};
 // 1.02 reads its button atlas from the ROBO_PATCH2 archives and the manual pages from the base ones.
@@ -148,58 +164,77 @@ constexpr GameBuild kGameBuilds[] = {
      .extra_files = kBaseFiles, .label = "CUSA19610 1.00 USA", .region = "USA", .layers = kBaseLayers,
      .resolution_sites = kResolutionSites100, .text_languages = kLanguages,
      .prompt_archives = kBasePromptArchives, .english_voices = false, .prompt_patch = "1.00", .voice_archive = "ROBO_US.CPK",
-     .modules = kModulesUsa100},
+     .modules = kModulesUsa100,
+     .eboot_canonical_sha256 = "cbea75bb31b470b5bd21342ccdad1b652e06f8bb0ae326adf7664f08b8d4a9cf",
+     .module_canonical_sha256 = kModuleIdentitiesUsa100},
     {.title_id = "CUSA19610", .content_id = kUsaContent, .version = "1.01", .folder = "CUSA19610-1.01",
      .eboot_sha256 = "dafcc5f005da0eb74f7289c6dad4e8b8079a400e4832b3bc0a47b1c26a050533", .regional_archive = "ROBO_US.CPK",
      .extra_files = kUpdate101Files, .label = "CUSA19610 1.01 USA", .region = "USA", .layers = kUpdate101Layers,
      .resolution_sites = kResolutionSites101, .text_languages = kLanguages,
      .prompt_archives = kBasePromptArchives, .english_voices = true, .prompt_patch = "1.00", .voice_archive = "ROBO_US.CPK",
-     .english_voice_archive = "ROBO_PATCH_US.CPK", .modules = kModulesUsa100},
+     .english_voice_archive = "ROBO_PATCH_US.CPK", .modules = kModulesUsa100,
+     .eboot_canonical_sha256 = "eab1790e2a612f2d679a03cc844a89d105a5d241ebb316910e5f9ab8b6c8b19c",
+     .module_canonical_sha256 = kModuleIdentitiesUsa100},
     {.title_id = "CUSA19610", .content_id = kUsaContent, .version = "1.02", .folder = "CUSA19610-1.02",
      .eboot_sha256 = "075250099ba56c2e8f35b4dc8d35b25c5f98304e45c8546c790d56fe87803ff1", .regional_archive = "ROBO_US.CPK",
      .extra_files = kUpdate102Files, .label = "CUSA19610 1.02 USA", .region = "USA", .layers = kUpdate102Layers,
      .resolution_sites = kResolutionSites102, .text_languages = kLanguages,
      .prompt_archives = kUpdatePromptArchives, .english_voices = true, .prompt_patch = "1.02", .voice_archive = "ROBO_US.CPK",
-     .english_voice_archive = "ROBO_PATCH_US.CPK", .update_modules = true, .modules = kModulesUsa102},
-    // The European executables are the American ones: 1.00 differs only in its build date string, 1.01 not at all.
+     .english_voice_archive = "ROBO_PATCH_US.CPK", .update_modules = true, .modules = kModulesUsa102,
+     .eboot_canonical_sha256 = "3cc2803ef88bb34f50f450d4880b8278c5c46e1a7b9bc467bcef24b6f63a69bc",
+     .module_canonical_sha256 = kModuleIdentitiesUsa102},
+    // The European executables are the American ones: 1.00 differs only in its build date and link fingerprint, 1.01 not at all.
     {.title_id = "CUSA19620", .content_id = kEuropeContent, .version = "1.00", .folder = "CUSA19620-1.00",
      .eboot_sha256 = "e4df1d07de8afac5f55c91ea5f54f86f8b3c9999ca7e2ac3d602d04ea11490e1", .regional_archive = "ROBO_US.CPK",
      .extra_files = kBaseFiles, .label = "CUSA19620 1.00 Europe", .region = "Europe", .layers = kEuropeBaseLayers,
      .resolution_sites = kResolutionSites100, .text_languages = kLanguages,
      .prompt_archives = kBasePromptArchives, .english_voices = false, .prompt_patch = "eu-1.00", .voice_archive = "ROBO_US.CPK",
-     .code_build = "CUSA19610-1.00", .modules = kModulesUsa100},
+     .code_build = "CUSA19610-1.00", .modules = kModulesUsa100,
+     .eboot_canonical_sha256 = "bd385168404370a8ea89e758bf48197cfe3111947e3e74c2eb1be5a192f03cf1",
+     .module_canonical_sha256 = kModuleIdentitiesUsa100},
     {.title_id = "CUSA19620", .content_id = kEuropeContent, .version = "1.01", .folder = "CUSA19620-1.01",
      .eboot_sha256 = "dafcc5f005da0eb74f7289c6dad4e8b8079a400e4832b3bc0a47b1c26a050533", .regional_archive = "ROBO_US.CPK",
      .extra_files = kUpdate101Files, .label = "CUSA19620 1.01 Europe", .region = "Europe", .layers = kEuropeUpdate101Layers,
      .resolution_sites = kResolutionSites101, .text_languages = kLanguages,
      .prompt_archives = kBasePromptArchives, .english_voices = true, .prompt_patch = "eu-1.00", .voice_archive = "ROBO_US.CPK",
      .english_voice_archive = "ROBO_PATCH_US.CPK", .code_build = "CUSA19610-1.01", .alternate_eboots = kEuropeUpdate101Alternates,
-     .modules = kModulesUsa100},
+     .modules = kModulesUsa100,
+     .eboot_canonical_sha256 = "eab1790e2a612f2d679a03cc844a89d105a5d241ebb316910e5f9ab8b6c8b19c",
+     .alternate_canonical_sha256 = kEuropeUpdate101AlternateIdentities,
+     .module_canonical_sha256 = kModuleIdentitiesUsa100},
     {.title_id = "CUSA10602", .content_id = kJapanContent, .version = "1.00", .folder = "CUSA10602-1.00",
      .eboot_sha256 = "6d6f67ce332091875c56d211a60d1158075e6516afc0b188029ed420dee85d0c", .regional_archive = "ROBO.CPK",
      .extra_files = {}, .label = "CUSA10602 1.00 Japan", .region = "Japan", .layers = kBaseLayers,
      .resolution_sites = kResolutionSitesJapan100, .text_languages = kJapaneseLanguages,
      .prompt_archives = kJapanBasePromptArchives, .english_voices = false, .prompt_patch = "jp-1.00", .voice_archive = "ROBO.CPK",
-     .modules = kModulesJapan100},
+     .modules = kModulesJapan100,
+     .eboot_canonical_sha256 = "2c66fed6e23c558e32655812889dbae99a1c0514c032a81415df983c476f36cb",
+     .module_canonical_sha256 = kModuleIdentitiesJapan100},
     {.title_id = "CUSA10602", .content_id = kJapanContent, .version = "1.03", .folder = "CUSA10602-1.03",
      .eboot_sha256 = "fdd1b5ad5d8a42caf81397f19dc53914bcc927fe06fd077845d425528e07c11a", .regional_archive = "ROBO.CPK",
      .extra_files = kJapanUpdate103Files, .label = "CUSA10602 1.03 Japan", .region = "Japan", .layers = kJapanUpdate103Layers,
      .resolution_sites = kResolutionSitesJapan103, .text_languages = kJapaneseLanguages,
      .prompt_archives = kJapanUpdatePromptArchives, .english_voices = false, .prompt_patch = "jp-1.03",
-     .voice_archive = "ROBO_PATCH.CPK", .update_modules = true, .modules = kModulesUsa100},
+     .voice_archive = "ROBO_PATCH.CPK", .update_modules = true, .modules = kModulesUsa100,
+     .eboot_canonical_sha256 = "60c3bfcb6e605c96c014c445980c3fb8398a443a06dba16a2e40e75af3931939",
+     .module_canonical_sha256 = kModuleIdentitiesUsa100},
     {.title_id = "CUSA10602", .content_id = kJapanContent, .version = "1.04", .folder = "CUSA10602-1.04",
      .eboot_sha256 = "3bcaeac50607e4ded31b5123a4170f646bdb0441a070fe9ce6757dfd60c4fbcb", .regional_archive = "ROBO.CPK",
      .extra_files = kJapanUpdate104Files, .label = "CUSA10602 1.04 Japan", .region = "Japan", .layers = kJapanUpdate104Layers,
      .resolution_sites = kResolutionSitesJapan104, .text_languages = kJapaneseLanguages,
      .prompt_archives = kJapanUpdatePromptArchives, .english_voices = true, .prompt_patch = "jp-1.04",
      .voice_archive = "ROBO_PATCH.CPK", .english_voice_archive = "ROBO_PATCH.CPK", .update_modules = true,
-     .modules = kModulesUsa102},
+     .modules = kModulesUsa102,
+     .eboot_canonical_sha256 = "81f144144e15406e927a3a55a6dd0e3eff40a3fbed830824f22c1c25e6d1b20c",
+     .module_canonical_sha256 = kModuleIdentitiesUsa102},
     {.title_id = "CUSA18093", .content_id = kAsiaContent, .version = "1.00", .folder = "CUSA18093-1.00",
      .eboot_sha256 = "dd6d54e99b1246dbecd1fa9556bf90e58fe6ff5cfdf01f010bfd9a4c6c572bcf", .regional_archive = "ROBO_CN.CPK",
      .extra_files = kAsiaFiles, .label = "CUSA18093 1.00 Asia", .region = "Asia", .layers = kAsiaBaseLayers,
      .resolution_sites = kResolutionSitesAsia100, .text_languages = kAsianLanguages,
      .prompt_archives = kAsiaPromptArchives, .english_voices = false, .prompt_patch = "asia-1.00", .voice_archive = "ROBO_CN.CPK",
-     .modules = kModulesAsia100},
+     .modules = kModulesAsia100,
+     .eboot_canonical_sha256 = "f9b55ff56b5c83716e9e67b0d84aee2ee4820d9baaa98606a3345705ca03af9a",
+     .module_canonical_sha256 = kModuleIdentitiesAsia100},
 };
 
 bool SameLayer(const PackageLayer& a, const PackageLayer& b) {
@@ -242,29 +277,9 @@ const GameBuild* BaseBuildOf(const GameBuild& build, std::span<const GameBuild> 
     return nullptr;
 }
 
-const GameBuild* OtherModuleBuild(const GameBuild& build, size_t module, std::string_view sha256,
-                                  std::span<const GameBuild> builds) {
-    if (HasModule(build, module, sha256)) {
-        return nullptr;
-    }
-    if (const GameBuild* base = BaseBuildOf(build, builds); base && HasModule(*base, module, sha256)) {
-        return base;
-    }
-    const GameBuild* found = nullptr;
-    for (const GameBuild& other : builds) {
-        if (HasModule(other, module, sha256)) {
-            if (std::string_view(other.title_id) == build.title_id) {
-                return &other;
-            }
-            found = found ? found : &other;
-        }
-    }
-    return found;
-}
-
-std::string BuildsWithModule(size_t module, std::string_view sha256) {
+std::string BuildsWithModule(size_t module, std::string_view sha256, std::span<const GameBuild> builds) {
     std::string labels;
-    for (const GameBuild& build : SupportedBuilds()) {
+    for (const GameBuild& build : builds) {
         if (HasModule(build, module, sha256)) {
             labels += (labels.empty() ? "" : ", ") + std::string(build.label);
         }
@@ -314,6 +329,12 @@ bool IsBuildExecutable(const GameBuild& build, std::string_view sha256) {
         }
     }
     return false;
+}
+
+bool IsBuildCanonical(const GameBuild& build, std::string_view canonical_sha256) {
+    const std::span<const char* const> alternates = build.alternate_canonical_sha256;
+    return !canonical_sha256.empty() && (canonical_sha256 == build.eboot_canonical_sha256 ||
+                                         std::find(alternates.begin(), alternates.end(), canonical_sha256) != alternates.end());
 }
 
 std::string CodeBuildKey(const GameBuild& build) {

@@ -1,6 +1,9 @@
 """Read-only report on the executables of an extracted game folder (plaintext SELF check, SDK, modules, imports).
 
-Usage: python scripts/game_report.py <game dir>
+Usage: python scripts/game_report.py [--structure] <game dir>
+
+--structure adds the lines the launcher logs for an executable it does not know, so a player's log can be compared with a
+local copy without the player's file.
 """
 import argparse
 from pathlib import Path
@@ -8,7 +11,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import game_profiles  # noqa: E402
-from ps4_module import procparam_sdk_version, read_module  # noqa: E402
+from ps4_module import CANONICAL_ALGORITHM, describe_self, procparam_sdk_version, read_module  # noqa: E402
 
 
 def describe(path):
@@ -22,6 +25,7 @@ def describe(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('game', type=Path)
+    parser.add_argument('--structure', action='store_true', help='add the header fields and the SHA-256 of each segment')
     args = parser.parse_args()
     game = args.game
     profile = game_profiles.profile(game)
@@ -39,10 +43,13 @@ def main():
         print(f'  {name}: plaintext SELF, {path.stat().st_size:,} bytes, imports {imports}, exports {exports}, '
               f'relocations {len(module["relocs"])}{extra}')
         print(f'    sha256 {module["sha256"]}')
+        print(f'    canonical identity ({CANONICAL_ALGORITHM}) {module["canonical_sha256"] or "none"}')
+        for line in describe_self(path.read_bytes()) if args.structure else ():
+            print(f'    {line}')
         if profile and name == profile['entry']:
             version = game_profiles.version_of(game)
             build = profile['versions'].get(version or '')
-            matches = bool(build) and game_profiles.accepts_eboot(build, module['sha256'])
+            matches = bool(build) and game_profiles.accepts_eboot(build, module['sha256'], module['canonical_sha256'])
             print(f'    profile: version {version or "unknown"}, entry hash '
                   f'{"matches" if matches else "DOES NOT match"} the profile')
             if not matches:

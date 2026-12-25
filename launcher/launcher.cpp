@@ -276,6 +276,8 @@ GameCheck CheckAndLog(const GamePaths& paths) {
     }
     if (!check.eboot_sha256.empty()) {
         Log("eboot.bin SHA-256 %s", check.eboot_sha256.c_str());
+        Log("eboot.bin recognized as: %s, canonical identity %s", FileKindName(check.executable.kind),
+            check.executable.canonical_sha256.empty() ? "none" : check.executable.canonical_sha256.c_str());
     }
     return check;
 }

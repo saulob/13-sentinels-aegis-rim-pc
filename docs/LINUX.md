@@ -49,7 +49,7 @@ pins change.
 | Command | Result |
 | --- | --- |
 | `tools/build.sh` | fetches `gpu/deps.txt`, builds FFmpeg once, builds `build/cmake/linux/bin/13_sentinels_aegis_rim` |
-| `tools/build.sh --test` | also builds and runs the 27 headless Linux tests (`TSR_TEST_IMAGES`: the real boot images of the nine builds) |
+| `tools/build.sh --test` | also builds and runs the 28 headless Linux tests (`TSR_TEST_IMAGES`: the real boot images of the nine builds) |
 | `tools/test-linux.sh TEST...` | brings a Linux mirror of the checkout up to date and builds and runs only those tests there |
 | `tools/package-linux.sh` | `dist/13SentinelsAegisRimPC-v<version>-x86_64.AppImage` and `.sha256`; debug symbols in `dist/<name>-symbols/` |
 | `tools/package-linux.sh --self-test` | runs every release check on fixtures that must pass and fixtures that must fail |

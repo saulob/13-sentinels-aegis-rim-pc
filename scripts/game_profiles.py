@@ -24,18 +24,21 @@ PROFILES = {
             '1.00': {
                 'layers': (BASE_LAYER,),
                 'eboot_sha256': 'cf7e90939842b3c9c02f9116e26c2e398610312217fea05d52a1595c60ed5950',
+                'eboot_canonical_sha256': 'cbea75bb31b470b5bd21342ccdad1b652e06f8bb0ae326adf7664f08b8d4a9cf',
                 'folder': 'CUSA19610-1.00', 'regional_archive': 'ROBO_US.CPK', 'extra_files': LANGUAGE_ARCHIVES,
             },
             # Each update is laid over the base package alone; its eboot also opens the ROBO_PATCH archives it ships.
             '1.01': {
                 'layers': (BASE_LAYER, {'app_ver': '01.01', 'sfo_version': '01.00', 'update': True}),
                 'eboot_sha256': 'dafcc5f005da0eb74f7289c6dad4e8b8079a400e4832b3bc0a47b1c26a050533',
+                'eboot_canonical_sha256': 'eab1790e2a612f2d679a03cc844a89d105a5d241ebb316910e5f9ab8b6c8b19c',
                 'folder': 'CUSA19610-1.01', 'regional_archive': 'ROBO_US.CPK',
                 'extra_files': LANGUAGE_ARCHIVES + ('ROBO_PATCH_US.CPK', 'sce_discmap_patch.plt'),
             },
             '1.02': {
                 'layers': (BASE_LAYER, {'app_ver': '01.02', 'sfo_version': '01.00', 'update': True}),
                 'eboot_sha256': '075250099ba56c2e8f35b4dc8d35b25c5f98304e45c8546c790d56fe87803ff1',
+                'eboot_canonical_sha256': '3cc2803ef88bb34f50f450d4880b8278c5c46e1a7b9bc467bcef24b6f63a69bc',
                 'folder': 'CUSA19610-1.02', 'regional_archive': 'ROBO_US.CPK',
                 'extra_files': LANGUAGE_ARCHIVES + (
                     'ROBO_PATCH_US.CPK', 'ROBO_PATCH2_US.CPK', 'ROBO_PATCH2_FR.CPK', 'ROBO_PATCH2_GE.CPK',
@@ -55,13 +58,16 @@ PROFILES = {
             '1.00': {
                 'layers': (BASE_LAYER_0101,),
                 'eboot_sha256': 'e4df1d07de8afac5f55c91ea5f54f86f8b3c9999ca7e2ac3d602d04ea11490e1',
+                'eboot_canonical_sha256': 'bd385168404370a8ea89e758bf48197cfe3111947e3e74c2eb1be5a192f03cf1',
                 'folder': 'CUSA19620-1.00', 'regional_archive': 'ROBO_US.CPK', 'extra_files': LANGUAGE_ARCHIVES,
             },
             '1.01': {
                 'layers': (BASE_LAYER_0101, {'app_ver': '01.01', 'sfo_version': '01.00', 'update': True}),
                 'eboot_sha256': 'dafcc5f005da0eb74f7289c6dad4e8b8079a400e4832b3bc0a47b1c26a050533',
+                'eboot_canonical_sha256': 'eab1790e2a612f2d679a03cc844a89d105a5d241ebb316910e5f9ab8b6c8b19c',
                 # The same update repackaged for older firmware: only the eboot's SDK version fields differ.
                 'alternate_eboots': ('123730cd2ee9b1ebbed4a6cc2fe7854154aad82645ef12da15d7e34b82da6b28',),
+                'alternate_canonical_sha256': ('113ca89794cc2b58b3d320396617e0f33256eeaacca84b109131cccdf2fddcd5',),
                 'folder': 'CUSA19620-1.01', 'regional_archive': 'ROBO_US.CPK',
                 'extra_files': LANGUAGE_ARCHIVES + ('ROBO_PATCH_US.CPK', 'sce_discmap_patch.plt'),
             },
@@ -79,11 +85,13 @@ PROFILES = {
             '1.00': {
                 'layers': (BASE_LAYER,),
                 'eboot_sha256': '6d6f67ce332091875c56d211a60d1158075e6516afc0b188029ed420dee85d0c',
+                'eboot_canonical_sha256': '2c66fed6e23c558e32655812889dbae99a1c0514c032a81415df983c476f36cb',
                 'folder': 'CUSA10602-1.00', 'regional_archive': 'ROBO.CPK', 'extra_files': (),
             },
             '1.03': {
                 'layers': (BASE_LAYER, {'app_ver': '01.03', 'sfo_version': '01.00', 'update': True}),
                 'eboot_sha256': 'fdd1b5ad5d8a42caf81397f19dc53914bcc927fe06fd077845d425528e07c11a',
+                'eboot_canonical_sha256': '60c3bfcb6e605c96c014c445980c3fb8398a443a06dba16a2e40e75af3931939',
                 'folder': 'CUSA10602-1.03', 'regional_archive': 'ROBO.CPK',
                 'extra_files': ('ROBO_PATCH.CPK', 'ROBO_PATCH2.CPK', 'sce_discmap_patch.plt'),
             },
@@ -91,6 +99,7 @@ PROFILES = {
             '1.04': {
                 'layers': (BASE_LAYER, {'app_ver': '01.04', 'sfo_version': '01.00', 'update': True}),
                 'eboot_sha256': '3bcaeac50607e4ded31b5123a4170f646bdb0441a070fe9ce6757dfd60c4fbcb',
+                'eboot_canonical_sha256': '81f144144e15406e927a3a55a6dd0e3eff40a3fbed830824f22c1c25e6d1b20c',
                 'folder': 'CUSA10602-1.04', 'regional_archive': 'ROBO.CPK',
                 'extra_files': ('ROBO_PATCH.CPK', 'sce_discmap_patch.plt'),
             },
@@ -108,6 +117,7 @@ PROFILES = {
             '1.00': {
                 'layers': (BASE_LAYER_0101,),
                 'eboot_sha256': 'dd6d54e99b1246dbecd1fa9556bf90e58fe6ff5cfdf01f010bfd9a4c6c572bcf',
+                'eboot_canonical_sha256': 'f9b55ff56b5c83716e9e67b0d84aee2ee4820d9baaa98606a3345705ca03af9a',
                 'folder': 'CUSA18093-1.00', 'regional_archive': 'ROBO_CN.CPK', 'extra_files': ('ROBO_TW.CPK',),
             },
         },
@@ -119,9 +129,10 @@ PROFILES = {
 }
 
 
-def accepts_eboot(build, sha):
-    """True when `sha` is the build's eboot.bin or an alternate packaging of it."""
-    return sha == build['eboot_sha256'] or sha in build.get('alternate_eboots', ())
+def accepts_eboot(build, sha, canonical=None):
+    """True when `sha` is the build's eboot.bin or an alternate packaging of it, or `canonical` the identity of either."""
+    return (sha == build['eboot_sha256'] or sha in build.get('alternate_eboots', ()) or canonical is not None
+            and (canonical == build['eboot_canonical_sha256'] or canonical in build.get('alternate_canonical_sha256', ())))
 
 
 def title_id(game):
