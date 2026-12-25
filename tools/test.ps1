@@ -4,7 +4,8 @@
 .DESCRIPTION
   Needs the build configured once by tools\build.ps1. Only the test targets of the chosen groups are built, incrementally
   in the existing build folder (never cleaned); the game executable and the video core are not rebuilt. A test whose
-  target did not build fails without running, so an older executable can never pass in its place.
+  target did not build fails without running, so an older executable can never pass in its place. Groups without test
+  targets (UbuntuBuild, Imports) need no build and no toolchain, and build and fetch nothing.
 
   Every test runs even after one fails; the exit code is non-zero when any of them failed. A step that cannot run here
   (no installed game, no Python) is SKIPPED with the reason; checks a test leaves out are listed as notes. Nothing is
@@ -14,25 +15,29 @@
   test works on a copy in the build folder. TSR_TEST_PACKAGES names a folder with the real USA packages, which are only
   opened; TSR_TEST_INSTALL adds a full install into that folder.
 .PARAMETER Group
-  Runtime, CPU, SaveData, Packages, Launcher, Updater, Features, Audio, Video, Graphics, Imports, or All (the default).
-  Several can be given.
+  Runtime, CPU, SaveData, Packages, Launcher, Updater, Features, Audio, Video, Graphics, Imports, UbuntuBuild, or All (the
+  default). Several can be given.
+.PARAMETER List
+  Lists the groups and their steps and exits; with -Group only those. Nothing is built or run.
 .PARAMETER TimeoutSeconds
   Fails a test that runs longer than this.
 .EXAMPLE
   .\tools\test.ps1
   .\tools\test.ps1 -Group SaveData
   .\tools\test.ps1 -Group Runtime,Audio
+  .\tools\test.ps1 -Group UbuntuBuild -List
 #>
 [CmdletBinding()]
 param(
     [string[]]$Group = @('All'),
+    [switch]$List,
     [int]$TimeoutSeconds = 300
 )
 
 . (Join-Path $PSScriptRoot '_common.ps1')
 $root = $script:RepoRoot
 $buildDir = Join-Path $root 'build\cmake\clang64'
-$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports')
+$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild')
 # powershell -File passes "-Group A,B" as one string.
 $Group = @($Group | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($name in $Group) {
@@ -157,6 +162,26 @@ function Invoke-Script([string]$Relative) {
     return Result 'PASS'
 }
 
+# tests\ubuntubuild_tests.ps1 runs every part at once and prints one "STATE part: text" line for each.
+$script:ubuntuBuild = $null
+$script:ubuntuBuildShown = $false
+function Invoke-UbuntuBuildPart([string]$Part) {
+    if (-not $script:ubuntuBuild) {
+        $script:ubuntuBuild = Invoke-Native { & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'tests\ubuntubuild_tests.ps1') }
+    }
+    $line = @($script:ubuntuBuild.Lines | Where-Object { $_ -match "^(PASS|FAIL|SKIPPED) ${Part}: " }) | Select-Object -Last 1
+    if (-not $line) {
+        if (-not $script:ubuntuBuildShown) { $script:ubuntuBuild.Lines | Select-Object -Last 12 | ForEach-Object { Write-Host "    $_" } }
+        $script:ubuntuBuildShown = $true
+        return Result 'FAIL' "no result (exit code $($script:ubuntuBuild.Code))"
+    }
+    $state, $text = $line -split " ${Part}: ", 2
+    if ($state -eq 'SKIPPED') { return Result $state $text }
+    if ($state -eq 'FAIL') { $script:ubuntuBuild.Lines | Where-Object { $_ -match "^\s+\[$Part\]" } | ForEach-Object { Write-Host "    $_" } }
+    else { Write-Host "    $text" -ForegroundColor DarkGray }
+    return Result $state $text
+}
+
 $steps = @(
     (Step 'Runtime' 'threads, join/detach, handles, mutexes, condition variables, wait states' 'tsr-runtime-tests'),
     (Step 'Runtime' 'guest memory (sparse backing, commitment, aliases, release)' 'tsr-memory-windows-tests'),
@@ -195,12 +220,34 @@ $steps = @(
     (Step 'Graphics' 'render resolution sites on the real images of every build, refusals, 16:9 presentation, downsample filter, settings, menus, backends' 'tsr-graphics-tests'),
     (Step 'Imports' 'USA 1.00 import coverage' -Block { Invoke-Imports '1.00' $true }),
     (Step 'Imports' 'USA 1.01 import coverage' -Block { Invoke-Imports '1.01' $false }),
-    (Step 'Imports' 'USA 1.02 import coverage' -Block { Invoke-Imports '1.02' $false })
+    (Step 'Imports' 'USA 1.02 import coverage' -Block { Invoke-Imports '1.02' $false }),
+    (Step 'UbuntuBuild' 'script syntax and line endings, unchanged pins and glibc 2.31 baseline, ci-deps.sh changes nothing in UbuntuBuild' -Block { Invoke-UbuntuBuildPart 'guards' }),
+    (Step 'UbuntuBuild' 'entry into ub-run: detection, no UbuntuBuild, no recursion, dev and release, arguments, spaces, environment, exit codes' -Block { Invoke-UbuntuBuildPart 'entry' }),
+    (Step 'UbuntuBuild' 'download cache: valid, missing, damaged, read-only, interrupted and simultaneous downloads' -Block { Invoke-UbuntuBuildPart 'cache' }),
+    (Step 'UbuntuBuild' 'FFmpeg and nasm sources from the shared cache, no second download' -Block { Invoke-UbuntuBuildPart 'ffmpeg' }),
+    (Step 'UbuntuBuild' 'AppImage runtime: SHA-256 before anything runs, manifest rules, stale stamp, stock and foreign runtimes' -Block { Invoke-UbuntuBuildPart 'runtime' }),
+    (Step 'UbuntuBuild' 'AppImage runtime: runtime store, chroot build with stand-in tools, Alpine from the shared cache' -Block { Invoke-UbuntuBuildPart 'store' }),
+    (Step 'UbuntuBuild' 'AppImage runtime import into cache\: store, earlier WSL caches, manifests' -Block { Invoke-UbuntuBuildPart 'import' }),
+    (Step 'UbuntuBuild' 'release mirror: chosen folder, refused folders, incremental tree, exit codes, artifacts back in dist\' -Block { Invoke-UbuntuBuildPart 'mirror' }),
+    (Step 'UbuntuBuild' 'release mirror with the real rsync: deletions, game, user and cache folders left out' -Block { Invoke-UbuntuBuildPart 'rsync' }),
+    (Step 'UbuntuBuild' 'tools\package-release.ps1 with a stand-in wsl.exe: distribution, arguments, exit codes, reviewed runtime' -Block { Invoke-UbuntuBuildPart 'windows' }),
+    (Step 'UbuntuBuild' 'this runner: the group is listed and runs without a build, the other groups still need one' -Block { Invoke-UbuntuBuildPart 'runner' })
 )
 
 $wanted = @(if ($Group -contains 'All') { $groupOrder } else { $groupOrder | Where-Object { $Group -contains $_ } })
 $steps = @($steps | Where-Object { $wanted -contains $_.Group })
 $targets = @($steps | Where-Object { $_.Target } | ForEach-Object { $_.Target } | Select-Object -Unique)
+
+if ($List) {
+    foreach ($name in $wanted) {
+        Write-Host $name -ForegroundColor Cyan
+        foreach ($step in $steps | Where-Object { $_.Group -eq $name }) {
+            Write-Host "  $($step.Title)$(if ($step.Target) { " [$($step.Target)]" })"
+        }
+    }
+    Write-Host "$($wanted.Count) group(s), $($steps.Count) step(s)"
+    exit 0
+}
 
 function Invoke-Captured([string]$Exe) {
     $info = New-Object System.Diagnostics.ProcessStartInfo
@@ -239,9 +286,11 @@ function Invoke-TestExe([string]$Target, [hashtable]$Built) {
     return Result 'PASS' '' $notes
 }
 
-$tc = Resolve-Toolchain 'auto'
-$env:PATH = "$($tc.Bin);$env:PATH"
-if (-not (Test-Path -LiteralPath (Join-Path $buildDir 'build.ninja'))) { Stop-Tool 'Run tools\build.ps1 once first: the tests reuse its build folder.' }
+if ($targets.Count) {
+    $tc = Resolve-Toolchain 'auto'
+    $env:PATH = "$($tc.Bin);$env:PATH"
+    if (-not (Test-Path -LiteralPath (Join-Path $buildDir 'build.ninja'))) { Stop-Tool 'Run tools\build.ps1 once first: the tests reuse its build folder.' }
+}
 
 $started = Get-Date
 $built = @{}
@@ -292,6 +341,8 @@ Write-Host "Passed: $($counts.PASS)"
 if ($counts.PARTIAL) { Write-Host "Passed with skipped steps: $($counts.PARTIAL)" }
 Write-Host "Failed: $($counts.FAIL)"
 Write-Host "Skipped: $($counts.SKIPPED)"
+$states = @($results | ForEach-Object { $_.Result.State })
+Write-Host "Steps: $(@($states -eq 'PASS').Count) passed, $(@($states -eq 'FAIL').Count) failed, $(@($states -eq 'SKIPPED').Count) skipped"
 Write-Host ("Duration: {0:N1} s" -f ((Get-Date) - $started).TotalSeconds)
 if ($counts.FAIL) { exit 1 }
 exit 0

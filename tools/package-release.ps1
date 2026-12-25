@@ -14,13 +14,15 @@
   Both platforms run even if the first fails, so one run shows every problem; the release counts as prepared only when
   everything passed. VirusTotal comes next, by hand (docs\RELEASE_SECURITY.md): do not publish before it is complete.
 
-  The Linux side needs a WSL2 Ubuntu 20.04 distribution (the AppImage's glibc baseline) prepared once by
-  packaging/linux/ci-deps.sh, as docs\LINUX.md describes. Nothing is installed or changed in WSL.
+  The Linux side needs the WSL2 distribution UbuntuBuild: Ubuntu 20.04, the AppImage's glibc baseline, provisioned once
+  for all projects (ubuntu-build/docs/MIGRATION.md; ub-doctor checks it). -WslDistro names another Ubuntu 20.04
+  distribution prepared by packaging/linux/ci-deps.sh. No other one is tried when it is missing, and nothing is installed
+  in it.
 
   Inputs kept in the ignored cache\ folder (tools\release-inputs.ps1): cache\test-images\<build>\boot.bin, the real
   boot images of the nine builds, completed from game\image and build\image; and cache\appimage-runtime\runtime-x86_64,
   the reviewed AppImage runtime, used only with the SHA-256 pinned in patches\appimage-runtime\baseline.env and, when
-  missing, copied from a WSL packaging cache that holds the same file.
+  missing, copied from the runtime store of UbuntuBuild or a WSL packaging cache that holds the same file.
 .PARAMETER TestImages
   Another folder with the nine builds' boot images (<folder>\CUSA19610-1.00\boot.bin and so on), every one present.
   Defaults to $env:TSR_TEST_IMAGES, else cache\test-images.
@@ -31,7 +33,7 @@
 .PARAMETER SkipBuild
   Package the existing builds of both platforms (their tests are not run again).
 .PARAMETER WslDistro
-  The WSL distribution to build in.
+  The WSL distribution to build in (default UbuntuBuild).
 .EXAMPLE
   .\tools\package-release.ps1
 #>
@@ -41,7 +43,7 @@ param(
     [switch]$NoTestImages,
     [switch]$Clean,
     [switch]$SkipBuild,
-    [string]$WslDistro = 'DcpFocalBuild'
+    [ValidateNotNullOrEmpty()][string]$WslDistro = 'UbuntuBuild'
 )
 
 . (Join-Path $PSScriptRoot '_common.ps1')
@@ -164,12 +166,20 @@ Write-Step 'Linux x86_64 AppImage (tools\package-release-linux.sh in WSL)'
 Remove-Artifacts $linuxFiles
 $wslArgs = @('-d', $WslDistro)
 $linuxProblems = @()
-if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
-    $linuxProblems += 'wsl.exe was not found. The AppImage is built in WSL2, in an Ubuntu 20.04 distribution prepared as docs\LINUX.md describes.'
+$wslHint = if ($WslDistro -eq 'UbuntuBuild') {
+    'UbuntuBuild is provisioned once for all projects (ubuntu-build/docs/MIGRATION.md; check it with ub-doctor); -WslDistro names another Ubuntu 20.04 distribution, prepared as docs\LINUX.md describes.'
 } else {
-    $probe = & wsl.exe @wslArgs --exec /bin/sh -c '. /etc/os-release; echo "$(uname -sm) $VERSION_ID"' 2>&1
+    "Prepare $WslDistro once as docs\LINUX.md describes (packaging/linux/ci-deps.sh)."
+}
+if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
+    $linuxProblems += "wsl.exe was not found. The AppImage is built in the WSL2 distribution $WslDistro. $wslHint"
+} else {
+    $probe = & {
+        $ErrorActionPreference = 'Continue'
+        & wsl.exe @wslArgs --exec /bin/sh -c '. /etc/os-release; echo "$(uname -sm) $VERSION_ID"' 2>&1
+    }
     if ($LASTEXITCODE -ne 0 -or "$probe" -notmatch 'Linux x86_64 20\.04') {
-        $linuxProblems += "WSL distribution $WslDistro is not a usable Ubuntu 20.04 ($(("$probe" -replace '\0', '').Trim())). Create it as docs\LINUX.md describes, or name another with -WslDistro."
+        $linuxProblems += "WSL distribution $WslDistro is not a usable Ubuntu 20.04 ($(("$probe" -replace '\0', '').Trim())). $wslHint"
     } else {
         $repoWsl = (& wsl.exe @wslArgs --exec /usr/bin/wslpath -a -u $root | Out-String).Trim()
         $imagesWsl = if ($TestImages) { (& wsl.exe @wslArgs --exec /usr/bin/wslpath -a -u $TestImages | Out-String).Trim() } else { '' }
@@ -194,7 +204,7 @@ if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
             if ($SkipBuild) { $linuxArgs += '--skip-build' }
             & wsl.exe @wslArgs --exec /usr/bin/env "TSR_TEST_IMAGES=$imagesWsl" "TSR_APPIMAGE_RUNTIME=$runtimeWsl" /bin/bash "$repoWsl/tools/package-release-linux.sh" @linuxArgs
             if ($LASTEXITCODE -ne 0) {
-                $linuxProblems += "tools/package-release-linux.sh failed (exit $LASTEXITCODE). If it listed missing tools, prepare WSL once with: wsl -d $WslDistro -u root --exec /bin/bash $repoWsl/packaging/linux/ci-deps.sh"
+                $linuxProblems += "tools/package-release-linux.sh failed (exit $LASTEXITCODE). If it listed missing tools: $wslHint"
             } else {
                 $linuxProblems = @(Test-Artifacts $linuxFiles)
             }

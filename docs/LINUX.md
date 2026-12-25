@@ -30,10 +30,10 @@ the data stays next to it. `APPIMAGE_EXTRACT_AND_RUN=1` forces that mode.
 ## Building
 
 Releases are built on Ubuntu 20.04, whose glibc 2.31 is the oldest the AppImage runs on. `packaging/linux/ci-deps.sh`
-prepares a clean 20.04 system as root (it is Dragon's Crown Pro PC's environment script, unchanged: Clang 20, the GCC 14
+prepares a clean 20.04 system as root (the same environment as Dragon's Crown Pro PC's: Clang 20, the GCC 14
 C++ library, CMake 3.31.8, and pinned, checksum-verified builds of what 20.04 lacks in `/usr/local`: Vulkan headers, VMA,
 glslang, Boost headers, fmt, Zydis, xxHash, robin-map, OpenSSL 3.5, SDL 3.4.16, and the libdecor and PipeWire headers SDL
-needs). An existing `DcpFocalBuild` WSL distribution made with it builds this port as it is.
+needs). The shared WSL2 distribution `UbuntuBuild` (below) already has these tools.
 
 FFmpeg is not taken from the distribution: `tools/build-ffmpeg-linux.sh` builds the release pinned in
 `packaging/linux/ffmpeg.env` (8.1.1, the version the Windows build gets from MSYS2; the tarball is signed by the FFmpeg
@@ -49,29 +49,60 @@ pins change.
 | `tools/package-linux.sh` | `dist/13SentinelsAegisRimPC-v<version>-x86_64.AppImage` and `.sha256`; debug symbols in `dist/<name>-symbols/` |
 | `tools/package-linux.sh --self-test` | runs every release check on fixtures that must pass and fixtures that must fail |
 | `tools\package-release.ps1` (Windows) | the Windows ZIP and this AppImage in one run (below) |
+| `tools\test.ps1 -Group UbuntuBuild` (Windows) | tests these scripts on temporary copies with stand-in commands: no build, download, package or WSL |
 
-To make the WSL2 release environment from scratch, import the Ubuntu 20.04.5 base image
-(`ubuntu-base-20.04.5-base-amd64.tar.gz` from https://cdimage.ubuntu.com/ubuntu-base/releases/20.04/release/, SHA-256
-`60e216b60947653dc8989be3821380268315b99b2959c29882781541bfe5a426`) and prepare it once, from the repository folder:
+### UbuntuBuild
+
+`UbuntuBuild` is an Ubuntu 20.04 WSL2 distribution shared by several projects, provisioned once by its own repository and
+checked by its `ub-doctor`. It is optional. Where `/opt/ubuntu-build/bin/ub-run` exists, the build and packaging scripts
+start themselves again through `ub-run --project 13s`, which gives each run a lock, a worker limit and a private
+`TMPDIR`; `tools/build.sh` and `tools/build-ffmpeg-linux.sh` use its configuration `dev`, the packaging and release
+scripts `release`. Arguments, environment and exit codes pass through. Nothing is installed there: `ci-deps.sh` ends
+without changes, and the scripts refuse to build in a distribution of that name that has no `ub-run`.
+
+`tools/build.sh` and `tools/package-linux.sh` work in the checkout they are run from. The release run mirrors the
+sources into `TSR_WSL_BUILD_DIR`, else `$UB_WORK` (`/var/lib/ubuntu-build/work/13s/release`), else
+`~/.cache/13-sentinels-aegis-rim-pc-build`. A folder named in `TSR_WSL_BUILD_DIR` must be new, empty or an earlier
+mirror, because everything else in it is deleted.
+
+`ub-run` also names two shared caches. Both are optional and best effort: the scripts work without them, and a cache
+that is missing, damaged or read-only never stops a build.
+
+| Variable | Holds |
+| --- | --- |
+| `UB_DL_CACHE` | the FFmpeg, nasm, Alpine and `appimagetool` downloads, each named by its pinned SHA-256 |
+| `UB_RUNTIME_STORE` | the reviewed AppImage runtime, `<sha256>/runtime-x86_64` and `runtime.manifest` (below) |
+
+A file is used only after its SHA-256 matched, wherever it comes from, and is written under a temporary name and then
+renamed, so an interrupted or simultaneous run leaves no partial file behind that name. Without `UB_DL_CACHE` the
+downloads are kept under `build/`.
+
+### Another Ubuntu 20.04
+
+Without `UbuntuBuild`, the scripts run directly on any Ubuntu 20.04 prepared by `ci-deps.sh`. For a WSL2 one, import the
+Ubuntu 20.04.5 base image (`ubuntu-base-20.04.5-base-amd64.tar.gz` from
+https://cdimage.ubuntu.com/ubuntu-base/releases/20.04/release/, SHA-256
+`60e216b60947653dc8989be3821380268315b99b2959c29882781541bfe5a426`) under a name other than `UbuntuBuild`, which
+`ci-deps.sh` leaves alone, and prepare it once from the repository folder:
 
 ```powershell
-wsl --import DcpFocalBuild <folder> ubuntu-base-20.04.5-base-amd64.tar.gz --version 2
-wsl -d DcpFocalBuild -u root -- bash packaging/linux/ci-deps.sh
+wsl --import Focal13S <folder> ubuntu-base-20.04.5-base-amd64.tar.gz --version 2
+wsl -d Focal13S -u root -- bash packaging/linux/ci-deps.sh
+.\tools\package-release.ps1 -WslDistro Focal13S
 ```
-
-`tools\package-release.ps1 -WslDistro <name>` uses another distribution prepared the same way.
 
 ## Release flow
 
 `tools\package-release.ps1` prepares both platforms in one run and publishes nothing. It takes two inputs that are not
 in Git from the ignored `cache\` folder: `cache\test-images\<build>\boot.bin`, the real boot images of the nine builds
 (missing ones are copied from `game\image` and `build\image`, where the launcher and `tools\build.ps1` make them), and
-`cache\appimage-runtime\runtime-x86_64`, the reviewed AppImage runtime (below). It stops if either is unavailable.
+`cache\appimage-runtime\runtime-x86_64`, the reviewed AppImage runtime (below). It stops without the boot images; without
+the runtime it warns, and the Linux half has to build one with the pinned SHA-256.
 
 1. Windows: `tools\package.ps1`, `tools\test.ps1` (every headless test), and the Windows feature contract.
-2. Linux, in WSL: `tools/package-release-linux.sh` mirrors the sources into `~/.cache/13-sentinels-aegis-rim-pc-build`,
-   runs `tools/build.sh --test`, writes the Linux feature contract, runs `tools/package-linux.sh --self-test` and
-   `tools/package-linux.sh`, and copies the AppImage, its `.sha256` and the symbols back into `dist\`.
+2. Linux, in WSL (`UbuntuBuild`, or the distribution named by `-WslDistro`): `tools/package-release-linux.sh` mirrors the
+   sources (above), runs `tools/build.sh --test`, writes the Linux feature contract, runs `tools/package-linux.sh
+   --self-test` and `tools/package-linux.sh`, and copies the AppImage, its `.sha256` and the symbols back into `dist\`.
 3. Gates: both `.sha256` files match, the Windows release folder is checked again, every name and contract carries the
    project VERSION, and the two feature contracts (`build\release\feature-contract-*.txt`) are identical.
 4. `dist\release-notes-v<version>.md` with the SHA-256 of every file to scan and each VirusTotal entry PENDING.
@@ -115,10 +146,23 @@ runtime of its own.
 The chroot installs Alpine 3.21's current packages, so a fresh build stops reproducing the reviewed runtime when those
 move on (on 2026-11-08 it gave `6b1da184…` instead of `9e458da0…`, and packaging refused it). The reviewed build is
 therefore kept in `cache\appimage-runtime\runtime-x86_64`. `tools\package-release.ps1` uses that file only when its
-SHA-256 is the pinned one; when it is missing, `tools/import-appimage-runtime.sh` copies it from a WSL packaging cache
-that holds the same reviewed file (this project's, Dragon's Crown Pro PC's or Odin Sphere Leifthrasir PC's), checking
-the hash before and after the copy, and `tools/build-appimage-runtime.sh` (`TSR_APPIMAGE_RUNTIME`) checks it again.
-Any other file is refused. Changing the pin means reviewing a new build first.
+SHA-256 is the pinned one; when it is missing, `tools/import-appimage-runtime.sh` copies it from the runtime store of
+`UbuntuBuild` or from a WSL packaging cache that holds the same reviewed file (this project's, Dragon's Crown Pro PC's or
+Odin Sphere Leifthrasir PC's). `tools/build-appimage-runtime.sh` takes the runtime named by `TSR_APPIMAGE_RUNTIME`, else
+the one in the store, else builds it.
+
+The same rules hold everywhere a runtime is taken from:
+
+- its SHA-256 must be the pinned `RUNTIME_SHA256`; this is what makes it authentic, and it is checked before the runtime
+  is run. Any other file is refused, a stock upstream runtime included;
+- its manifest (`runtime.manifest` in the store, `<runtime>.manifest` elsewhere) records the origin. It may be missing,
+  as in caches made before there were manifests: the runtime is then accepted by its SHA-256 with a notice, and no
+  manifest is made up for it;
+- a manifest that exists must be complete and name the pinned source, tag, commit, patches, Alpine root and runtime
+  SHA-256. Otherwise neither file is used. The runtime's file name in it may differ, since projects share the store.
+
+Only a runtime built here gets a new manifest, and only a reviewed one enters the store. Changing the pin means reviewing
+a new build first.
 
 ## Windows parity
 
@@ -155,7 +199,8 @@ Windows only, by technical necessity, and not offered on Linux:
 
 ## Verification
 
-Done on Ubuntu 20.04 (WSL2, `DcpFocalBuild`), headless:
+Done on Ubuntu 20.04 (a WSL2 distribution prepared by `ci-deps.sh`; a full build in `UbuntuBuild` is still to be done),
+headless:
 
 - configure and full build of the game and all 23 Linux test targets with Clang 20, no compiler warnings in the game;
 - `tools/build.sh --test` with the real boot images of the nine builds: runtime, CPU, saves, packages, build parity,

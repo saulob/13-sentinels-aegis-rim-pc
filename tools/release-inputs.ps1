@@ -41,18 +41,48 @@ function Test-PinnedRuntime([string]$File, [string]$Sha256) {
     (Test-Path -LiteralPath $File -PathType Leaf) -and (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLowerInvariant() -eq $Sha256
 }
 
-# cache\appimage-runtime\runtime-x86_64 when it has the pinned SHA-256. Otherwise $Import is asked to place a copy there
-# (from a WSL packaging cache); a file with any other hash is deleted and $null returned, so nothing unreviewed is used.
+# The rule of runtime_manifest_ok in tools/_linux_env.sh: a missing manifest is accepted (the SHA-256 identifies the
+# runtime), one that is malformed or names other pins is not.
+function Get-RuntimeManifestConflict([string]$Root, [string]$File) {
+    $manifest = "$File.manifest"
+    if (-not (Test-Path -LiteralPath $manifest)) { $manifest = Join-Path (Split-Path $File -Parent) 'runtime.manifest' }
+    if (-not (Test-Path -LiteralPath $manifest)) { return $null }
+    $patches = Join-Path $Root 'patches\appimage-runtime'
+    $pin = @{ RUNTIME_REPO = ''; RUNTIME_TAG = ''; RUNTIME_COMMIT = ''; ALPINE_VERSION = ''; ALPINE_SHA256 = ''; RUNTIME_SHA256 = '' }
+    foreach ($line in [IO.File]::ReadAllLines((Join-Path $patches 'baseline.env'))) {
+        if ($line -match '^([A-Z0-9_]+)=(\S+)\s*$') { $pin[$Matches[1]] = $Matches[2] }
+    }
+    $expected = @('AppImage runtime build manifest', "upstream: $($pin.RUNTIME_REPO) tag $($pin.RUNTIME_TAG) commit $($pin.RUNTIME_COMMIT)")
+    foreach ($patch in Get-ChildItem -LiteralPath $patches -Filter '*.patch' -File | Sort-Object Name) {
+        $expected += "patch: $($patch.Name) sha256 $((Get-FileHash -LiteralPath $patch.FullName -Algorithm SHA256).Hash.ToLowerInvariant())"
+    }
+    $expected += "alpine: $($pin.ALPINE_VERSION) minirootfs sha256 $($pin.ALPINE_SHA256)", "runtime: sha256 $($pin.RUNTIME_SHA256)"
+    $lines = @(if (Test-Path -LiteralPath $manifest -PathType Leaf) { [IO.File]::ReadAllLines($manifest) })
+    $found = @($lines | Select-Object -First 1) + @($lines | Where-Object { $_ -cmatch '^(upstream|patch|alpine|runtime): ' } |
+        ForEach-Object { $_ -creplace '^runtime: (.* )?sha256 ', 'runtime: sha256 ' })
+    if (($found -join "`n") -cne ($expected -join "`n")) { return $manifest }
+    return $null
+}
+
+# cache\appimage-runtime\runtime-x86_64 when it has the pinned SHA-256 and no conflicting manifest. Otherwise $Import is
+# asked to place a copy there (from a WSL packaging cache). A file with any other hash is deleted, with its manifest; the
+# reviewed runtime beside a conflicting manifest is kept but not used. $null when there is nothing to use.
 function Resolve-ReviewedRuntime([string]$Root, [scriptblock]$Import) {
     $sha256 = Get-PinnedRuntimeSha256 $Root
     $file = Join-Path $Root 'cache\appimage-runtime\runtime-x86_64'
-    if (Test-PinnedRuntime $file $sha256) { return $file }
-    Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
-    if ($Import) {
-        New-Item -ItemType Directory -Force (Split-Path $file -Parent) | Out-Null
-        & $Import $file $sha256
-        if (Test-PinnedRuntime $file $sha256) { return $file }
-        Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
+    foreach ($attempt in 'cached', 'imported') {
+        if ($attempt -eq 'imported') {
+            if (-not $Import) { break }
+            New-Item -ItemType Directory -Force (Split-Path $file -Parent) | Out-Null
+            & $Import $file $sha256
+        }
+        if (-not (Test-PinnedRuntime $file $sha256)) {
+            Remove-Item -LiteralPath $file, "$file.manifest" -ErrorAction SilentlyContinue
+            continue
+        }
+        $conflict = Get-RuntimeManifestConflict $Root $file
+        if (-not $conflict) { return $file }
+        Write-Warning "$conflict is malformed or names other pins than patches\appimage-runtime; the runtime beside it is not used."
     }
     return $null
 }

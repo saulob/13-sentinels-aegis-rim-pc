@@ -8,10 +8,15 @@
 #                                    TSR_TEST_IMAGES names the folder with the real boot images of the nine builds
 #   tools/build.sh --run [args...]   start the loader that was just built (arguments after --run go to it)
 #
-# Missing tools or libraries are listed; packaging/linux/ci-deps.sh prepares Ubuntu 20.04 (the release baseline).
+# Missing tools or libraries are listed; UbuntuBuild has them, and packaging/linux/ci-deps.sh prepares another Ubuntu
+# 20.04 (the release baseline).
 # FFmpeg is built from its pinned source into build/deps/linux by tools/build-ffmpeg-linux.sh.
 set -euo pipefail
+[[ -z ${UB_RUN_ID:-} && -x /opt/ubuntu-build/bin/ub-run ]] && exec /opt/ubuntu-build/bin/ub-run --project 13s --config dev -- bash "$0" "$@"
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+# shellcheck source=_linux_env.sh
+. "$root/tools/_linux_env.sh"
+require_ub_run
 build_dir=$root/build/cmake/linux
 deps_dir=$root/build/deps/linux
 config=RelWithDebInfo
@@ -74,7 +79,7 @@ if command -v pkg-config >/dev/null; then
 fi
 if ((${#missing[@]})); then
     echo "Missing: ${missing[*]}" >&2
-    echo 'packaging/linux/ci-deps.sh prepares the Ubuntu 20.04 release build environment (docs/LINUX.md).' >&2
+    echo 'UbuntuBuild is provisioned once for all projects (ub-doctor checks it); packaging/linux/ci-deps.sh prepares another Ubuntu 20.04 system (docs/LINUX.md).' >&2
     exit 1
 fi
 

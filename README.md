@@ -137,10 +137,10 @@ The output is `build\cmake\clang64\bin\13_sentinels_aegis_rim.exe` (launcher and
 helper `trg-updater.exe`. The PC port
 version has one source of truth: `project(... VERSION ...)` in `CMakeLists.txt`.
 
-Linux (Ubuntu 20.04 prepared by `packaging/linux/ci-deps.sh`, the release baseline): `tools/build.sh`, `tools/build.sh
---test` and `tools/package-linux.sh`. A release of both platforms is prepared on Windows by
-`.\tools\package-release.ps1`, which builds the AppImage in WSL2; it publishes nothing
-([docs/LINUX.md](docs/LINUX.md), [docs/RELEASE_SECURITY.md](docs/RELEASE_SECURITY.md)).
+Linux (Ubuntu 20.04, the release baseline: the WSL2 distribution `UbuntuBuild`, or another system prepared by
+`packaging/linux/ci-deps.sh`): `tools/build.sh`, `tools/build.sh --test` and `tools/package-linux.sh`. A release of both
+platforms is prepared on Windows by `.\tools\package-release.ps1`, which builds the AppImage in WSL2; it publishes
+nothing ([docs/LINUX.md](docs/LINUX.md), [docs/RELEASE_SECURITY.md](docs/RELEASE_SECURITY.md)).
 
 ## Layout
 

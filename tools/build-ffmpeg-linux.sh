@@ -6,7 +6,11 @@
 #
 #   tools/build-ffmpeg-linux.sh DEPS
 set -euo pipefail
+[[ -z ${UB_RUN_ID:-} && -x /opt/ubuntu-build/bin/ub-run ]] && exec /opt/ubuntu-build/bin/ub-run --project 13s --config dev -- bash "$0" "$@"
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+# shellcheck source=_linux_env.sh
+. "$root/tools/_linux_env.sh"
+require_ub_run
 # shellcheck source=../packaging/linux/ffmpeg.env
 . "$root/packaging/linux/ffmpeg.env"
 deps=$(realpath -m -- "${1:?usage: tools/build-ffmpeg-linux.sh DEPS}")
@@ -32,15 +36,6 @@ if [[ -f $stamp && $(<"$stamp") == "$fingerprint" && -f $out/lib/pkgconfig/libav
     exit 0
 fi
 
-fetch() { # url sha256 file
-    if [[ ! -f $3 ]] || ! echo "$2  $3" | sha256sum -c --status -; then
-        rm -f -- "$3"
-        curl -fsSL --retry 3 -o "$3.part" "$1"
-        mv -f -- "$3.part" "$3"
-    fi
-    echo "$2  $3" | sha256sum -c --status - || die "$1 does not match its pinned SHA-256"
-}
-
 work=$deps/work
 downloads=$deps/downloads
 rm -rf -- "$work" "$out" "$out.stage"
@@ -48,8 +43,8 @@ mkdir -p -- "$work" "$downloads"
 jobs=$(nproc)
 
 echo "== nasm $NASM_VERSION (build tool only)"
-fetch "https://www.nasm.us/pub/nasm/releasebuilds/$NASM_VERSION/nasm-$NASM_VERSION.tar.xz" "$NASM_SHA256" \
-    "$downloads/nasm-$NASM_VERSION.tar.xz"
+fetch_pinned "https://www.nasm.us/pub/nasm/releasebuilds/$NASM_VERSION/nasm-$NASM_VERSION.tar.xz" \
+    "$downloads/nasm-$NASM_VERSION.tar.xz" "$NASM_SHA256"
 tar -xJf "$downloads/nasm-$NASM_VERSION.tar.xz" -C "$work"
 (cd "$work/nasm-$NASM_VERSION" && ./configure CC="$cc" >"$work/nasm-configure.log" 2>&1 && make -s -j"$jobs" nasm \
     >"$work/nasm-make.log" 2>&1) || { tail -30 "$work"/nasm-*.log >&2; die 'nasm did not build'; }
@@ -58,7 +53,8 @@ export PATH="$work/nasm-$NASM_VERSION:$PATH"
 [[ $(nasm -v) == *"$NASM_VERSION"* ]] || die "nasm on PATH is not $NASM_VERSION"
 
 echo "== FFmpeg $FFMPEG_VERSION (H.264 and HEVC decoders, LGPL)"
-fetch "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz" "$FFMPEG_SHA256" "$downloads/ffmpeg-$FFMPEG_VERSION.tar.xz"
+fetch_pinned "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz" "$downloads/ffmpeg-$FFMPEG_VERSION.tar.xz" \
+    "$FFMPEG_SHA256"
 tar -xJf "$downloads/ffmpeg-$FFMPEG_VERSION.tar.xz" -C "$work"
 src=$work/ffmpeg-$FFMPEG_VERSION
 # Built in its own folder, so the source paths compiled into the libraries stay relative.

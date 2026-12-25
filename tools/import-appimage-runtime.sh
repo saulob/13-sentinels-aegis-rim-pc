@@ -1,23 +1,44 @@
 #!/usr/bin/env bash
-# Copies the reviewed AppImage runtime to TARGET from a WSL packaging cache that holds it: this project's, or Dragon's
-# Crown Pro PC's and Odin Sphere Leifthrasir PC's, which pin the same runtime. Only a file with SHA256 is copied.
+# Copies the reviewed AppImage runtime to TARGET, and its manifest to TARGET.manifest, from the runtime store of
+# UbuntuBuild (files named by their SHA-256) or from a WSL packaging cache that holds it: this project's, or Dragon's
+# Crown Pro PC's and Odin Sphere Leifthrasir PC's, which pin the same runtime. SHA256 must be the pin of
+# patches/appimage-runtime/baseline.env. TARGET is replaced only by a verified copy (docs/LINUX.md).
 # tools\package-release.ps1 runs this when cache\appimage-runtime\runtime-x86_64 is missing.
 #
 #   tools/import-appimage-runtime.sh SHA256 TARGET
 set -euo pipefail
+root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+PATCH_DIR=$root/patches/appimage-runtime
+# shellcheck source=_linux_env.sh
+. "$root/tools/_linux_env.sh"
+# shellcheck source=../patches/appimage-runtime/baseline.env
+. "$PATCH_DIR/baseline.env"
 sha256=${1:?usage: tools/import-appimage-runtime.sh SHA256 TARGET}
 target=${2:?usage: tools/import-appimage-runtime.sh SHA256 TARGET}
 [[ $sha256 =~ ^[0-9a-f]{64}$ ]] || { echo "ERROR: not a SHA-256: $sha256" >&2; exit 2; }
+[[ $sha256 == "$RUNTIME_SHA256" ]] || { echo "ERROR: $sha256 is not the reviewed runtime ($RUNTIME_SHA256)" >&2; exit 2; }
+mkdir -p -- "$(dirname -- "$target")"
 cache=${XDG_CACHE_HOME:-$HOME/.cache}
-for candidate in "$cache/13-sentinels-aegis-rim-pc-build/build/appimage/runtime-x86_64" \
+store=${UB_RUNTIME_STORE:-/var/lib/ubuntu-build/cache/appimage-runtime}
+for candidate in "$store/$sha256/runtime-x86_64" \
+                 "${TSR_WSL_BUILD_DIR:-${UB_WORK:-$cache/13-sentinels-aegis-rim-pc-build}}/build/appimage/runtime-x86_64" \
                  "$cache/dragons-crown-pro-pc-build/build/appimage/runtime-dcp-x86_64" \
                  "$cache/odin-sphere-leifthrasir-pc-build/build/appimage/runtime-osl-x86_64"; do
-    [[ -f $candidate && $(sha256sum -- "$candidate" | cut -d' ' -f1) == "$sha256" ]] || continue
-    cp -- "$candidate" "$target.part"
-    [[ $(sha256sum -- "$target.part" | cut -d' ' -f1) == "$sha256" ]] || { rm -f -- "$target.part"; continue; }
-    mv -f -- "$target.part" "$target"
+    has_sha256 "$candidate" "$sha256" || continue
+    manifest=$(runtime_manifest_of "$candidate")
+    if ! runtime_manifest_ok "$manifest"; then
+        echo "AppImage runtime: $manifest is malformed or names other pins; $candidate is not used" >&2
+        continue
+    fi
+    copy_pinned "$candidate" "$target" "$sha256" 755 || continue
+    rm -f -- "$target.manifest"
+    if [[ -e $manifest ]]; then
+        copy_pinned "$manifest" "$target.manifest" "$(sha256sum <"$manifest" | cut -d' ' -f1)"
+    else
+        echo "AppImage runtime: $candidate has no manifest; accepted by its reviewed SHA-256" >&2
+    fi
     echo "AppImage runtime: the reviewed runtime copied from $candidate"
     exit 0
 done
-echo 'AppImage runtime: no WSL packaging cache holds the reviewed runtime' >&2
+echo 'AppImage runtime: neither the UbuntuBuild runtime store nor a WSL packaging cache holds the reviewed runtime' >&2
 exit 1
