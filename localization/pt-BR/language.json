@@ -1,0 +1,14 @@
+{
+ "format": 1,
+ "language": "pt-BR",
+ "language_name": "Português (Brasil)",
+ "replaces_language": "english",
+ "letters": "áàâãéêíóôõúüçÁÀÂÃÉÊÍÓÔÕÚÜÇ",
+ "mod": {
+  "id": "brazilian-portuguese",
+  "name": "Brazilian Portuguese translation",
+  "version": "0.0.1",
+  "author": "SauloB",
+  "description": "Built from localization/pt-BR."
+ }
+}

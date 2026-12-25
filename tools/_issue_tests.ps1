@@ -79,10 +79,18 @@ function Get-LinuxProblem([string]$Wsl) {
 
 function ConvertTo-LinuxPath([string]$Wsl, [string]$Path) { ((Invoke-Native { & $Wsl -d UbuntuBuild --exec /usr/bin/wslpath -a -u $Path }).Lines -join '').Trim() }
 
+# The real files some tests need, as arguments of env.
+function Get-LinuxTestPaths([string]$Wsl) {
+    foreach ($name in 'TSR_TEST_IMAGES', 'TSR_TEST_MOD_PACKAGE', 'TSR_TEST_GAMES') {
+        $path = [Environment]::GetEnvironmentVariable($name)
+        "`"$name=$(if ($path) { ConvertTo-LinuxPath $Wsl $path })`""
+    }
+}
+
 function ConvertFrom-LinuxResult([string]$State, [string]$Why, [string[]]$Lines) {
     $notes = @(Get-TestNotes $Lines)
     $checks = Get-CheckCount $Lines
-    if ($State -eq 'PASS') { return Result 'PASS' '' $notes $checks 0 }
+    if ($State -eq 'PASS') { return Get-PassResult $notes $checks }
     $code = if ($Why -match '^exit code (\d+)$') { [int]$Matches[1] } else { '' }
     $kind = if ($Why -match '^timed out') { 'TIMEOUT' } elseif ($code -ne '' -and $code -gt 128) { 'CRASH' } else { 'FAIL' }
     return Result $kind (Get-FailureReason $Lines $Why) $notes $checks $code
@@ -95,8 +103,7 @@ function Invoke-LinuxIssueTests([object[]]$Entries, [int]$Seconds) {
     $problem = Get-LinuxProblem $wsl
     if ($problem) { return Skip-Platform $Entries $problem }
     $checkout = ConvertTo-LinuxPath $wsl $root
-    $images = if ($env:TSR_TEST_IMAGES) { ConvertTo-LinuxPath $wsl $env:TSR_TEST_IMAGES } else { '' }
-    $arguments = "-d UbuntuBuild --exec /usr/bin/env `"TSR_TEST_IMAGES=$images`" /bin/bash `"$checkout/tools/test-linux.sh`" --test-timeout $Seconds $(($Entries | ForEach-Object { $_.Target }) -join ' ')"
+    $arguments = "-d UbuntuBuild --exec /usr/bin/env $((Get-LinuxTestPaths $wsl) -join ' ') /bin/bash `"$checkout/tools/test-linux.sh`" --test-timeout $Seconds $(($Entries | ForEach-Object { $_.Target }) -join ' ')"
     # The first run also prepares the dependencies in UbuntuBuild.
     $limit = 3600 + $Seconds * $Entries.Count
     $state = @{ Test = ''; Lines = @{}; Building = $true; Broken = $false; Clock = [Diagnostics.Stopwatch]::StartNew() }
@@ -135,7 +142,7 @@ function Invoke-LinuxIssueTests([object[]]$Entries, [int]$Seconds) {
     foreach ($entry in $lost) { Complete-Entry $entry (Result $(if ($run.TimedOut) { 'TIMEOUT' } else { 'FAIL' }) $reason @() $null $run.Code) }
 }
 
-# 0: everything passed on every requested platform. 1: a test failed. 3: a platform could not run.
+# 0: everything passed on every requested platform. 1: a test failed. 3: a platform or a test could not run.
 function Get-IssueExitCode([object[]]$Plan) {
     if (@($Plan | Where-Object { $_.State -notin 'PASS', 'SKIPPED' }).Count) { return 1 }
     if (@($Plan | Where-Object { $_.State -eq 'SKIPPED' }).Count) { return 3 }
@@ -148,6 +155,8 @@ function Invoke-IssueTests([object[]]$Plan, [int]$Seconds) {
         $cache = Join-Path $root 'cache\test-images'
         if (-not @(Get-MissingTestImages $cache).Count) { $env:TSR_TEST_IMAGES = $cache }
     }
+    $prepared = Join-Path $root 'game\prepared'
+    if (-not $env:TSR_TEST_GAMES -and (Test-Path -LiteralPath $prepared)) { $env:TSR_TEST_GAMES = $prepared }
     $platforms = @($Plan | ForEach-Object { $_.Platform } | Select-Object -Unique)
     foreach ($platform in $platforms) {
         Send-Unit $platform $platform 'build' 'build'

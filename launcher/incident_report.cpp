@@ -217,6 +217,19 @@ std::string_view Between(std::string_view text, std::string_view from, std::stri
     return text.substr(0, end);
 }
 
+// The game's "Mods: " lines, written when it starts and so left out of the end of a long log.
+std::string ModLines(std::string_view log_start) {
+    constexpr size_t kMostModBytes = 4 * 1024;
+    std::string lines;
+    for (size_t at = 0; at < log_start.size();) {
+        const size_t end = std::min(log_start.find('\n', at), log_start.size());
+        const std::string_view line = log_start.substr(at, end - at);
+        if (line.starts_with("Mods: ") && lines.size() + line.size() < kMostModBytes) lines.append(line) += '\n';
+        at = end + 1;
+    }
+    return lines;
+}
+
 // nullopt when the description, once filtered, is too short.
 std::optional<IncidentPackage> MakePackage(std::string_view description, const ReportFacts& facts, const LogDiagnostics& graphics,
                                            const std::string& log_name, bool clipped, std::string text, const PrivateFacts& private_facts) {
@@ -415,7 +428,11 @@ std::optional<IncidentPackage> BuildIncidentPackage(std::string_view description
     std::string text = LastBytes(scrubbed, kMostLogBytes);
     if (text.find_first_not_of(" \t\n") == std::string::npos) return std::nullopt;
     const bool clipped = offset > 0 || text.size() < scrubbed.size();
-    const LogDiagnostics graphics = ReadLogDiagnostics(ScrubText(ReadPart(log.path, 0, kSessionHeadBytes), private_facts));
+    const std::string start = ScrubText(ReadPart(log.path, 0, kSessionHeadBytes), private_facts);
+    const LogDiagnostics graphics = ReadLogDiagnostics(start);
+    if (const std::string mods = clipped ? ModLines(start) : std::string(); !mods.empty() && text.find(mods) == std::string::npos) {
+        text = mods + LastBytes(text, kMostLogBytes - mods.size());
+    }
     return MakePackage(description, facts, graphics, log.name, clipped, std::move(text), private_facts);
 }
 

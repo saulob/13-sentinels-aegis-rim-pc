@@ -20,6 +20,7 @@ Other regions:
 | `xbox-prompts-jp-1.03.dcpx` | `ROBO.CPK`, `ROBO_PATCH.CPK` | base atlas with the `ROBO_PATCH2.CPK` layout; eleven pages from `ROBO_PATCH.CPK` |
 | `xbox-prompts-jp-1.04.dcpx` | `ROBO.CPK`, `ROBO_PATCH.CPK` | the rearranged atlas and layout and eleven pages from `ROBO_PATCH.CPK` |
 | `xbox-prompts-asia-1.00.dcpx` | `ROBO_CN.CPK`, `ROBO_TW.CPK` | Simplified Chinese reads `ROBO_CN.CPK`; Traditional lays `ROBO_TW.CPK` over it |
+| `xbox-prompts-russian.dcpx` | none: the Russian translation's own textures | eleven manual pages, painted in memory when that mod is on ([docs/MODS.md](../../docs/MODS.md)) |
 
 A patch lists what its build reads; the entries of the shared `ROBO.CPK` come out the same in every JPN patch. The JPN
 and Chinese layouts also draw TOUCH and PAD words over the touch pad sprite: they are erased, as that sprite becomes VIEW.
@@ -37,6 +38,7 @@ never run them and the build does not need them: the patches are committed.
 | `ftex.py` | Vanillaware FTEX packs: `list` the textures, `dump` them as PNG (GNF, BC7, Thin_1dThin tiling). |
 | `draw_xbox.py` | Repaints the atlas sprites (letters in Poppins Bold, SIL OFL) and writes the mask of changed pixels. |
 | `draw_manual.py`, `make_manual_templates.py` | Finds the face-button circles and the L/R pills on a manual page by matching them against icons cut from the English pages 06 and 07, and repaints them. Nothing below a close match is touched. |
+| `transfer_manual.py` | Puts the icons of a manual page on a translation's version of it, where the translation moved them, and writes its patch. |
 | `patch_ftx.py`, `bc7.py` | Re-encodes only the changed 4 × 4 blocks (BC7 mode 6) into the pack. |
 | `make_dcpx.py` | Writes the DCPX3 patch. |
 | `build_prompts.py` | Builds a region's patches from the original archive entries. |

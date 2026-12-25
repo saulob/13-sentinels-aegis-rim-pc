@@ -46,7 +46,7 @@ enum class InstallStatus {
 };
 
 // What the player asked to install. An update and a base package are refused for each other's action.
-enum class PackageKind { kAny, kBase, kUpdate };
+enum class PackageKind { kAny, kBase, kUpdate, kMod }; // kMod: for mods/mod_import.h, not for the installer
 
 // Where the game comes from; the messages name it.
 enum class InstallSource { kPackage, kFolder };

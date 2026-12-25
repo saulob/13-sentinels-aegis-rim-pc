@@ -48,12 +48,12 @@ typedef struct {
 _Static_assert(sizeof(GuestStat)==120,"FreeBSD stat layout");
 
 typedef struct { char *names; size_t count, *offsets; unsigned char *types; } Listing;
-/* A game file the guest reads with byte ranges replaced and possibly past its end; the host file is never written. */
-typedef struct { uint64_t offset, size; const unsigned char *data; } OverlayPatch;
+/* `data`, or `file_offset` onwards of the open host file when that is NULL. */
+typedef struct { uint64_t offset, size; const unsigned char *data; int file; uint64_t file_offset; } OverlayPatch;
 typedef struct { char guest[512]; uint64_t length; OverlayPatch *patches; size_t count; } Overlay;
 typedef struct { int used, host; Listing *dir; size_t position; char path[512]; const Overlay *overlay; } File;
 typedef struct { char guest[64]; char host[512]; int read_only; } Mount;
-#define MAX_OVERLAYS 4
+#define MAX_OVERLAYS 16
 static File files[MAX_FILES];
 static Mount mounts[MAX_MOUNTS];
 static Overlay overlays[MAX_OVERLAYS];
@@ -160,21 +160,46 @@ static const Overlay *overlay_of(const char *guest) {
     for (size_t i=0;i<overlay_count;++i) if (same_path_ignoring_case(overlays[i].guest,path)) return &overlays[i];
     return NULL;
 }
-/* Registered before the guest starts: opens and reads take no lock for the table. The patches' data is borrowed, not
- * copied, and must stay valid for the life of the process. */
+static int host_flags(int flags);
+static void drop_overlay(Overlay *o) {
+    for (size_t i=0;i<o->count;++i) {
+        const int file=o->patches[i].data ? -1 : o->patches[i].file;
+        /* Consecutive patches from the same file share its descriptor. */
+        if (file>=0 && (i+1==o->count || o->patches[i+1].data || o->patches[i+1].file!=file)) close(file);
+    }
+    free(o->patches);
+    *o=(Overlay){0};
+}
+/* Opens and reads take no lock for the table: it only changes before the guest starts. */
 int runtime_file_overlay(const char *guest,uint64_t length,const RuntimeFilePatch *patches,size_t count) {
     if (!guest || overlay_count==MAX_OVERLAYS || overlay_of(guest) || strlen(guest)+6>=sizeof(overlays[0].guest)) return -1;
     for (size_t i=0;i<count;++i)
-        if (patches[i].offset>length || patches[i].size>length-patches[i].offset) return -1;
+        if (patches[i].offset>length || patches[i].size>length-patches[i].offset || (!patches[i].data && !patches[i].file)) return -1;
     Overlay o={.length=length,.patches=calloc(count ? count : 1,sizeof(OverlayPatch))};
     if (!o.patches) return -1;
-    for (;o.count<count;++o.count) {
-        const RuntimeFilePatch *p=&patches[o.count];
-        o.patches[o.count]=(OverlayPatch){p->offset,p->size,p->data};
+    for (size_t i=0;i<count;++i) {
+        const RuntimeFilePatch *p=&patches[i];
+        OverlayPatch patch={p->offset,p->size,p->data,-1,p->file_offset};
+        if (!p->data) {
+            const int shared=i && !patches[i-1].data && !strcmp(patches[i-1].file,p->file);
+            patch.file=shared ? o.patches[i-1].file : open(p->file,host_flags(0));
+            HostStat s;
+            const int whole=patch.file>=0 && !host_fstat(patch.file,&s) && S_ISREG(s.st_mode) &&
+                            p->file_offset<=(uint64_t)s.st_size && p->size<=(uint64_t)s.st_size-p->file_offset;
+            if (!whole) {
+                if (patch.file>=0 && !shared) close(patch.file);
+                drop_overlay(&o);
+                return -1;
+            }
+        }
+        o.patches[o.count++]=patch;
     }
     absolute_guest_path(guest,o.guest,sizeof(o.guest));
     overlays[overlay_count++]=o;
     return 0;
+}
+void runtime_file_clear_overlays(void) {
+    while (overlay_count) drop_overlay(&overlays[--overlay_count]);
 }
 /* Resolve a guest path to a host path; returns 0 or a host errno. */
 static int translate(const char *guest,char *out,size_t size) {
@@ -381,6 +406,17 @@ static void touch_for_write(void *buffer,uint64_t size) {
         *b=*b;
     }
 }
+static int64_t pread_full(int file,void *buffer,uint64_t size,uint64_t offset) {
+    uint64_t done=0;
+    while (done<size) {
+        ssize_t n=pread(file,(unsigned char *)buffer+done,size-done,(int64_t)(offset+done));
+        if (n<0 && errno==EINTR) continue;
+        if (n<0) return -errno;
+        if (!n) break;
+        done+=(uint64_t)n;
+    }
+    return (int64_t)done;
+}
 /* The host bytes, zeros past the host file's end, then the overlay's patches on top. */
 static int64_t overlay_pread(const File *f,void *buffer,uint64_t size,int64_t offset) {
     const Overlay *o=f->overlay;
@@ -389,19 +425,17 @@ static int64_t overlay_pread(const File *f,void *buffer,uint64_t size,int64_t of
     if (size>o->length-(uint64_t)offset) size=o->length-(uint64_t)offset;
     HostStat s;
     if (host_fstat(f->host,&s)) return -errno;
-    uint64_t host_end=(uint64_t)s.st_size, filled=0;
-    while (filled<size && (uint64_t)offset+filled<host_end) {
-        ssize_t n=pread(f->host,(unsigned char *)buffer+filled,size-filled,offset+(int64_t)filled);
-        if (n<0) return -errno;
-        if (!n) break;
-        filled+=(uint64_t)n;
-    }
-    memset((unsigned char *)buffer+filled,0,size-filled);
+    int64_t filled=(uint64_t)offset<(uint64_t)s.st_size ? pread_full(f->host,buffer,size,(uint64_t)offset) : 0;
+    if (filled<0) return filled;
+    memset((unsigned char *)buffer+filled,0,size-(uint64_t)filled);
     for (size_t i=0;i<o->count;++i) {
         const OverlayPatch *p=&o->patches[i];
         uint64_t lo=p->offset>(uint64_t)offset ? p->offset : (uint64_t)offset;
         uint64_t hi=p->offset+p->size<(uint64_t)offset+size ? p->offset+p->size : (uint64_t)offset+size;
-        if (lo<hi) memcpy((unsigned char *)buffer+(lo-(uint64_t)offset),p->data+(lo-p->offset),hi-lo);
+        if (lo>=hi) continue;
+        unsigned char *out=(unsigned char *)buffer+(lo-(uint64_t)offset);
+        if (p->data) memcpy(out,p->data+(lo-p->offset),hi-lo);
+        else if (pread_full(p->file,out,hi-lo,p->file_offset+(lo-p->offset))!=(int64_t)(hi-lo)) return -EIO;
     }
     return (int64_t)size;
 }

@@ -1,0 +1,13 @@
+diff --git a/src/launcher.cpp b/src/launcher.cpp
+--- a/src/launcher.cpp
++++ b/src/launcher.cpp
+@@ -759,7 +759,8 @@ bool Ui::TaskProgress(Task& task) {
+ bool Ui::TaskProgress(Task& task) {
+   if (!task.running()) return false;
+   const float f = task.fraction();
+-  const char* task_label = T(task.label().c_str());
++  const std::string own_label = task.label();
++  const char* task_label = T(own_label.c_str());
+   char label[160];
+   if (f >= 0.0f)
+     std::snprintf(label, sizeof label, "%s %.0f%%", task_label, double(f) * 100.0);

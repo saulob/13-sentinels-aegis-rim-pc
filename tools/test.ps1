@@ -13,10 +13,12 @@
 
   The tests only read the installed game (game\prepared, build\image) and the user's save (user\savedata): the save
   test works on a copy in the build folder. TSR_TEST_PACKAGES names a folder with the real USA packages, which are only
-  opened; TSR_TEST_INSTALL adds a full install into that folder.
+  opened; TSR_TEST_INSTALL adds a full install into that folder. TSR_TEST_MOD_PACKAGE names the real Russian translation
+  package and TSR_TEST_GAMES the prepared games it is tried on (game\prepared by default); both are only read. Instead of
+  setting the variables, write them as NAME=path lines into cache\test-paths.txt.
 
   -Issue runs only the test programs of the named GitHub issues, on Windows and in UbuntuBuild (WSL). The exit code is 0
-  when everything passed on both, 1 when a test failed and 3 when a platform could not run.
+  when everything passed on both, 1 when a test failed and 3 when a platform or a test could not run.
 
   The terminal shows one progress area and a short result; its last line is the path of the run's validation.log, which
   holds everything (build\logs\validation\run_NNN).
@@ -41,6 +43,7 @@
   .\tools\test.ps1 -Issue 7
   .\tools\test.ps1 -Issue 7 -Platform Linux
   .\tools\test.ps1 -Issue 3,5
+  .\tools\test.ps1 -Issue 2,10
 #>
 [CmdletBinding()]
 param(
@@ -58,7 +61,10 @@ if (-not $List -and -not $Captured) {
     $forwarded = @(foreach ($name in 'Group', 'Issue', 'Platform', 'TimeoutSeconds') { if ($PSBoundParameters.ContainsKey($name)) { "-$name"; @($PSBoundParameters[$name]) -join ',' } })
     $scope = if ($PSBoundParameters.ContainsKey('Issue')) { 'Issue ' + ((($Issue -join ',') -split ',' | ForEach-Object { "#$($_.Trim().TrimStart('#'))" }) -join ', ') }
              elseif ($Group -contains 'All') { 'All tests' } else { $Group -join ', ' }
-    exit (Invoke-CompactScript $PSCommandPath $forwarded $scope ([bool]$PSBoundParameters['Verbose']))
+    $paths = @(Import-TestPaths (Join-Path $script:RepoRoot 'cache\test-paths.txt'))
+    try { $code = Invoke-CompactScript $PSCommandPath $forwarded $scope ([bool]$PSBoundParameters['Verbose']) }
+    finally { foreach ($name in $paths) { Remove-Item "Env:\$name" } }
+    exit $code
 }
 . (Join-Path $PSScriptRoot '_test_runner.ps1')
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch { $null = $_ }
@@ -200,6 +206,7 @@ $steps = @(
     (Step 'Runtime' 'log rotation and closed standard streams' 'tsr-log-tests'),
     (Step 'Runtime' 'crash report module history' 'tsr-module-history-tests'),
     (Step 'CPU' 'MOVBE and BMI1 emulation, CPU requirements, LZCNT rewrite of every site against the processor and on the real images of every build' 'tsr-isa-tests'),
+    (Step 'Runtime' 'game files read with a mod''s files laid over them: ranges, handles, asynchronous reads, sizes, refusals' 'tsr-mod-files-tests'),
     (Step 'SaveData' 'mounts, files, handles, errors, interrupted writes, metadata, user save copy' 'tsr-savedata-tests'),
     (Step 'SaveData' 'save pictures: icon0.png written, replaced, refused and read back pixel by pixel, slots, regions, damaged files, Unicode paths, ROBO13.DAT thumbnails' 'tsr-save-image-tests'),
     (Step 'Packages' 'identities of every region and build, real packages, installs, highest-version precedence, update removal, isolation, voice banks, boot images, prompt art export' 'tsr-game-profile-tests'),
@@ -207,6 +214,10 @@ $steps = @(
     (Step 'Packages' 'executable identity: known, equivalent, foreign, unknown and damaged eboot.bin files through the installer, the readiness check, the loader, the hooks and the diagnostics' 'tsr-executable-identity-tests'),
     (Step 'Packages' 'editions of one region told apart by VERSION: recognition, installs, saves and settings side by side, archives, languages' 'tsr-regional-edition-tests'),
     (Step 'Packages' 'diagnosis of an unsupported version: what each feature finds without changing the game, and the report to preview, save or send' 'tsr-build-diagnosis-tests'),
+    (Step 'Packages' 'mods on made-up games: manifests, archives, text tables, conflicts, dependencies, Xbox icons on a mod''s textures, the game''s start, the bug report' 'tsr-mods-tests'),
+    (Step 'Packages' 'installing mods on made-up games: packages, folders, refusals, links, space, failures, rollback, recovery, untouched originals' 'tsr-mod-install-tests'),
+    (Step 'Packages' 'the real Russian translation over the real European game, both only read: installation, every switch of icons and translation, start, removal' 'tsr-russian-translation-tests'),
+    (Step 'Packages' 'localization tools on a made-up game (Python), and their mod installed and read by the launcher''s code' 'tsr-localization-tests'),
     (Step 'Packages' 'parity gate: every region and build keeps identity, layering, languages, voices, Xbox icons, Exit Game labels and executable features; sites located on the real images without overlap' 'tsr-build-parity-tests'),
     (Step 'Packages' 'Windows and Linux parity: the nine builds'' shared feature contract, platform counterparts, Windows-only options, test lists, release names' 'tsr-platform-parity-tests'),
     (Step 'Packages' 'Xbox prompt art coverage (Python, on the entries the step above exported)' -Block { Invoke-PromptArt } -Name 'prompt-art'),
@@ -216,6 +227,7 @@ $steps = @(
     (Step 'Launcher' 'tsr.ini persistence, validation, launcher gate, keys, languages, window sizes' 'tsr-launcher-tests'),
     (Step 'Launcher' 'Install game, Reinstall game and Install update: the PKG or folder choice by mouse, keyboard and controller, cancelling, the folder chooser, layout at 100, 150 and 225% (frames never shown)' 'tsr-install-source-tests'),
     (Step 'Launcher' 'Japanese Menu Buttons: the option by mouse, keyboard and controller, saving, reset, layout at 100, 150 and 225% (frames never shown)' 'tsr-menu-buttons-ui-tests'),
+    (Step 'Launcher' 'Mods page and Text Language: install, enable, disable, remove, cancel, refusals, by mouse, keyboard and controller, layout at 100, 150 and 225% (frames never shown)' 'tsr-mods-ui-tests'),
     (Step 'Launcher' 'Bug Report: JSON, service address, log choice, privacy filter, report and preview, client against a stand-in transport, My Reports, nothing sent on its own' 'tsr-bug-report-tests'),
     (Step 'Launcher' 'Bug Report service (Node, disposable database): submission, receipts, limits, retention, admin, dashboard, and the launcher''s own request' -Block { Invoke-BugReportService } -Name 'bug-report-service'),
     (Step 'Launcher' 'application icon and launcher palette (static): SVG, ICO, PNGs, resources, relink, license, action and link colors' -Block { Invoke-Script 'tests\app_icon_tests.ps1' } -Name 'app-icon'),
@@ -263,11 +275,13 @@ $steps = @(
 
 # The test programs that prove an issue's fix; one can belong to several issues.
 $issues = @(
+    [pscustomobject]@{ Number = 2; Title = 'support for mods'; Tests = @('tsr-mods-tests', 'tsr-mod-install-tests', 'tsr-mod-files-tests', 'tsr-mods-ui-tests') }
     [pscustomobject]@{ Number = 3; Title = 'support for the Asian edition CUSA18093'; Tests = @('tsr-regional-edition-tests', 'tsr-build-diagnosis-tests') }
     [pscustomobject]@{ Number = 4; Title = 'an unknown eboot.bin of CUSA19620 1.00'; Tests = @('tsr-executable-identity-tests') }
     [pscustomobject]@{ Number = 5; Title = 'CUSA18093 VERSION 01.02 is refused'; Tests = @('tsr-regional-edition-tests', 'tsr-build-diagnosis-tests') }
     [pscustomobject]@{ Number = 7; Title = 'black thumbnails in the save menu'; Tests = @('tsr-save-thumbnail-tests', 'tsr-save-image-tests') }
     [pscustomobject]@{ Number = 8; Title = 'Japanese style control scheme'; Tests = @('tsr-menu-buttons-tests', 'tsr-menu-buttons-ui-tests') }
+    [pscustomobject]@{ Number = 10; Title = 'the Russian translation is refused'; Tests = @('tsr-russian-translation-tests', 'tsr-localization-tests', 'tsr-mod-install-tests') }
     [pscustomobject]@{ Number = 12; Title = 'installing from an extracted game folder'; Tests = @('tsr-folder-install-tests', 'tsr-install-source-tests') }
 )
 

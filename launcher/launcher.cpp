@@ -45,6 +45,8 @@
 #include "install_source.h"
 #include "launcher_quit.h"
 #include "menu_buttons_row.h"
+#include "mods/mod_store.h"
+#include "mods_page.h"
 #include "localization/ui_text.h"
 #include "options.h"
 #include "package_browser.h"
@@ -54,6 +56,7 @@
 #include "problem_dialog.h"
 #include "settings.h"
 #include "shift_key.h"
+#include "text_language_row.h"
 #include "trophy_page.h"
 #include "update_config.h"
 #include "updater/update_ui.h"
@@ -139,7 +142,6 @@ constexpr char kAntiAliasingHelp[] =
     "SMAA smooths jagged edges on the finished picture, at a small cost in performance.";
 constexpr char kAnisotropyHelp[] =
     "Sharper textures on floors and walls seen at an angle. Game uses the game's own filtering.";
-constexpr char kTextLanguageHelp[] = "Language of the game's menus and subtitles, independent of Voice Language.";
 constexpr char kShowFpsTitleHelp[] =
     "Shows the frame rate in the window title: 13 Sentinels: Aegis Rim | CUSA19610 1.00 | FPS: 60.00";
 constexpr char kShowResolutionTitleHelp[] =
@@ -150,7 +152,6 @@ constexpr char kVoicesGameSettingsHelp[] =
     "English and Japanese voices are available. Change Audio Language in the game's settings";
 constexpr char kVoicesMissingHelp[] =
     "The English or Japanese voice files were not found in this version. Installing its update again restores them.";
-constexpr char kTextFallbackHelp[] = "%s is not installed for this version; %s is shown. Your choice is kept.";
 constexpr char kSkipIntroHelp[] =
     "Skips the startup logos, the way pressing a button does, and goes straight to the title screen. Story scenes are not "
     "affected.";
@@ -355,6 +356,11 @@ public:
         sponsor_icon_ = LoadSponsorIcon(host_);
         trophy_page_ = std::make_unique<TrophyPage>(host_, UserDir());
         incident_page_ = std::make_unique<IncidentPage>(IncidentPlaces());
+        mods_page_ = std::make_unique<ModsPage>(ModsFolder(), settings_, ModsPage::Hooks{
+            [this] { return install_.running() || prompts_.running() ? "Wait for the game file changes to finish." : nullptr; },
+            [this](const std::string& text, double seconds) { launcher_->SetStatus(text, seconds); },
+            [](const std::string& line) { Log("%s", line.c_str()); }});
+        RefreshMods();
         trg::SetTranslator(&TranslateLauncherText);
         launcher_ = std::make_unique<trg::Launcher>(MakeConfig());
         updater_ = std::make_unique<trg::update::UpdateController>(MakeUpdateConfig(InstallDir()));
@@ -406,6 +412,7 @@ public:
             }
         }
         launcher_.reset();
+        mods_page_.reset();
         trophy_page_.reset();
         host_.Close();
         Log(outcome == Outcome::kPlay ? "closed, starting the game" : "closed");
@@ -418,6 +425,7 @@ private:
         PollInstall();
         PollPrompts();
         PollPromptsRefresh();
+        mods_page_->Poll(!install_.running() && !prompts_.running() && !refresh_.running());
         PollUpdate();
         NormalizeGraphicsCard();
         NormalizeGraphicsSettings();
@@ -450,7 +458,7 @@ private:
             }
         }
         if (const std::optional<std::filesystem::path> picked = browser_.Draw(fonts_.regular, fonts_.size, LauncherTheme())) {
-            StartInstall(Utf8(*picked), {browser_.source(), browser_.kind()});
+            StartPicked(Utf8(*picked), {browser_.source(), browser_.kind()});
         }
         if (play_.starting()) {
             DrawStartingMessage();
@@ -484,7 +492,7 @@ private:
 
     // The helper replaces this installation's programs once this process exits; a running game still holds them.
     bool InstallBlocked() {
-        if (install_.running() || prompts_.running()) {
+        if (install_.running() || prompts_.running() || mods_page_->changing()) {
             launcher_->SetStatus("Wait for the current install to finish.", 5.0);
             return true;
         }
@@ -539,7 +547,7 @@ private:
         if (files_ == GameFileState::kValid && !GraphicsUsable()) {
             return;
         }
-        const bool busy = install_.running() || prompts_.running();
+        const bool busy = install_.running() || prompts_.running() || mods_page_->changing();
         switch (play_.Request(busy, files_ == GameFileState::kValid, [this] { return launcher_->Save(); })) {
         case PlayRequest::kStarting:
             play_started_ = ImGui::GetTime();
@@ -550,8 +558,9 @@ private:
             launcher_->SetStatus(std::string(FilesTitle()) + Tr(". Install the game files first."), 6.0);
             break;
         case PlayRequest::kBusy:
-            launcher_->SetStatus(prompts_.running() ? "Wait for the game file changes to finish."
-                                                    : "Wait for the installation to finish.",
+            launcher_->SetStatus(prompts_.running()        ? "Wait for the game file changes to finish."
+                                 : mods_page_->changing() ? "Wait for the change to the mods to finish."
+                                                          : "Wait for the installation to finish.",
                                  6.0);
             break;
         case PlayRequest::kSaveFailed:
@@ -581,7 +590,12 @@ private:
         eboot_sha256_ = check.eboot_sha256;
         languages_ = LanguagesOf(paths_.app0, build_);
         installed_builds_ = PreparedBuilds(RootsOf(paths_));
+        RefreshMods();
     }
+
+    std::filesystem::path ModsFolder() const { return settings_.file().parent_path() / mods::kModsFolder; }
+
+    void RefreshMods() { mods_page_->SetGame(files_ == GameFileState::kValid ? build_ : nullptr, paths_); }
 
     // A build without verified render size sites renders at its native size; a saved custom value is put back.
     void NormalizeGraphicsSettings() {
@@ -656,6 +670,9 @@ private:
             if (prompts_.running()) {
                 return trg::PlayCheck{false, "Wait for the game file changes to finish.", 0};
             }
+            if (mods_page_->changing()) {
+                return trg::PlayCheck{false, "Wait for the change to the mods to finish.", 0};
+            }
             if (files_ != GameFileState::kValid) {
                 return trg::PlayCheck{false, "The game files are not ready: see the Play page.", 0};
             }
@@ -706,6 +723,9 @@ private:
             return {name, "Language, voices, intro and frame rate readouts.", [this](trg::Ui& ui) { PageGameplay(ui); }, nullptr, nullptr};
         case PageId::kControls:
             return {name, "Controller icons, menu buttons and keyboard.", [this](trg::Ui& ui) { PageControls(ui); }, nullptr, nullptr};
+        case PageId::kMods:
+            return {name, "Translations and other changes to the game's texts and pictures.", [this](trg::Ui& ui) { PageMods(ui); },
+                    [this] { return mods_page_->needs_attention(); }, nullptr};
         case PageId::kTrophies:
             return {name, "Your trophies on this PC.", [this](trg::Ui& ui) { PageTrophies(ui); }, nullptr, nullptr};
         case PageId::kBugReport:
@@ -771,7 +791,7 @@ private:
     }
 
     void RemoveUpdates() {
-        if (install_.running() || prompts_.running() || !build_) {
+        if (install_.running() || prompts_.running() || mods_page_->running() || !build_) {
             return;
         }
         if (OtherProcessRunning(CurrentExecutablePath())) {
@@ -794,7 +814,7 @@ private:
     }
 
     bool InstallAllowed() {
-        const char* reason = InstallBlockedReason({install_.running(), prompts_.running(), browser_.active(), BuildPinned()});
+        const char* reason = InstallBlockedReason({install_.running(), prompts_.running() || mods_page_->running(), browser_.active(), BuildPinned()});
         if (reason) {
             launcher_->SetStatus(reason, 6.0);
         }
@@ -802,11 +822,11 @@ private:
     }
 
     void BrowseAndInstall(const InstallRequest& request) {
-        if (!InstallAllowed()) {
+        const auto [source, kind] = request;
+        if (kind == PackageKind::kMod ? browser_.active() : !InstallAllowed()) {
             return;
         }
-        const auto [source, kind] = request;
-        Log("%s source selected: %s", kind == PackageKind::kUpdate ? "update" : "game",
+        Log("%s source selected: %s", kind == PackageKind::kUpdate ? "update" : kind == PackageKind::kMod ? "mod" : "game",
             source == InstallSource::kPackage ? "PKG file" : "extracted folder");
         const auto open_browser = [&] { browser_.Open(paths_.app0.parent_path().parent_path().parent_path(), source, kind); };
         if (UseBuiltInChooser()) {
@@ -830,7 +850,21 @@ private:
             open_browser();
             return;
         }
-        StartInstall(picked, request);
+        StartPicked(picked, request);
+    }
+
+    void StartPicked(const std::string& picked, const InstallRequest& request) {
+        if (request.kind == PackageKind::kMod) {
+            mods_page_->Import(request.source, PathFromUtf8(picked));
+        } else {
+            StartInstall(picked, request);
+        }
+    }
+
+    void PageMods(trg::Ui& ui) {
+        if (const auto request = mods_page_->Draw(ui)) {
+            BrowseAndInstall(*request);
+        }
     }
 
     // A run pinned with TSR_GAME_BUILD keeps its build.
@@ -1022,7 +1056,7 @@ private:
     }
 
     void PageGameplay(trg::Ui& ui) {
-        TextLanguageRow(ui);
+        TextLanguageRow(ui, settings_, languages_, *mods_page_);
         VoiceLanguageRow(ui);
         ui.Toggle("Skip Intro", kSkipIntroHelp, kSkipIntroKey, false, "Off", "On");
         ui.Toggle("Frame rate in title", kShowFpsTitleHelp, kShowFpsTitleKey, false, "Off", "On");
@@ -1032,43 +1066,6 @@ private:
             ui.Toggle("Allow overlay programs", kAllowOverlayProgramsHelp, kAllowOverlayProgramsKey, false, "Off", "On");
         }
         ui.EndRows();
-    }
-
-    // A combo over the effective value: picking an entry stores it; the stored preference is never rewritten otherwise.
-    void LanguageCombo(const char* id, const char* key, const std::vector<trg::Option>& options, std::string_view effective) {
-        const auto shown = std::find_if(options.begin(), options.end(), [&](const trg::Option& o) { return o.value == effective; });
-        ImGui::PushID(id);
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::BeginCombo("##language", shown == options.end() ? "" : Tr(shown->label.c_str()), ImGuiComboFlags_HeightLarge)) {
-            for (const trg::Option& option : options) {
-                const bool selected = option.value == effective;
-                if (ImGui::Selectable(Tr(option.label.c_str()), selected)) {
-                    settings_.Set(key, option.value);
-                }
-                if (selected) {
-                    ImGui::SetItemDefaultFocus();
-                }
-            }
-            ImGui::EndCombo();
-        }
-        ImGui::PopID();
-    }
-
-    void TextLanguageRow(trg::Ui& ui) {
-        std::vector<trg::Option> options;
-        for (const TextLanguage& language : languages_.text) {
-            options.push_back({std::string(language.key), std::string(language.name)});
-        }
-        const std::string preference = settings_.Get(kTextLanguageKey);
-        const TextLanguage& effective = EffectiveTextLanguage(languages_, preference);
-        ui.Row("Text Language", kTextLanguageHelp);
-        LanguageCombo("text_language", kTextLanguageKey, options, effective.key);
-        if (!preference.empty() && preference != effective.key) {
-            char text[256];
-            std::snprintf(text, sizeof(text), Tr(kTextFallbackHelp), LanguageName(preference).c_str(),
-                          std::string(effective.name).c_str());
-            ui.Help(text);
-        }
     }
 
     void VoiceLanguageRow(trg::Ui& ui) {
@@ -1082,17 +1079,6 @@ private:
             ui.Info("Voice Language", "Japanese");
             ui.Help(build_->english_voices ? kVoicesMissingHelp : kVoicesJapaneseOnlyHelp);
         }
-    }
-
-    static std::string LanguageName(std::string_view key) {
-        for (const GameBuild& build : SupportedBuilds()) {
-            for (const TextLanguage& language : TextLanguagesOf(&build)) {
-                if (language.key == key) {
-                    return std::string(language.name);
-                }
-            }
-        }
-        return std::string(key);
     }
 
     std::string ControllersText() const {
@@ -1153,7 +1139,7 @@ private:
             return;
         }
         const bool ready = files_ == GameFileState::kValid && build_ && !install_.running();
-        ImGui::BeginDisabled(!ready || (!xbox_available_ && prompts_installed_ == PromptStyle::kPlayStation));
+        ImGui::BeginDisabled(!ready || mods_page_->running() || (!xbox_available_ && prompts_installed_ == PromptStyle::kPlayStation));
         const char* shown = ready ? PromptStyleLabel(prompts_installed_) : "Install the game first";
         if (ImGui::BeginCombo("##controller_icons", Tr(shown))) {
             for (const PromptStyle style : {PromptStyle::kPlayStation, PromptStyle::kXbox}) {
@@ -1251,8 +1237,8 @@ private:
     }
 
     void StartPrompts(PromptStyle style, bool restoring) {
-        if (prompts_.running() || install_.running() || refresh_.running() || !build_) {
-            return; // refresh_ only reads the same archives, but never alongside a write to them
+        if (prompts_.running() || install_.running() || refresh_.running() || mods_page_->running() || !build_) {
+            return; // refresh_ and the mods only read the same archives, but never alongside a write to them
         }
         prompts_restoring_ = restoring;
         prompts_requested_ = style;
@@ -1295,6 +1281,7 @@ private:
             return;
         }
         RefreshPrompts(); // async re-check, for eventual consistency; the message below uses what was just applied
+        RefreshMods();
         if (outcome->ok) {
             Log("controller icons: %s (%s)", PromptStyleKey(prompts_requested_), outcome->detail.c_str());
             if (!prompts_restoring_ && !settings_.SaveNow({{kControllerIconsKey, PromptStyleKey(prompts_requested_)}})) {
@@ -1434,6 +1421,7 @@ private:
     std::unique_ptr<trg::update::UpdateController> updater_;
     std::unique_ptr<TrophyPage> trophy_page_;
     std::unique_ptr<IncidentPage> incident_page_;
+    std::unique_ptr<ModsPage> mods_page_;
     PlayGate play_;
     ProblemDialog problem_;
     PlacementTracker placement_;
@@ -1517,6 +1505,9 @@ extern "C" TsrLauncherResult tsr_launcher_run(const TsrLauncherConfig* config) {
         Log("an interrupted installation was put in order");
     }
     LauncherSettings settings(SettingsPath(*config));
+    if (mods::RecoverMods(settings.file().parent_path() / mods::kModsFolder)) {
+        Log("an interrupted change to the mods was put in order");
+    }
     const GameCheck check = CheckAndLog(paths);
     const bool ready = check.state == GameFileState::kValid;
     const bool show_setting = settings.GetBool(kShowLauncherKey, true);

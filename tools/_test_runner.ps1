@@ -119,6 +119,19 @@ function Invoke-Program([string]$File, [string]$Arguments, [double]$Seconds, [sc
     return $run
 }
 
+# Where this computer has the real files some tests need: TSR_TEST_NAME=path lines of cache\test-paths.txt, which is never
+# committed. A variable that is set already stays; the names of the others are returned.
+function Import-TestPaths([string]$File) {
+    if (-not (Test-Path -LiteralPath $File)) { return }
+    foreach ($line in [IO.File]::ReadAllLines($File)) {
+        if ($line -notmatch '^\s*(TSR_TEST_[A-Z_]+)\s*=\s*(\S.*?)\s*$') { continue }
+        $name, $path = $Matches[1], $Matches[2]
+        if ([Environment]::GetEnvironmentVariable($name)) { continue }
+        [Environment]::SetEnvironmentVariable($name, $path)
+        $name
+    }
+}
+
 function Get-CheckCount([string[]]$Lines) {
     $count = $null
     foreach ($line in $Lines) { if ($line -match '\b(\d+) checks\b') { $count = [long]$Matches[1] } }
@@ -132,11 +145,17 @@ function Get-FailureReason([string[]]$Lines, [string]$Otherwise) {
     $fails = @($Lines | Where-Object { $_ -match '^FAIL' } | Select-Object -First 3)
     if ($fails.Count) { "$Otherwise; $($fails -join '; ')" } else { $Otherwise }
 }
+# A program that ran and checked nothing, because everything it needs is missing here, did not pass.
+function Get-PassResult([string[]]$Notes, $Checks) {
+    $skipped = @($Notes | Where-Object { $_ -match '^skipped: ' } | Select-Object -Unique)
+    if ($Checks -eq 0 -and $skipped.Count) { return Result 'SKIPPED' ($skipped[0] -replace '^skipped: ', '') $Notes 0 0 }
+    return Result 'PASS' '' $Notes $Checks 0
+}
 function Get-RunResult($Run, [double]$Seconds) {
     $notes = @(Get-TestNotes $Run.Lines)
     $checks = Get-CheckCount $Run.Lines
     if ($Run.TimedOut) { return Result 'TIMEOUT' "timed out after $Seconds s" $notes $checks }
-    if ($Run.Code -eq 0) { return Result 'PASS' '' $notes $checks 0 }
+    if ($Run.Code -eq 0) { return Get-PassResult $notes $checks }
     $unsigned = [uint32]($Run.Code -band 0xFFFFFFFFL)
     $crash = $unsigned -ge [uint32]3221225472 -or $unsigned -eq [uint32]2147483651
     $text = if ($crash) { 'crashed, exit code {0} (0x{1:X8})' -f $Run.Code, $unsigned } else { "exit code $($Run.Code)" }

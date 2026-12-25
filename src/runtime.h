@@ -2,6 +2,7 @@
 #define TSR_RUNTIME_H
 #include <stdint.h>
 #include <stddef.h>
+#include "file_overlay.h"
 #ifdef _WIN32
 #include "compat_win.h"
 /* No signals on Windows: the exception handler resumes the thread in tsr_longjmp
@@ -77,14 +78,6 @@ void runtime_file_configure(const char *app0, const char *user);
 int runtime_file_mount(const char *guest, const char *host);
 int runtime_file_mount_read_only(const char *guest, const char *host);
 void runtime_file_unmount(const char *guest);
-typedef struct {
-    uint64_t offset, size;
-    const void *data;
-} RuntimeFilePatch;
-/* The guest sees `guest` as `length` bytes: the host file, zeros past its end, and the patches on top. The patches'
- * data is borrowed and must outlive the process. Before the guest starts only; -1 with nothing registered when the
- * table is full, the path already has one or a patch falls outside `length`. */
-int runtime_file_overlay(const char *guest, uint64_t length, const RuntimeFilePatch *patches, size_t count);
 int runtime_file_translate(const char *guest, char *out, size_t size);
 int64_t runtime_file_open(const char *path, int flags, int mode);
 int64_t runtime_file_close(int fd);

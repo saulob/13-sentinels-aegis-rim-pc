@@ -5,7 +5,8 @@
 #
 #   tools/test-linux.sh [--test-timeout SECONDS] TEST...
 #
-# TSR_TEST_IMAGES names the folder with the real boot images of the nine builds.
+# TSR_TEST_IMAGES names the folder with the real boot images of the nine builds, TSR_TEST_MOD_PACKAGE the real Russian
+# translation and TSR_TEST_GAMES the prepared games; all are only read.
 set -euo pipefail
 [[ -z ${UB_RUN_ID:-} && -x /opt/ubuntu-build/bin/ub-run ]] && exec /opt/ubuntu-build/bin/ub-run --project 13s --config dev -- bash "$0" "$@"
 source=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
@@ -16,7 +17,7 @@ options=()
 while (($#)); do
     case $1 in
         --test-timeout) options=(--test-timeout "${2:-}"); (($# < 2)) || shift ;;
-        -h|--help) sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "Unknown option: $1" >&2; exit 2 ;;
         *) break ;;
     esac

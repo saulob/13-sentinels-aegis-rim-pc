@@ -35,6 +35,8 @@ inline constexpr char kAntiAliasingKey[] = "smaa";
 inline constexpr char kAnisotropyKey[] = "anisotropy";
 inline constexpr char kTextLanguageKey[] = "text_language";
 inline constexpr char kSkipIntroKey[] = "skip_intro";
+// The ids of the enabled mods (mods/mod_manifest.h), comma separated; read when the game starts. Reset keeps it.
+inline constexpr char kEnabledModsKey[] = "enabled_mods";
 // Read when the game starts (src/menu_buttons.h).
 inline constexpr char kJapaneseMenuButtonsKey[] = "japanese_menu_buttons";
 // The installed archives are the truth; this remembers the choice for a reinstall (controller_prompts.h). Reset keeps it.

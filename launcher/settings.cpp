@@ -17,6 +17,7 @@
 #include "game_process.h"
 #include "utf8.h"
 #include "language_support.h"
+#include "mods/mod_manifest.h"
 
 namespace tsr {
 namespace {
@@ -41,6 +42,7 @@ constexpr ManagedSetting kBaseSettings[] = {
     {kSkipIntroKey, "0"},
     {kJapaneseMenuButtonsKey, "0"},
     {kControllerIconsKey, "playstation"},
+    {kEnabledModsKey, ""},
     {kShowFpsTitleKey, "0"},
     {kShowResolutionTitleKey, "0"},
     {kShowFrameCounterKey, "0"},
@@ -103,6 +105,9 @@ bool IsValidSetting(std::string_view key, std::string_view value) {
     }
     if (key == kControllerIconsKey) {
         return one_of({"playstation", "xbox"});
+    }
+    if (key == kEnabledModsKey) {
+        return mods::IsModList(value);
     }
     if (key == kPresentationKey) {
         return std::any_of(std::begin(kPresentationChoices), std::end(kPresentationChoices),
@@ -185,7 +190,7 @@ bool LauncherSettings::SaveNow(const Values& values) {
 
 void LauncherSettings::ResetToDefaults() {
     for (const ManagedSetting& setting : ManagedSettings()) {
-        if (!IsLauncherPlacementSetting(setting.key) && setting.key != kControllerIconsKey) {
+        if (!IsLauncherPlacementSetting(setting.key) && setting.key != kControllerIconsKey && setting.key != kEnabledModsKey) {
             pending_[std::string(setting.key)] = std::string(setting.default_value);
         }
     }

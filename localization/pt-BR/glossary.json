@@ -1,0 +1,10 @@
+{
+ "format": 1,
+ "terms": [
+  {"source": "Continue", "translation": "Continuar"},
+  {"source": "New Game", "translation": "Novo jogo"},
+  {"source": "Load Game", "translation": "Carregar jogo"},
+  {"source": "Settings", "translation": "Configurações"},
+  {"source": "Exit Game", "translation": "Sair do jogo"}
+ ]
+}

@@ -62,13 +62,22 @@ class CpkArchive {
 public:
     // False when the file is not a CPK the reader understands; `error` says why.
     bool Open(const std::filesystem::path& file, std::string* error = nullptr);
-    // The same from any seekable stream; the archive then has no file, so entries cannot be read.
+    // The same from any seekable stream; the archive then has no file, so Read cannot be used.
     bool OpenStream(std::istream& in, std::string* error = nullptr);
+    // The archive as it was before ApplyBlockPatch, from its undo record; the same as Open when it is not patched.
+    bool OpenOriginal(const std::filesystem::path& file, std::string* error = nullptr);
     const std::vector<CpkEntry>& entries() const { return entries_; }
     const CpkEntry* Find(std::string_view path) const; // case-insensitive, nothing when absent
     // The entry's data, decompressed when it is stored CRILAYLA-compressed; empty with `error` set on failure.
     std::vector<uint8_t> Read(const CpkEntry& entry, std::string* error = nullptr) const;
+    // The entry's first bytes (at most 256) without decompressing the rest; empty on failure.
+    std::vector<uint8_t> ReadHead(const CpkEntry& entry) const;
+    // The data of an entry given its stored bytes, for an archive opened from a stream.
+    static std::vector<uint8_t> Decode(const CpkEntry& entry, std::vector<uint8_t> stored, std::string* error = nullptr);
 
+    // The table of contents as the file stores it.
+    std::vector<uint8_t> StoredToc() const;
+    uint64_t length() const { return length_; } // of the archive, before any patch when opened with OpenOriginal
     const std::filesystem::path& file() const { return file_; }
     uint64_t toc_offset() const { return toc_offset_; }
     uint64_t toc_base() const { return toc_base_; }
@@ -83,6 +92,7 @@ private:
     uint64_t toc_offset_ = 0, toc_base_ = 0, content_offset_ = 0;
     uint32_t align_ = 0x800;
     uint32_t enable_toc_crc_ = 0;
+    uint64_t length_ = 0;
     // The raw packets (decrypted) and where their per-row numeric fields sit, for rewriting.
     struct Field {
         size_t pos;
@@ -184,15 +194,19 @@ OverlayResult OverlayArchive(const std::filesystem::path& base, const std::files
                              const std::function<bool(std::string_view path)>& keep_base,
                              const std::filesystem::path& output);
 
-// What a reader of the archive sees when entries are replaced the way ApplyBlockPatch does it, without writing the file:
-// the new data appended past `length` (the archive's size) and the rewritten table of contents and header, by position.
-struct ArchiveOverlay {
-    uint64_t length = 0;
-    std::vector<std::pair<uint64_t, std::vector<uint8_t>>> patches;
+// Where replacements of these sizes go when entries are replaced the way ApplyBlockPatch does it, without writing the
+// file: past the archive's end, with the table of contents and the header pointing at them.
+struct ArchivePlacement {
+    uint64_t length = 0;           // of the archive with the replacements
+    std::vector<uint64_t> offsets; // of each replacement, in the order given
+    std::vector<std::pair<uint64_t, std::vector<uint8_t>>> tables; // the rewritten bytes, by position
+};
+struct EntryReplacement {
+    std::string path;
+    uint32_t size = 0;
 };
 // Nothing when the archive lacks one of the entries; `error` names it.
-std::optional<ArchiveOverlay> OverlayEntries(const CpkArchive& archive, uint64_t length,
-                                             std::span<const std::pair<std::string, std::vector<uint8_t>>> entries,
+std::optional<ArchivePlacement> PlaceEntries(const CpkArchive& archive, std::span<const EntryReplacement> entries,
                                              std::string* error = nullptr);
 
 uint32_t Crc32(std::span<const uint8_t> bytes);

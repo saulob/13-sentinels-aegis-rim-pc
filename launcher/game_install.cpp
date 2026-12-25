@@ -1242,8 +1242,8 @@ InstallMessage DescribeInstall(InstallStatus status) {
     case InstallStatus::kUnknownExecutable:
         return {Tr("Executable not recognized"),
                 Tr("The folder is a supported version, but its eboot.bin is not one this port knows, so nothing was "
-                   "installed. A technical report was made and written to the latest log. Please share the latest log, or "
-                   "just that report, when reporting it.")};
+                   "installed. If it is a translation, install it on the Mods page. A technical report was made and "
+                   "written to the latest log. Please share the latest log, or just that report, when reporting it.")};
     case InstallStatus::kMixedFiles:
         return {Tr("Files of different versions"), Tr("The package mixes files of different versions of the game. Use another copy of it.")};
     case InstallStatus::kBusy:
@@ -1307,8 +1307,8 @@ InstallMessage DescribeInstall(const InstallResult& result) {
     if (result.status == InstallStatus::kUnsupportedBuild && result.source == InstallSource::kPackage && result.file == "eboot.bin") {
         message = {Tr("Executable not recognized"),
                    Tr("The package is a supported version, but its eboot.bin is not one this port knows, so nothing was "
-                      "installed. A technical report was made and written to the latest log. Please share the latest log, "
-                      "or just that report, when reporting it.")};
+                      "installed. If it is a translation, install it on the Mods page. A technical report was made and "
+                      "written to the latest log. Please share the latest log, or just that report, when reporting it.")};
     }
     if (result.status == InstallStatus::kUnsupportedBuild && result.diagnosed.edition) {
         message.title = Tr("Known edition, not supported yet: ") + std::string(result.diagnosed.edition->label);

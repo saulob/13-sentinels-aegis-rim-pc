@@ -12,6 +12,7 @@
 #include "trophies/trophy_runtime.h"
 #include "tsrgpu.h"
 #include "tsr_launcher.h"
+#include "tsr_mods.h"
 #include "startup_phase.h"
 #include "fault_origin.h"
 #include "tsr_resolution.h"
@@ -732,6 +733,11 @@ int main(int argc, char **argv) {
     const char *verified_build=known_build ? code_key : NULL;
     const int circle_confirms=menu_buttons_select(image,size,verified_build,japanese_menu_buttons_wanted);
     runtime_set_enter_button(circle_confirms);
+    if (app0) {
+        const TsrModsStart mods={settings_file,app0,paths.image_dir,image,size,runtime_file_overlay,runtime_file_clear_overlays};
+        const int translated=tsr_mods_start(&mods);
+        if (translated>=0) runtime_set_language(translated);
+    }
     if (runtime_memory_prepare()) {
 #ifdef _WIN32
         MessageBoxW(NULL,L"13 Sentinels: Aegis Rim could not reserve or commit guest memory. Freeing virtual memory or disk space for the page file may help. Your saved data has not been opened.",

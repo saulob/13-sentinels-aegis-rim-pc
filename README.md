@@ -125,11 +125,47 @@ are filtered out. Share the report rather than the log, which also names the fol
 Nothing is sent by itself. Please do not upload or link `eboot.bin`, `sce_module` files, archives or packages: the report
 is enough. A report makes support possible to look into; it does not promise it.
 
+## Mods and translations
+
+The **Mods** page installs translations and other mods that change the game's texts, pictures or fonts. The installed game
+is never changed: a mod is kept apart, in `user\mods`, and can be turned off at any time.
+
+**The Russian translation** ([#10](https://github.com/saulob/13-sentinels-aegis-rim-pc/issues/10)) works with the European
+game, CUSA19620. It comes as a PS4 update package, which is not an official update, so **Install update...** refuses it. The
+port does not include it.
+
+1. Install the European base game, 1.00, on the Play page. The official 1.01 update is optional.
+2. **Mods → Install mod... → From PKG file...** and select the translation's `.pkg`, or **From extracted folder...** and
+   select the folder it was extracted to. The file's name does not matter. It takes about 200 MB in `user\mods`.
+3. Press **Enable**, or choose it in **Gameplay → Text Language**.
+4. **Play**. The translation is shown in place of the English texts; the voices are the game's own.
+
+| To | Do this |
+| --- | --- |
+| go back to the original game | **Disable** on the Mods page, or choose another Text Language. It counts from the next start |
+| delete a mod | **Remove...** and confirm. The game, saves and settings are kept |
+| install a newer version of a mod | install it over the old one |
+
+Its files have been checked against the real game's, but the port has not been played through with it yet: please report
+what looks wrong.
+
+- **Compatible versions:** each mod says which versions of the game it is for, and the page tells you when the installed one
+  is not among them. The Russian translation is for Europe 1.00 and 1.01 only.
+- **Controller icons:** PlayStation and Xbox icons work with the translation, in any order. The Xbox icons are painted on its
+  manual pages too.
+- **Conflicts:** only one translation can be on at a time, and two mods that change the same file cannot be on together. The
+  page says which mod is in the way; nothing is dropped silently.
+- **A mod that stops fitting**, because the game or the mod's files changed, is left out and the game starts without it. The
+  Mods page says why.
+- With the launcher turned off, the mods that are on are still used.
+
+How mods are made: [docs/MODS.md](docs/MODS.md). Tools for translators: [docs/LOCALIZATION.md](docs/LOCALIZATION.md).
+
 ## Launcher
 
 TRG Launcher pages: **Play** (install game, install update, remove update), **Display**, **Graphics**, **Gameplay**
 (text language, voice language note, skip intro, frame readouts, overlay programs), **Controls** (detected controllers,
-controller icons, keyboard bindings, port hotkeys),
+controller icons, keyboard bindings, port hotkeys), **Mods** (install, enable, disable and remove mods and translations),
 **Trophies** (kept on this PC), **Bug Report**, **About** (folders, logs, diagnostics, sponsor). There is no Online
 page and no Cheats page.
 
@@ -164,7 +200,8 @@ again from the same path, or put back if it cannot start. Game files, the `user`
 
 **Languages.** Text Language (menus and subtitles) is a launcher choice among the languages the installed region
 has: English, French, German, Italian and Spanish (USA, Europe), Japanese (Japan), Traditional and Simplified Chinese
-(Asia). It is kept as chosen: a language a region lacks shows that region's default and the choice stays. Voice Language
+(Asia), and the translations installed as mods. It is kept as chosen: a language a region lacks shows that region's
+default and the choice stays. Voice Language
 is shown for information only: every build has the Japanese voices; USA and Europe 1.01 and 1.02 and Japan 1.04 ship the
 English ones too, and the game's own Audio Language option picks between them. Saves are kept per region (title ID);
 trophies are one shared list. A save made while thumbnails were recorded black ([#7](https://github.com/saulob/13-sentinels-aegis-rim-pc/issues/7)) keeps its black picture until you save over that slot. The Japanese and Asian games can carry over a prologue demo save found in the user folder. **Skip Intro** answers the startup logo scene's button poll, the
@@ -225,6 +262,7 @@ nothing ([docs/LINUX.md](docs/LINUX.md), [docs/RELEASE_SECURITY.md](docs/RELEASE
 | `launcher/` | Installer, game checks, boot image builder, TRG Launcher pages, bug reports |
 | `server/` | The bug report service: a Cloudflare Worker and its private dashboard (deployed by hand) |
 | `scripts/` | Read-only developer tools: package and module inspection, boot image preparation, import coverage |
+| `tools/localization/`, `localization/` | Tools to translate the game's texts, and what each language needs for it |
 | `docs/` | Technical notes, starting with [FIRST_BOOT.md](docs/FIRST_BOOT.md) |
 
 ## Sponsoring

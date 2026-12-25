@@ -559,6 +559,50 @@ CopyOutcome CopyFileTo(const fs::path& from, const fs::path& to, uint64_t size,
     return out.Close() ? CopyOutcome::kCopied : write_failed(LastError());
 }
 
+bool ReadWholeFile(const fs::path& from, uint64_t most, std::vector<uint8_t>& out, FsError& error) {
+    if (Injected(error, "read", from)) {
+        return false;
+    }
+    std::error_code ec;
+    const uint64_t size = fs::file_size(Extended(from), ec);
+    if (ec || size > most) {
+        return Fail(error, "read", from, ec ? ec : std::make_error_code(std::errc::file_too_large));
+    }
+    File in;
+    if (!in.OpenRead(from)) {
+        return Fail(error, "read", from, LastError());
+    }
+    out.resize(static_cast<size_t>(size));
+    for (size_t done = 0; done < out.size();) {
+        const int64_t got = in.Read(out.data() + done, std::min(out.size() - done, kCopyBlock));
+        if (got <= 0) {
+            return Fail(error, "read", from, got < 0 ? LastError() : std::make_error_code(std::errc::io_error));
+        }
+        done += static_cast<size_t>(got);
+    }
+    return true;
+}
+
+bool WriteNewFile(const fs::path& to, const void* data, size_t size, FsError& error) {
+    if (Injected(error, "write", to)) {
+        return false;
+    }
+    File out;
+    if (!out.CreateNew(to)) {
+        return Fail(error, "write", to, LastError());
+    }
+    const char* bytes = static_cast<const char*>(data);
+    while (size > 0) {
+        const size_t part = std::min(size, kCopyBlock);
+        if (!out.Write(bytes, part)) {
+            return Fail(error, "write", to, LastError());
+        }
+        bytes += part;
+        size -= part;
+    }
+    return out.Close() || Fail(error, "write", to, LastError());
+}
+
 TreeListing ListTree(const fs::path& root, const std::function<bool(const fs::path&)>& skip) {
     TreeListing listing;
     TreeWalk(listing, skip).Folder(Extended(root), {}, 0);

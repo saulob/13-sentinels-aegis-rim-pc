@@ -216,6 +216,10 @@ target_link_libraries(tsr-runtime-tests PRIVATE ${TSR_TEST_SYSTEM_LIBS})
 tsr_add_test(tsr-savedata-tests tests/savedata_tests.c src/runtime_file.c ${TSR_TEST_COMPAT_SOURCES})
 target_compile_definitions(tsr-savedata-tests PRIVATE TSR_SAVEDATA_TEST_ROOT="${CMAKE_BINARY_DIR}/savedata-tests")
 target_link_libraries(tsr-savedata-tests PRIVATE ${TSR_TEST_SYSTEM_LIBS})
+# The game's file calls on files a mod's are laid over.
+tsr_add_test(tsr-mod-files-tests tests/file_overlay_tests.c src/runtime_file.c ${TSR_TEST_COMPAT_SOURCES} ${TSR_TEST_UTF8_PATHS})
+target_compile_definitions(tsr-mod-files-tests PRIVATE TSR_FILE_OVERLAY_TEST_ROOT="${CMAKE_BINARY_DIR}/file-overlay-tests")
+target_link_libraries(tsr-mod-files-tests PRIVATE ${TSR_TEST_SYSTEM_LIBS})
 find_package(PNG REQUIRED)
 find_package(fmt REQUIRED)
 tsr_add_test(tsr-save-image-tests tests/save_image_tests.c tests/png_bridge.cpp gpu/shim/tsr_png.cpp src/runtime_file.c

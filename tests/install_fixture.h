@@ -13,11 +13,14 @@
 #include <winioctl.h>
 #include <process.h>
 #else
+#include <linux/capability.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -58,28 +61,61 @@ inline int checks = 0;
 inline int failures = 0;
 inline int skips = 0;
 
-inline std::vector<std::string> surroundings;
+struct Surrounding {
+    std::string what;
+    std::function<std::string()> state;
+};
+inline std::vector<Surrounding> surroundings;
 
-// Names what a scope is about; it is printed only with a failure in it.
+// Names what a scope is about; it is printed only with a failure in it, the first time with the state it is in then.
 class About {
 public:
-    explicit About(std::string what) { surroundings.push_back(std::move(what)); }
+    explicit About(std::string what, std::function<std::string()> state = {}) { surroundings.push_back({std::move(what), std::move(state)}); }
     ~About() { surroundings.pop_back(); }
     About(const About&) = delete;
     About& operator=(const About&) = delete;
 };
 
+// Folders of this PC and what is printed in their place.
+inline std::vector<std::pair<std::string, std::string>>& PrivateFolders() {
+    static std::vector<std::pair<std::string, std::string>> folders = [] {
+        std::error_code ec;
+        const fs::path temp = fs::temp_directory_path(ec);
+        return std::vector<std::pair<std::string, std::string>>{{tsr::Utf8(fs::weakly_canonical(temp, ec)), "<temp>"}, {tsr::Utf8(temp), "<temp>"}};
+    }();
+    return folders;
+}
+inline std::string Masked(std::string text) {
+    for (auto [folder, name] : PrivateFolders()) {
+        while (!folder.empty() && (folder.back() == '/' || folder.back() == '\\')) {
+            folder.pop_back();
+        }
+        for (size_t at = 0; !folder.empty() && (at = text.find(folder, at)) != std::string::npos; at += name.size()) {
+            text.replace(at, folder.size(), name);
+        }
+    }
+    return text;
+}
+
 inline void Check(bool passed, int line, const std::string& what) {
     ++checks;
     if (!passed) {
         ++failures;
-        std::printf("FAIL line %d: %s\n", line, what.c_str());
-        std::string where;
-        for (const std::string& outer : surroundings) {
-            where += (where.empty() ? "" : " > ") + outer;
+        std::printf("FAIL line %d: %s\n", line, Masked(what).c_str());
+        std::string where, state;
+        for (Surrounding& outer : surroundings) {
+            where += (where.empty() ? "" : " > ") + outer.what;
+            if (const auto describe = std::exchange(outer.state, {})) {
+                state += describe();
+            }
         }
         if (!where.empty()) {
-            std::printf("  in %s\n", where.c_str());
+            std::printf("  in %s\n", Masked(where).c_str());
+        }
+        for (size_t from = 0; from < state.size();) {
+            const size_t end = std::min(state.find('\n', from), state.size());
+            std::printf("    %s\n", Masked(state.substr(from, end - from)).c_str());
+            from = end + 1;
         }
         std::fflush(stdout);
     }
@@ -209,7 +245,7 @@ public:
     ~TempFolder() {
         tsr::installfs::SetFaultHookForTesting({});
         if (!Remove(path_)) {
-            std::printf("note: %s was left behind\n", tsr::Utf8(path_).c_str());
+            std::printf("note: %s was left behind\n", tsr::Utf8(path_.filename()).c_str());
         }
     }
     TempFolder(const TempFolder&) = delete;
@@ -220,6 +256,42 @@ public:
 private:
     fs::path path_;
 };
+
+#ifndef _WIN32
+// The administrator opens every file. In this scope the files' permissions count for the tests' thread, and for those it
+// starts, as for any other account.
+class OrdinaryAccount {
+public:
+    OrdinaryAccount() {
+        if (!Call(SYS_capget, own_)) {
+            return;
+        }
+        Capabilities fewer = own_;
+        fewer[0].effective &= ~(CAP_TO_MASK(CAP_DAC_OVERRIDE) | CAP_TO_MASK(CAP_DAC_READ_SEARCH));
+        lowered_ = fewer[0].effective != own_[0].effective && Call(SYS_capset, fewer);
+        ordinary_ = lowered_ || fewer[0].effective == own_[0].effective;
+    }
+    ~OrdinaryAccount() {
+        if (lowered_ && !Call(SYS_capset, own_)) {
+            std::abort();
+        }
+    }
+    OrdinaryAccount(const OrdinaryAccount&) = delete;
+    OrdinaryAccount& operator=(const OrdinaryAccount&) = delete;
+
+    bool ordinary() const { return ordinary_; }
+
+private:
+    using Capabilities = std::array<__user_cap_data_struct, _LINUX_CAPABILITY_U32S_3>;
+    static bool Call(long call, Capabilities& capabilities) {
+        __user_cap_header_struct header{_LINUX_CAPABILITY_VERSION_3, 0};
+        return syscall(call, &header, capabilities.data()) == 0;
+    }
+
+    Capabilities own_{};
+    bool lowered_ = false, ordinary_ = false;
+};
+#endif
 
 using Files = std::map<std::string, std::string>; // relative path with '/', contents
 

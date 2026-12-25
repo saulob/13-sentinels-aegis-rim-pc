@@ -110,6 +110,37 @@ results of the port's own checks, but no game contents, user name or personal
 folders. Please never upload the package, eboot.bin or other game files.
 
 
+MODS AND TRANSLATIONS
+---------------------
+The Mods page installs translations and other mods that change the game's
+texts, pictures or fonts. No mod is included. The installed game is never
+changed: mods are kept apart, in the "mods" folder inside "user".
+
+The Russian translation works with the European game (CUSA19620):
+1. Install the European base game, version 1.00, on the Play page. The official
+   1.01 update is optional.
+2. On the Mods page, click "Install mod...", choose "From PKG file..." and
+   select the translation's .pkg, or "From extracted folder..." and select the
+   folder it was extracted to. The file's name does not matter. It takes about
+   200 MB. Do not use "Install update...": it is not an official update.
+3. Click "Enable", or choose the translation in Gameplay > Text Language.
+4. Press PLAY. The translation is shown in place of the English texts.
+Its files have been checked against the game's, but the port has not been
+played through with it yet. Please report what looks wrong.
+
+- Back to the original game: click "Disable" on the Mods page, or choose another
+  Text Language. It counts from the next start of the game.
+- "Remove..." deletes the mod. The game, saves and settings are kept.
+- The Mods page says which versions of the game a mod is for, and why one cannot
+  be used. The Russian translation is for Europe 1.00 and 1.01 only.
+- PlayStation and Xbox controller icons both work with the translation.
+- Only one translation can be on at a time, and two mods that change the same
+  file cannot be on together.
+- If a mod stops fitting the game, the game starts without it and the Mods page
+  says why.
+- Mods stay on when the launcher is turned off.
+
+
 PORT UPDATES
 ------------
 The launcher checks the project's GitHub releases once per start. When a newer
@@ -145,7 +176,7 @@ WHERE THINGS ARE
 ----------------
 - Game files:     the "game" folder next to 13_sentinels_aegis_rim.exe
 - Logs:           the "logs" folder next to 13_sentinels_aegis_rim.exe
-- Settings (tsr.ini), saves, trophy progress, the Trophy Key (keep it
+- Settings (tsr.ini), saves, mods, trophy progress, the Trophy Key (keep it
                   private) and shader cache:
                   the "user" folder next to 13_sentinels_aegis_rim.exe
 

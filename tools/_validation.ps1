@@ -52,7 +52,7 @@ function Get-ValidationFilters {
     foreach ($secret in Get-ValidationSecrets) { & $add ([regex]::Escape($secret)) '***' }
     $root = Get-PathPattern $script:ValidationRepo
     if ($root) { & $add "$root[\\/]+" ''; & $add "$root(?![\w-])" '.' }
-    foreach ($name in 'TSR_TEST_PACKAGES', 'TSR_TEST_INSTALL', 'TSR_TEST_IMAGES') {
+    foreach ($name in 'TSR_TEST_PACKAGES', 'TSR_TEST_INSTALL', 'TSR_TEST_IMAGES', 'TSR_TEST_MOD_PACKAGE', 'TSR_TEST_GAMES') {
         $pattern = Get-PathPattern "$([Environment]::GetEnvironmentVariable($name))"
         if ($pattern) { & $add "$pattern(?![\w-])" "<$name>" }
     }

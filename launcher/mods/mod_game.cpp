@@ -1,0 +1,217 @@
+#include "mods/mod_game.h"
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <optional>
+
+#include "controller_prompts.h"
+#include "crypto.h"
+#include "game_files.h"
+#include "mods/mod_prompts.h"
+#include "mods/text_table.h"
+#include "utf8.h"
+
+namespace tsr::mods {
+namespace {
+
+namespace fs = std::filesystem;
+
+// "US" of ROBO_PATCH_US.CPK, empty for an archive without a language.
+std::string_view LanguageSuffix(std::string_view archive) {
+    const std::string_view stem = archive.substr(0, archive.size() - std::min<size_t>(archive.size(), 4));
+    return stem.size() >= 7 && stem[stem.size() - 3] == '_' ? stem.substr(stem.size() - 2) : std::string_view();
+}
+
+bool SameName(std::string_view a, std::string_view b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](unsigned char x, unsigned char y) { return std::tolower(x) == std::tolower(y); });
+}
+
+std::vector<uint8_t> ReadStart(const fs::path& file, size_t size) {
+    std::ifstream in(installfs::Extended(file), std::ios::binary);
+    std::vector<uint8_t> bytes(size);
+    in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(size));
+    bytes.resize(size_t(std::max<std::streamsize>(in.gcount(), 0)));
+    return bytes;
+}
+
+std::string EntryProblem(const InstalledMod& mod, const ModResource& resource, const LanguageArchives& game) {
+    const LanguageArchives::Entry own = game.Find(resource.path);
+    if (!own) return "the installed game has no " + resource.path;
+    if (resource.path.ends_with(".ftx") && resource.size != own.entry->extract_size) {
+        return resource.path + " has another size than the installed game's";
+    }
+    if (resource.path.ends_with(".fms")) {
+        const auto mine = TextTableRecords(ReadStart(mod.FileOf(resource), 0x20));
+        const auto theirs = TextTableRecords(own.archive->original.ReadHead(*own.entry));
+        if (!mine) return resource.path + " cannot be read";
+        if (!theirs) return "the installed game's " + resource.path + " cannot be read";
+        if (*mine != *theirs) {
+            return resource.path + " has " + std::to_string(*mine) + " texts and the installed game's has " + std::to_string(*theirs);
+        }
+    }
+    return {};
+}
+
+} // namespace
+
+const TextLanguage* LanguageOfArchive(const GameBuild& build, std::string_view archive) {
+    if (archive.size() < 4 || !SameName(archive.substr(archive.size() - 4), ".CPK")) return nullptr; // the updates have a .plt too
+    const auto named = std::find_if(build.extra_files.begin(), build.extra_files.end(), [&](const char* file) { return SameName(file, archive); });
+    if (!SameName(archive, build.regional_archive) && named == build.extra_files.end()) return nullptr;
+    for (const TextLanguage& language : build.text_languages) {
+        if (SameName(LanguageSuffix(language.archive), LanguageSuffix(archive))) return &language;
+    }
+    return nullptr;
+}
+
+const TextLanguage* LanguageNamed(const GameBuild& build, std::string_view key) {
+    const auto language = std::find_if(build.text_languages.begin(), build.text_languages.end(), [&](const TextLanguage& l) { return l.key == key; });
+    return language == build.text_languages.end() ? nullptr : &*language;
+}
+
+std::vector<std::string> LanguageArchiveNames(const GameBuild& build, const TextLanguage& language) {
+    std::vector<std::string> names{build.regional_archive};
+    for (const std::string_view file : build.extra_files) {
+        if (!file.ends_with(".CPK")) continue;
+        const TextLanguage* held = LanguageOfArchive(build, file);
+        // The main archive's language is under every other one.
+        if (!held || held == &language || SameName(LanguageSuffix(file), LanguageSuffix(build.regional_archive))) names.emplace_back(file);
+    }
+    return names;
+}
+
+bool LanguageArchives::Open(const fs::path& app0, const GameBuild& build, const TextLanguage& language, std::string* error) {
+    archives_.clear();
+    for (const std::string& name : LanguageArchiveNames(build, language)) {
+        LanguageArchive& archive = archives_.emplace_back();
+        std::string why;
+        archive.name = name;
+        archive.file = app0 / name;
+        if (!archive.installed.Open(archive.file, &why) || !archive.original.OpenOriginal(archive.file, &why)) {
+            if (error) *error = name + " cannot be read (" + why + ")";
+            archives_.clear();
+            return false;
+        }
+        archive.patched = PatchedEntries(archive.file);
+    }
+    return true;
+}
+
+LanguageArchives::Entry LanguageArchives::Find(std::string_view path) const {
+    for (auto archive = archives_.rbegin(); archive != archives_.rend(); ++archive) {
+        if (const CpkEntry* entry = archive->original.Find(path)) return {&*archive, entry};
+    }
+    return {};
+}
+
+std::string LanguageArchives::Fingerprint() const {
+    crypto::Sha256Stream hash;
+    bool ok = true;
+    for (const LanguageArchive& archive : archives_) {
+        const std::vector<uint8_t> toc = archive.original.StoredToc();
+        const std::string head = archive.name + " " + std::to_string(archive.original.length()) + " " + std::to_string(toc.size()) + "\n";
+        ok = ok && hash.Update(head.data(), head.size()) && hash.Update(toc.data(), toc.size());
+    }
+    uint8_t digest[32];
+    if (!ok || !hash.Finish(digest)) return {};
+    static constexpr char kDigits[] = "0123456789abcdef";
+    std::string text;
+    for (const uint8_t b : digest) {
+        text += kDigits[b >> 4];
+        text += kDigits[b & 15];
+    }
+    return text;
+}
+
+std::string FitProblem(const InstalledMod& mod, const GameBuild& build, const LanguageArchives& game) {
+    if (!mod.manifest.Supports(build)) return std::string("it is not for ") + build.label;
+    const std::vector<const ModResource*> resources = mod.manifest.ResourcesFor(build);
+    if (resources.empty()) return std::string("it has nothing for ") + build.label;
+    if (!mod.manifest.glyphs.empty() && !GlyphPageAddress(build, 0)) return std::string("the letters it adds are not possible in ") + build.label;
+    for (const ModResource* resource : resources) {
+        if (std::string problem = EntryProblem(mod, *resource, game); !problem.empty()) return problem;
+    }
+    return {};
+}
+
+std::string SourceProblem(const InstalledMod& mod, const GameBuild& build, const LanguageArchives& game, const ModProgress& progress) {
+    const std::string key = BuildKey(build);
+    const std::vector<const ModResource*> resources = mod.manifest.ResourcesFor(build);
+    uint64_t total = 0, done = 0;
+    for (const ModResource* resource : resources) total += resource->size;
+    for (const ModResource* resource : resources) {
+        if (progress && !progress(done, total)) return "cancelled";
+        done += resource->size;
+        const auto source = std::find_if(resource->sources.begin(), resource->sources.end(), [&](const auto& s) { return s.first == key; });
+        if (source == resource->sources.end()) continue;
+        const LanguageArchives::Entry own = game.Find(resource->path);
+        const std::vector<uint8_t> bytes = own ? own.archive->original.Read(*own.entry) : std::vector<uint8_t>();
+        if (bytes.empty()) return "the installed game's " + resource->path + " cannot be read";
+        if (Sha256Hex(std::span<const uint8_t>(bytes)) != source->second) {
+            return "the installed game's " + resource->path + " is not the file the mod was made for";
+        }
+    }
+    return {};
+}
+
+bool ComposeOverlay(std::span<const InstalledMod* const> mods, const GameBuild& build, const LanguageArchives& game, ModOverlay& out,
+                    std::string* error) {
+    struct Replacement {
+        const InstalledMod* mod;
+        const ModResource* resource;
+    };
+    const std::optional<BlockPatch> build_patch = ParseBlockPatch(XboxPromptsPatch(build));
+    const std::optional<BlockPatch> translated_patch = ParseBlockPatch(TranslatedPromptsPatch());
+    std::vector<Replacement> replacements;
+    for (const InstalledMod* mod : mods) {
+        for (const ModResource* resource : mod->manifest.ResourcesFor(build)) replacements.push_back({mod, resource});
+        out.glyphs.insert(out.glyphs.end(), mod->manifest.glyphs.begin(), mod->manifest.glyphs.end());
+    }
+    for (const LanguageArchive& archive : game.archives()) {
+        std::vector<Replacement> here;
+        std::vector<EntryReplacement> entries;
+        for (const Replacement& replacement : replacements) {
+            if (!archive.installed.Find(replacement.resource->path)) continue;
+            here.push_back(replacement);
+            entries.push_back({replacement.resource->path, replacement.resource->size});
+        }
+        if (entries.empty()) continue;
+        const std::optional<ArchivePlacement> placement = PlaceEntries(archive.installed, entries, error);
+        if (!placement) return false;
+        ArchiveReplacement& result = out.archives.emplace_back();
+        result.archive = archive.name;
+        result.length = placement->length;
+        for (size_t i = 0; i < here.size(); ++i) {
+            const std::string& path = here[i].resource->path;
+            OverlayPiece piece{placement->offsets[i], entries[i].size, nullptr, here[i].mod->FileOf(*here[i].resource)};
+            const bool has_icons = std::any_of(archive.patched.begin(), archive.patched.end(), [&](const std::string& name) { return SameName(name, path); });
+            if (has_icons && build_patch && translated_patch) {
+                std::vector<uint8_t> texture = ReadStart(piece.file, size_t(piece.size));
+                if (texture.size() != piece.size) {
+                    if (error) *error = here[i].resource->file + " cannot be read";
+                    return false;
+                }
+                const PaintResult painted = PaintPrompts(archive.name, path, *build_patch, *translated_patch, [&] {
+                    const CpkEntry* own = archive.original.Find(path);
+                    return own ? archive.original.Read(*own) : std::vector<uint8_t>();
+                }, texture);
+                if (painted == PaintResult::kPainted) {
+                    ++out.painted;
+                    piece.data = &out.memory.emplace_back(std::move(texture));
+                } else {
+                    out.notes.push_back(path + " in " + archive.name + " keeps the controller icons of " + here[i].mod->manifest.name +
+                                        ": the Xbox icons do not fit its picture");
+                }
+            }
+            result.pieces.push_back(std::move(piece));
+        }
+        for (const auto& [offset, bytes] : placement->tables) {
+            out.memory.push_back(bytes);
+            result.pieces.push_back({offset, bytes.size(), &out.memory.back(), {}});
+        }
+    }
+    return true;
+}
+
+} // namespace tsr::mods

@@ -391,6 +391,20 @@ struct PatchWriter {
     static bool Load(CpkArchive& a, std::istream& in, UtfTable& header, UtfTable& toc, std::string* error) {
         uint64_t header_pos = 0, toc_pos = 0;
         if (!ReadSection(in, 0, "CPK ", header, &header_pos, error)) return false;
+        const uint64_t toc_offset = header.Number(0, "TocOffset").value_or(0);
+        if (!toc_offset) {
+            if (error) *error = "no table of contents";
+            return false;
+        }
+        if (!ReadSection(in, toc_offset, "TOC ", toc, &toc_pos, error)) return false;
+        in.clear();
+        in.seekg(0, std::ios::end);
+        a.length_ = uint64_t(std::max<std::streamoff>(in.tellg(), 0));
+        return Adopt(a, header, header_pos, toc, toc_pos, error);
+    }
+
+    static bool Adopt(CpkArchive& a, const UtfTable& header, uint64_t header_pos, const UtfTable& toc, uint64_t toc_pos,
+                      std::string* error) {
         a.toc_offset_ = header.Number(0, "TocOffset").value_or(0);
         a.content_offset_ = header.Number(0, "ContentOffset").value_or(0);
         a.align_ = uint32_t(header.Number(0, "Align").value_or(0x800));
@@ -400,11 +414,6 @@ struct PatchWriter {
             return false;
         }
         a.enable_toc_crc_ = uint32_t(header.Number(0, "EnableTocCrc").value_or(0));
-        if (!a.toc_offset_) {
-            if (error) *error = "no table of contents";
-            return false;
-        }
-        if (!ReadSection(in, a.toc_offset_, "TOC ", toc, &toc_pos, error)) return false;
         // FileOffset counts from the lower of ContentOffset and TocOffset (at most 0x800), as CriPakTools does.
         const uint64_t toc_base = std::min<uint64_t>(a.toc_offset_, 0x800);
         a.toc_base_ = a.content_offset_ ? std::min(a.content_offset_, toc_base) : toc_base;
@@ -466,28 +475,27 @@ struct PatchWriter {
         }
     }
 
-    static std::optional<ArchiveOverlay> Overlay(const CpkArchive& archive, uint64_t length,
-                                                 std::span<const std::pair<std::string, std::vector<uint8_t>>> entries,
+    static std::optional<ArchivePlacement> Place(const CpkArchive& archive, std::span<const EntryReplacement> entries,
                                                  std::string* error) {
         CpkArchive a = archive;
-        ArchiveOverlay overlay;
-        uint64_t pos = length;
-        for (const auto& [path, data] : entries) {
-            const CpkEntry* entry = a.Find(path);
+        ArchivePlacement placement;
+        uint64_t pos = archive.length();
+        for (const EntryReplacement& replacement : entries) {
+            const CpkEntry* entry = a.Find(replacement.path);
             if (!entry) {
-                if (error) *error = "no " + path + " in the archive";
+                if (error) *error = "no " + replacement.path + " in the archive";
                 return std::nullopt;
             }
             pos = (pos + a.align() - 1) / a.align() * a.align();
-            Repoint(a, *entry, pos, data.size());
-            overlay.patches.emplace_back(pos, data);
-            pos += data.size();
+            Repoint(a, *entry, pos, replacement.size);
+            placement.offsets.push_back(pos);
+            pos += replacement.size;
         }
         AcceptRewrittenToc(a);
-        overlay.patches.emplace_back(a.toc_.file_pos, Stored(a.toc_));
-        overlay.patches.emplace_back(a.header_.file_pos, Stored(a.header_));
-        overlay.length = pos;
-        return overlay;
+        placement.tables.emplace_back(a.toc_.file_pos, Stored(a.toc_));
+        placement.tables.emplace_back(a.header_.file_pos, Stored(a.header_));
+        placement.length = pos;
+        return placement;
     }
 };
 
@@ -515,10 +523,30 @@ std::vector<uint8_t> CpkArchive::Read(const CpkEntry& entry, std::string* error)
         if (error) *error = "cannot read " + entry.path;
         return {};
     }
-    if (entry.compressed() || (data.size() >= 8 && std::memcmp(data.data(), "CRILAYLA", 8) == 0)) {
-        return CrilaylaDecompress(data, error);
+    return Decode(entry, std::move(data), error);
+}
+
+std::vector<uint8_t> CpkArchive::Decode(const CpkEntry& entry, std::vector<uint8_t> stored, std::string* error) {
+    if (entry.compressed() || (stored.size() >= 8 && std::memcmp(stored.data(), "CRILAYLA", 8) == 0)) {
+        return CrilaylaDecompress(stored, error);
     }
+    return stored;
+}
+
+std::vector<uint8_t> CpkArchive::ReadHead(const CpkEntry& entry) const {
+    constexpr size_t kHead = 0x100;
+    std::ifstream in(file_, std::ios::binary);
+    std::vector<uint8_t> data;
+    if (!in || !ReadFileRange(in, entry.offset, std::min<size_t>(entry.size, kHead), data)) return {};
+    if (data.size() < 16 || std::memcmp(data.data(), "CRILAYLA", 8) != 0) return data;
+    // CRILAYLA keeps the file's first 256 bytes, uncompressed, after the compressed rest.
+    const uint64_t raw = uint64_t(16) + ReadLe32(data.data() + 12);
+    if (raw + kHead > entry.size || !ReadFileRange(in, entry.offset + raw, kHead, data)) return {};
     return data;
+}
+
+std::vector<uint8_t> CpkArchive::StoredToc() const {
+    return PatchWriter::Stored(toc_);
 }
 
 std::filesystem::path UndoPath(const std::filesystem::path& cpk) {
@@ -740,6 +768,21 @@ bool Unshare(const std::filesystem::path& file, std::string* error) {
 
 } // namespace
 
+bool CpkArchive::OpenOriginal(const std::filesystem::path& file, std::string* error) {
+    if (!Open(file, error)) return false;
+    if (ArchiveState(file) == ArchivePatchState::kOriginal) return true;
+    std::vector<uint8_t> bytes;
+    UndoRecord undo;
+    UtfTable header, toc;
+    if (!ReadWhole(UndoPath(file), bytes) || !undo.Parse(bytes) || !UndoMatches(file, undo)) {
+        if (error) *error = "the undo record is not the archive's";
+        return false;
+    }
+    if (!header.Parse(std::move(undo.header), error) || !toc.Parse(std::move(undo.toc), error)) return false;
+    length_ = undo.original_len;
+    return PatchWriter::Adopt(*this, header, undo.header_pos, toc, undo.toc_pos, error);
+}
+
 std::vector<std::string> PatchedEntries(const std::filesystem::path& cpk) {
     std::vector<uint8_t> bytes;
     UndoRecord undo;
@@ -950,10 +993,9 @@ PatchResult ApplyBlockPatch(const std::filesystem::path& cpk, const BlockPatch& 
     return PatchWriter::Apply(cpk, patch, hooks, options);
 }
 
-std::optional<ArchiveOverlay> OverlayEntries(const CpkArchive& archive, uint64_t length,
-                                             std::span<const std::pair<std::string, std::vector<uint8_t>>> entries,
+std::optional<ArchivePlacement> PlaceEntries(const CpkArchive& archive, std::span<const EntryReplacement> entries,
                                              std::string* error) {
-    return PatchWriter::Overlay(archive, length, entries, error);
+    return PatchWriter::Place(archive, entries, error);
 }
 
 PatchResult RevertBlockPatch(const std::filesystem::path& cpk, const PatchOptions& options) {

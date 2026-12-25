@@ -236,6 +236,10 @@ One 'two' (Result 'PASS')
     $cases.flood = Start-Synthetic 'flood' "$two; Send-Begin 'Windows' 'one'; 1..3000 | ForEach-Object { Show-Line `"PASS line `$_`"; [Console]::Error.WriteLine(`"error stream `$_`") }; Send-End 'Windows' 'one' (Result 'PASS') 1; One 'two' (Result 'SKIPPED' 'not here'); exit 0"
     $cases.verbose = Start-Synthetic 'verbose' "$two; Send-Begin 'Windows' 'one'; Show-Line 'a detailed line'; Send-End 'Windows' 'one' (Result 'PASS') 1; One 'two' (Result 'PASS')" @{ TSR_PROGRESS = '1' } '$true'
 
+    $echo = "Invoke-Program '$system\cmd.exe'"
+    $cases.nothing = Start-Synthetic 'nothing' ("$two; One 'one' (Get-RunResult ($echo '/c echo skipped: the package is not here& echo made-up: 0 checks, 0 failed' 9) 9)`n" +
+        "One 'two' (Get-RunResult ($echo '/c echo skipped: a part of it& echo made-up: 4 checks, 0 failed' 9) 9)")
+
     $blocked = New-Tree 'blocked'
     New-Item -ItemType Directory -Force -Path (Join-Path $blocked 'build\logs') | Out-Null
     Write-Text (Join-Path $blocked 'build\logs\validation') 'a file where the folder should be'
@@ -281,6 +285,7 @@ $ps.Stop()
     Check ($flood.Contains('PASS line 3000') -and $flood.Contains('error stream 3000') -and $end.flood.Out.Length -lt 3000 -and -not $end.flood.Out.Contains('PASS line')) 'large output is logged whole and stays off the terminal'
     Check ($end.flood.Code -eq 0 -and $end.flood.Out -match 'PARTIAL 1/2 \| 0 failures \| 1 skipped' -and $end.flood.Out -match 'SKIPPED  Windows \| two: not here') 'a skipped suite is PARTIAL and says why'
     Check ((Test-Path -LiteralPath (Get-RunFile $cases.flood.Tree 'suites\windows_one.log'))) 'each suite has its own log too'
+    Check ($end.nothing.Out -match 'PARTIAL 1/2 \| 0 failures \| 1 skipped' -and $end.nothing.Out -match 'SKIPPED  Windows \| one: the package is not here') "a program that checked nothing did not pass: $($end.nothing.Out)"
     Check ($end.verbose.Out.Contains('a detailed line') -and -not $end.verbose.Out.Contains([string][char]27) -and (Read-RunFile $cases.verbose.Tree 'validation.log').Contains('a detailed line')) '-Verbose shows every line and draws no bar'
     Check ($end.blocked.Code -eq 1 -and $end.blocked.Out -match '^error: validation\.log could not be created: ' -and $end.blocked.Out -notmatch 'Log: ') "without a log file the error is said and no path is shown: $($end.blocked.Code) $($end.blocked.Out) $($end.blocked.Err)"
     Check ($end.interrupted.Out -match 'INTERRUPTED 1/2' -and $end.interrupted.Out -notmatch '100%' -and (Read-RunFile $cases.interrupted.Tree 'summary.txt').Contains('Result: INTERRUPTED')) "an interruption keeps the partial results: $($end.interrupted.Out)"
@@ -316,6 +321,7 @@ exit /b 0
         failed = @{ Options = '-Group UbuntuBuild'; FAKE_PARTS = $every.Replace('cache', 'cache=FAIL') }
         verbose = @{ Options = '-Issue 7 -Platform Linux -Verbose' }
         list = @{ Options = '-Issue 7 -List' }
+        paths = @{ Options = '-Issue 7 -Platform Linux'; Output = $passed.Replace('167 checks', '0 checks'); Paths = "# this computer`r`nTSR_TEST_MOD_PACKAGE = C:\some where\a b.pkg`r`n" }
     }
     if (-not $newer) { $cases.Remove('newer'); [Console]::WriteLine('note: PowerShell 7 is not installed; only Windows PowerShell was tested') }
     $running = @{}
@@ -324,8 +330,12 @@ exit /b 0
         $case.Tree = New-Tree $name
         $output = Join-Path $case.Tree 'linux.txt'
         Write-Text $output $(if ($case.ContainsKey('Output')) { $case.Output } else { $passed })
-        $case.Values = @{ FAKE_WSL = $wsl; FAKE_OUTPUT = $output; FAKE_DISTRO = 'UbuntuBuild'; FAKE_LINUX_EXIT = '0'; FAKE_BROKEN = ''; FAKE_CONFIG = ''; FAKE_PARTS = $every; TSR_TEST_IMAGES = ''; TSR_PROGRESS = ''; TSR_PROGRESS_WIDTH = '' }
+        $case.Values = @{ FAKE_WSL = $wsl; FAKE_OUTPUT = $output; FAKE_DISTRO = 'UbuntuBuild'; FAKE_LINUX_EXIT = '0'; FAKE_BROKEN = ''; FAKE_CONFIG = ''; FAKE_PARTS = $every; TSR_TEST_IMAGES = ''; TSR_TEST_MOD_PACKAGE = ''; TSR_TEST_GAMES = ''; TSR_PROGRESS = ''; TSR_PROGRESS_WIDTH = '' }
         foreach ($key in @($case.Keys | Where-Object { $_ -like 'FAKE_*' })) { $case.Values[$key] = $case[$key] }
+        if ($case.ContainsKey('Paths')) {
+            New-Item -ItemType Directory -Path (Join-Path $case.Tree 'cache') | Out-Null
+            Write-Text (Join-Path $case.Tree 'cache\test-paths.txt') $case.Paths
+        }
         $case.Program = if ($case.ContainsKey('Shell')) { $case.Shell } else { $shell }
         $case.Line = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$(Join-Path $case.Tree 'tools\test.ps1')`" $($case.Options)"
         $running[$name] = Start-Run $case.Program $case.Line $case.Values $env:SystemRoot
@@ -366,6 +376,10 @@ exit /b 0
     Check ($end.failed.Code -eq 1 -and $end.failed.Out -match 'FAIL  Windows \| ubuntubuild-cache: .*the expected thing') "a failed part names what failed: $($end.failed.Out)"
     Check ($end.verbose.Code -eq 0 -and $end.verbose.Out.Contains('==> Mirroring the sources') -and $end.verbose.Out.Contains('167 checks')) '-Verbose shows the whole output'
     Check ($end.list.Code -eq 0 -and $end.list.Out -match '1 issue\(s\), 4 test\(s\)' -and $end.list.Out -notmatch 'Log: ' -and -not (Test-Path -LiteralPath (Join-Path $cases.list.Tree 'build\logs'))) '-List makes no run'
+
+    $log = Read-RunFile $cases.paths.Tree 'validation.log'
+    Check ($log.Contains('"TSR_TEST_MOD_PACKAGE=/wsl/tree"') -and (Read-RunFile $cases.both.Tree 'validation.log').Contains('"TSR_TEST_MOD_PACKAGE="')) 'the paths of cache\test-paths.txt reach the tests, and only there'
+    Check ($end.paths.Code -eq 3 -and $end.paths.Out -match 'SKIPPED  Linux \| tsr-save-image-tests: a note' -and $end.paths.Out -match 'PARTIAL 1/2') "a Linux test that checked nothing did not pass: $($end.paths.Out)"
 
     $before = Read-RunFile $cases.both.Tree 'validation.log'
     New-Item -ItemType Directory -Path (Split-Path (Get-RunFile $cases.both.Tree 'x' 'run_007')) | Out-Null

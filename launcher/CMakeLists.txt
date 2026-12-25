@@ -37,7 +37,9 @@ add_library(tsr_launcher_core STATIC boot_image.cpp build_diagnostics.cpp build_
     executable_identity.cpp file_browser.cpp folder_dialog.cpp game_files.cpp game_install.cpp
     game_process.cpp game_profile.cpp header_art.cpp http_post.cpp incident_client.cpp incident_report.cpp install_fs.cpp
     install_lock.cpp install_report.cpp install_source.cpp json_lite.cpp
-    log_scrubber.cpp options.cpp page_icons.cpp paths.cpp pkg_extract.cpp report_history.cpp resolution.c settings.cpp
+    log_scrubber.cpp mods/glyph_tables.cpp mods/mod_game.cpp mods/mod_import.cpp mods/mod_manifest.cpp mods/mod_plan.cpp
+    mods/mod_prompts.cpp mods/mod_runtime.cpp mods/mod_store.cpp mods/text_table.cpp
+    options.cpp page_icons.cpp paths.cpp pkg_extract.cpp report_history.cpp resolution.c settings.cpp
     trophy_content.cpp
     ${PROJECT_SOURCE_DIR}/src/trophies/trophy_data.cpp ${PROJECT_SOURCE_DIR}/src/trophies/trophy_key.cpp
     ${PROJECT_SOURCE_DIR}/src/trophies/trophy_pack.cpp ${PROJECT_SOURCE_DIR}/src/trophies/trophy_runtime.cpp
@@ -70,7 +72,7 @@ add_custom_command(OUTPUT ${TSR_PAGE_ICON_SOURCE}
 target_sources(tsr_launcher_core PRIVATE ${TSR_PAGE_ICON_SOURCE})
 
 # The Xbox controller icon patches (prompts/xbox-prompts-<key>.dcpx) as byte arrays, prompts_patch.h: key=symbol.
-foreach(entry 1.00=100 1.02=102 eu-1.00=Europe100 jp-1.00=Japan100 jp-1.03=Japan103 jp-1.04=Japan104 asia-1.00=Asia100)
+foreach(entry 1.00=100 1.02=102 eu-1.00=Europe100 jp-1.00=Japan100 jp-1.03=Japan103 jp-1.04=Japan104 asia-1.00=Asia100 russian=Russian)
     string(REPLACE "=" ";" parts ${entry})
     list(GET parts 0 key)
     list(GET parts 1 symbol)
@@ -85,8 +87,8 @@ foreach(entry 1.00=100 1.02=102 eu-1.00=Europe100 jp-1.00=Japan100 jp-1.03=Japan
 endforeach()
 target_include_directories(tsr_launcher_core PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
 
-add_library(tsr_launcher STATIC game_install_ui.cpp host.cpp incident_page.cpp launcher.cpp menu_buttons_row.cpp my_reports_page.cpp package_browser.cpp problem_dialog.cpp
-    shift_key.cpp trophy_page.cpp update_config.cpp
+add_library(tsr_launcher STATIC game_install_ui.cpp host.cpp incident_page.cpp launcher.cpp menu_buttons_row.cpp mods_page.cpp
+    my_reports_page.cpp package_browser.cpp problem_dialog.cpp shift_key.cpp text_language_row.cpp trophy_page.cpp update_config.cpp
     updater/github_release.cpp updater/json.cpp updater/sha256.cpp updater/third_party/miniz/miniz.c
     updater/update_controller.cpp updater/update_job.cpp updater/update_paths.cpp updater/update_platform.cpp
     updater/update_ui.cpp updater/update_zip.cpp updater/version.cpp)
@@ -185,7 +187,20 @@ target_include_directories(tsr-build-diagnosis-tests PRIVATE ${PROJECT_SOURCE_DI
 # The Japanese Menu Buttons row in the real launcher frame.
 add_executable(tsr-menu-buttons-ui-tests EXCLUDE_FROM_ALL ../tests/menu_buttons_ui_tests.cpp menu_buttons_row.cpp)
 target_link_libraries(tsr-menu-buttons-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
-foreach(test tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnosis-tests tsr-menu-buttons-ui-tests)
+# Mods: on made-up games, on the real Russian translation (only read, skipped without it), the localization tools with what
+# they make, and the Mods page in the real launcher frame.
+add_executable(tsr-mods-tests EXCLUDE_FROM_ALL ../tests/mods_tests.cpp)
+add_executable(tsr-mod-install-tests EXCLUDE_FROM_ALL ../tests/mod_install_tests.cpp)
+add_executable(tsr-russian-translation-tests EXCLUDE_FROM_ALL ../tests/russian_translation_tests.cpp)
+add_executable(tsr-localization-tests EXCLUDE_FROM_ALL ../tests/localization_tests.cpp)
+foreach(test tsr-mods-tests tsr-mod-install-tests tsr-russian-translation-tests tsr-localization-tests)
+    target_link_libraries(${test} PRIVATE tsr_launcher_core)
+endforeach()
+add_executable(tsr-mods-ui-tests EXCLUDE_FROM_ALL ../tests/mods_ui_tests.cpp mods_page.cpp text_language_row.cpp game_install_ui.cpp
+    package_browser.cpp)
+target_link_libraries(tsr-mods-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
+foreach(test tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnosis-tests tsr-menu-buttons-ui-tests tsr-mods-tests
+        tsr-mod-install-tests tsr-russian-translation-tests tsr-localization-tests tsr-mods-ui-tests)
     target_compile_definitions(${test} PRIVATE TSR_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     set_target_properties(${test} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     target_compile_options(${test} PRIVATE -Wall -Wextra)

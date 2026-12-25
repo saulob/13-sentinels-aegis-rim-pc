@@ -22,6 +22,10 @@ sidebar's colours. The file's contents are unchanged.
 launcher: renamed from `bug-file-svgrepo-com.svg` and drawn scaled, in the sidebar's colours. The file's contents are
 unchanged.
 
+## Made for this port
+
+`mods.svg`, a puzzle piece, was drawn for this port and is under its license. It is based on no other file.
+
 ## CC0
 
 CC0 asks for no attribution; the sources are kept for provenance.

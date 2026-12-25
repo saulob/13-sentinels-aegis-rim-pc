@@ -35,7 +35,7 @@ Exactly the fields of the preview, and nothing else:
 | renderer, gpu, driver, render_resolution | read from the start of the selected log, filtered |
 | log_file | the name of the chosen log, `13_sentinels_aegis_rim_NNN.log` |
 | log_clipped | whether only the end of the log was kept |
-| log_text | the end of the chosen log after the privacy filter, at most 64 KiB |
+| log_text | the end of the chosen log after the privacy filter, at most 64 KiB, with the `Mods:` lines of its start: which [mods](MODS.md#bug-reports) are in use, by id and version, and why others are not |
 
 With the report of a refused installation the same fields hold: the selected game instead of the installed one, no
 renderer, GPU, driver or resolution, the name of the log that also has the block, and the report itself as log_text, from

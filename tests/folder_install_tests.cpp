@@ -816,31 +816,9 @@ void FolderCycles() {
     CHECK(Expect(port.Install(source, kBase), Status::kInstalled));
 }
 
-#ifndef _WIN32
-// The administrator reads every file. A test run by one goes on, in its own process only, as an account without rights.
-class OrdinaryAccount {
-public:
-    OrdinaryAccount() {
-        const fs::perms shared = fs::perms::others_write | fs::perms::others_exec;
-        const bool usable = (fs::status(fs::temp_directory_path()).permissions() & shared) == shared;
-        switched_ = usable && geteuid() == 0 && seteuid(65534) == 0;
-    }
-    ~OrdinaryAccount() {
-        if (switched_ && seteuid(0) != 0) {
-            std::abort();
-        }
-    }
-    OrdinaryAccount(const OrdinaryAccount&) = delete;
-    OrdinaryAccount& operator=(const OrdinaryAccount&) = delete;
-
-private:
-    bool switched_ = false;
-};
-#endif
-
 void InaccessibleFiles() {
 #ifndef _WIN32
-    const OrdinaryAccount account; // before the folders, which it has to own
+    const OrdinaryAccount account;
 #endif
     const Port port;
     const GameBuild& build = Build("CUSA19610-1.00");
@@ -867,8 +845,8 @@ void InaccessibleFiles() {
     CloseHandle(held);
     refused("ROBO_IT.CPK", result);
 #else
-    if (geteuid() == 0) {
-        Skip("files without read permission (the administrator reads them anyway)");
+    if (!account.ordinary()) {
+        Skip("files without read permission: the system does not let the administrator do without its rights here");
     } else {
         for (const char* name : {"ROBO_IT.CPK", "sce_module"}) {
             const fs::perms before = fs::status(source / name).permissions();

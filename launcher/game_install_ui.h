@@ -18,6 +18,7 @@ namespace tsr {
 // before the choice is offered and tells the player when it cannot be.
 std::optional<InstallRequest> InstallGameButton(trg::Ui& ui, bool reinstall, const std::function<bool()>& allowed);
 std::optional<InstallRequest> InstallUpdateButton(bool disabled, const std::function<bool()>& allowed);
+std::optional<InstallRequest> InstallModButton(trg::Ui& ui, const std::function<bool()>& allowed);
 
 // Why the last installation failed. When it left a technical report, the player can read it, save it or open the Bug
 // Report page with it; nothing here sends anything.

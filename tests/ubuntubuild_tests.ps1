@@ -244,7 +244,7 @@ function global:ninja {
         $case.Log = Join-Path $work "issue $name.log"
         Write-Text $case.Log ''
         Write-Text "$($case.Log).output" $(if ($case.ContainsKey('Output')) { $case.Output } else { $passed })
-        $values = @{ FAKE_WSL = (Join-Path $work 'wsl.cmd'); FAKE_LOG = $case.Log; FAKE_OUTPUT = "$($case.Log).output"; FAKE_DISTRO = 'UbuntuBuild'; FAKE_LINUX_EXIT = '0'; FAKE_BROKEN = ''; TSR_TEST_IMAGES = '' }
+        $values = @{ FAKE_WSL = (Join-Path $work 'wsl.cmd'); FAKE_LOG = $case.Log; FAKE_OUTPUT = "$($case.Log).output"; FAKE_DISTRO = 'UbuntuBuild'; FAKE_LINUX_EXIT = '0'; FAKE_BROKEN = ''; TSR_TEST_IMAGES = ''; TSR_TEST_MOD_PACKAGE = ''; TSR_TEST_GAMES = '' }
         foreach ($key in @($case.Keys | Where-Object { $_ -like 'FAKE_*' })) { $values[$key] = $case[$key] }
         $options = if ($case.ContainsKey('Options')) { $case.Options } else { '' }
         $command = "[Console]::OutputEncoding = New-Object Text.UTF8Encoding(`$false); & '$(Join-Path $case.Tree 'tools\test.ps1')' -Issue 7 $options; exit `$LASTEXITCODE"
@@ -326,7 +326,7 @@ function global:ninja {
     }
     $both = $ends.both
     Check ($both.Code -eq 0 -and $both.Summary -match 'Tests: 4 passed, 0 failed, 0 skipped' -and $both.Summary -match 'Result: PASS') "-Issue 7 runs its tests on Windows and Linux with one command (exit $($both.Code))"
-    Check ($both.Calls -match '/tools/test-linux\.sh"? --test-timeout 300 tsr-save-thumbnail-tests tsr-save-image-tests\s' -and $both.Calls -notmatch 'tsr_game|package') 'and starts only them in UbuntuBuild'
+    Check ($both.Calls -match '/tools/test-linux\.sh"? --test-timeout 300 tsr-save-thumbnail-tests tsr-save-image-tests\s' -and $both.Calls -notmatch 'tsr_game|tools/package') 'and starts only them in UbuntuBuild'
     Check ($both.Summary -match 'skipped: a note' -and (Test-Path (Join-Path $both.Folder 'linux_tsr-save-image-tests.log')) -and (Test-Path (Join-Path $both.Folder 'windows_tsr-save-image-tests.log')) -and (Test-Path (Join-Path (Split-Path $both.Folder) 'summary.json'))) 'every test has a log, and what it left out is in the summary'
     Check ($ends.linuxOnly.Code -eq 0 -and $ends.linuxOnly.Calls -notmatch '(?m)^ninja' -and $ends.linuxOnly.Summary -match 'Tests: 2 passed, 0 failed, 0 skipped, 2 planned') '-Platform Linux leaves Windows out'
     Check ($ends.linuxFails.Code -eq 1 -and $ends.linuxFails.Summary -match 'Tests: 3 passed, 1 failed' -and $ends.linuxFails.Summary -match 'exit code 1; FAIL line 9') 'a failure on one platform fails the run, says why and stops nothing'

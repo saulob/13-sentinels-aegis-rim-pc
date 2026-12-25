@@ -61,7 +61,8 @@ std::optional<fs::path> PackageBrowser::Draw(ImFont* font, float font_size, cons
         return std::nullopt;
     }
     const bool folders = source_ == InstallSource::kFolder;
-    const char* title = folders ? InstallSourceTitle(source_, kind_) : Tr(kPackageTitle);
+    const bool mod = kind_ == PackageKind::kMod;
+    const char* title = folders || mod ? InstallSourceTitle(source_, kind_) : Tr(kPackageTitle);
     if (!popup_open_) {
         ImGui::OpenPopup(title);
         popup_open_ = true;
@@ -110,7 +111,9 @@ std::optional<fs::path> PackageBrowser::Draw(ImFont* font, float font_size, cons
     ImGui::SameLine();
     ImGui::TextDisabled("%s", Utf8(folder_).c_str());
 
-    const char* hint = Tr(folders ? "Open the folder with eboot.bin, sce_module and sce_sys, then select it. "
+    const char* hint = Tr(folders && mod ? "Open the folder with manifest.json, or with eboot.bin and sce_sys, then select it. "
+                                           "Controller: D-pad to move, A to open, B to cancel."
+                          : folders ? "Open the folder with eboot.bin, sce_module and sce_sys, then select it. "
                                     "Controller: D-pad to move, A to open, B to cancel."
                                   : "Choose the .pkg file. Controller: D-pad to move, A to choose, B to cancel.");
     const ImGuiStyle& style = ImGui::GetStyle();

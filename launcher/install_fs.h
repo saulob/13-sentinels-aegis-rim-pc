@@ -55,6 +55,12 @@ enum class CopyOutcome { kCopied, kCancelled, kReadFailed, kWriteFailed };
 CopyOutcome CopyFileTo(const std::filesystem::path& from, const std::filesystem::path& to, uint64_t size,
                        const std::function<bool(uint64_t copied)>& progress, FsError& error);
 
+// Reads a file of at most `most` bytes.
+bool ReadWholeFile(const std::filesystem::path& from, uint64_t most, std::vector<uint8_t>& out, FsError& error);
+
+// Writes a new file; one that exists already is an error.
+bool WriteNewFile(const std::filesystem::path& to, const void* data, size_t size, FsError& error);
+
 struct TreeFile {
     std::filesystem::path relative;
     uint64_t size = 0;

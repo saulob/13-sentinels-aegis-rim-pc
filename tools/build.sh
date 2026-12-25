@@ -5,7 +5,8 @@
 #   tools/build.sh                   build build/cmake/linux/bin/13_sentinels_aegis_rim
 #   tools/build.sh --clean           delete build/cmake/linux first
 #   tools/build.sh --test            also build and run the focused headless tests (no window, game, audio or network);
-#                                    TSR_TEST_IMAGES names the folder with the real boot images of the nine builds
+#                                    TSR_TEST_IMAGES names the folder with the real boot images of the nine builds,
+#                                    TSR_TEST_MOD_PACKAGE the real Russian translation, TSR_TEST_GAMES the prepared games
 #   tools/build.sh [--test-timeout SECONDS] --only-tests TEST...
 #                                    build and run just these headless tests, without the program
 #   tools/build.sh --run [args...]   start the loader that was just built (arguments after --run go to it)
@@ -31,7 +32,7 @@ while (($#)); do
         --test-timeout) test_timeout=${2:-}; (($# < 2)) || shift ;;
         --only-tests) shift; only_tests=("$@"); (($#)) || { echo '--only-tests needs the name of a test' >&2; exit 2; }; break ;;
         --run) run=1; shift; loader_args=("$@"); break ;;
-        -h|--help) sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -43,6 +44,7 @@ linux_tests=(
     tsr-runtime-tests
     tsr-module-history-tests
     tsr-isa-tests
+    tsr-mod-files-tests
     tsr-savedata-tests
     tsr-save-image-tests
     tsr-save-thumbnail-tests
@@ -51,11 +53,16 @@ linux_tests=(
     tsr-executable-identity-tests
     tsr-regional-edition-tests
     tsr-build-diagnosis-tests
+    tsr-mods-tests
+    tsr-mod-install-tests
+    tsr-russian-translation-tests
+    tsr-localization-tests
     tsr-build-parity-tests
     tsr-platform-parity-tests
     tsr-launcher-tests
     tsr-install-source-tests
     tsr-menu-buttons-ui-tests
+    tsr-mods-ui-tests
     tsr-bug-report-tests
     tsr-window-tests
     tsr-sdl-compat-tests
