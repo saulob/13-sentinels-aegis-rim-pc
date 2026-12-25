@@ -109,6 +109,8 @@ static ABI int32_t user_event(int32_t *event) {
 /* ---- SystemService ---- */
 static int launcher_language=1;
 void runtime_set_language(int ps4_language) { launcher_language=ps4_language; }
+static int enter_button_is_circle;
+void runtime_set_enter_button(int circle_confirms) { enter_button_is_circle=!!circle_confirms; }
 static int language(void) { const char *v=getenv("TSR_LANGUAGE"); return v ? atoi(v) : launcher_language; }
 static ABI int32_t system_param(int32_t id,int32_t *value) {
     if (!value) return SYSTEM_PARAMETER;
@@ -123,7 +125,7 @@ static ABI int32_t system_param(int32_t id,int32_t *value) {
 #endif
     case 5: *value=0; break;                    /* summer time */
     case 7: *value=0; break;                    /* parental level off */
-    case 1000: *value=1; break;                 /* enter button = cross */
+    case 1000: *value=!enter_button_is_circle; break; /* enter button: 0 circle, 1 cross */
     default: fprintf(stderr,"STOP: unsupported system parameter %d\n",id); exit(21);
     }
     return 0;
@@ -475,7 +477,8 @@ static ABI int32_t ime_init(const ImeParam *param, const void *extended) {
     const char *name=getenv("TSR_USER_NAME");
     const char *start=initial[0] ? initial : name && *name ? name : "Player";
     if (!tsrgpu_text_input_begin(start,prompt[0] ? prompt : "Text")) ime_complete(0,start);
-    else printf("Runtime: ImeDialog opened: shown on screen; keyboard Enter or Cross accepts, Esc or Circle cancels\n");
+    else printf("Runtime: ImeDialog opened: shown on screen; keyboard Enter or %s accepts, Esc or %s cancels\n",
+                enter_button_is_circle ? "Circle" : "Cross",enter_button_is_circle ? "Cross" : "Circle");
     return 0;
 }
 static ABI int32_t ime_status(void) {

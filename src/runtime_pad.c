@@ -405,6 +405,21 @@ static void replay_sample(PadData *d) {
     d->left_x=s->axes[0]; d->left_y=s->axes[1]; d->right_x=s->axes[2]; d->right_y=s->axes[3];
     d->l2=s->l2; d->r2=s->r2;
 }
+/* Keys with a meaning of their own in the save list, whatever they are mapped to. */
+static bool list_key(int scancode) {
+    return scancode==SDL_SCANCODE_RETURN || scancode==SDL_SCANCODE_KP_ENTER || scancode==SDL_SCANCODE_ESCAPE ||
+           scancode==SDL_SCANCODE_BACKSPACE;
+}
+static uint32_t mapped_bits(const ButtonMap *map, int source) {
+    uint32_t buttons=0;
+    pthread_mutex_lock(&lock);
+    load_button_maps();
+    for (size_t i=0;i<map->count;++i) if (map->entries[i].source==source) buttons|=map->entries[i].ps;
+    pthread_mutex_unlock(&lock);
+    return buttons;
+}
+static uint32_t pad_bindings(int sdl_button) { return mapped_bits(&pad_map,sdl_button); }
+static uint32_t key_bindings(int scancode) { return mapped_bits(&key_map,scancode); }
 /* Buttons of player 1's gamepad and keyboard as mapped, even while the overlay holds the game neutral. */
 static uint32_t host_buttons(void) {
     uint32_t buttons=0;
@@ -414,7 +429,10 @@ static uint32_t host_buttons(void) {
     if (g) for (size_t i=0;i<pad_map.count;++i)
         if (SDL_GetGamepadButton(g,(SDL_GamepadButton)pad_map.entries[i].source)) buttons|=pad_map.entries[i].ps;
     const bool *k=SDL_WasInit(SDL_INIT_VIDEO) ? SDL_GetKeyboardState(NULL) : NULL;
-    if (k) for (size_t i=0;i<key_map.count;++i) if (k[key_map.entries[i].source]) buttons|=key_map.entries[i].ps;
+    if (k) for (size_t i=0;i<key_map.count;++i) {
+        const int source=key_map.entries[i].source;
+        if (k[source] && !list_key(source)) buttons|=key_map.entries[i].ps;
+    }
     return buttons;
 }
 /* Buttons for the port's save list (sceSaveDataDialog), polled by the overlay every frame while
@@ -483,6 +501,7 @@ static void trace_read(const PadData *d) {
 static ABI int32_t pad_init(void) {
     pthread_mutex_lock(&lock); initialized=1; pthread_mutex_unlock(&lock);
     tsrgpu_choice_set_input(list_buttons);
+    tsrgpu_dialog_set_bindings(pad_bindings,key_bindings);
     return 0;
 }
 /* The slot of an open pad handle, or -1. */

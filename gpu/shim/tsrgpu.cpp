@@ -222,6 +222,7 @@ static_assert(TSR_GPU_FEATURE_RENDER_RESOLUTION == TsrSettings::RenderResolution
 extern "C" int tsrgpu_init(const TsrGpuConfig* config) {
     TsrSettings::Load(config->settings_file);
     TsrSettings::Get().features = config->features;
+    TsrSettings::Get().circle_confirms = config->circle_confirms != 0;
     SelectRenderer();
     const std::string user_dir = config->user_dir;
     Common::FS::SetUserDir(std::filesystem::path(std::u8string(user_dir.begin(), user_dir.end())));
@@ -420,6 +421,10 @@ extern "C" int tsrgpu_choice_poll(void) {
 
 extern "C" void tsrgpu_choice_set_input(uint32_t (*buttons)(void)) {
     TsrOverlay::SetChoiceInput(buttons);
+}
+
+extern "C" void tsrgpu_dialog_set_bindings(uint32_t (*pad_button)(int), uint32_t (*key)(int)) {
+    TsrOverlay::SetBindings(pad_button, key);
 }
 
 extern "C" int tsrgpu_text_input_poll(char* out, uint64_t size) {

@@ -20,6 +20,7 @@
 #include "lzcnt_compat.h"
 #include "exit_game.h"
 #include "skip_intro.h"
+#include "menu_buttons.h"
 #include "capture_readback.h"
 #if !defined(__x86_64__) || !defined(__GNUC__)
 #error The 13 Sentinels: Aegis Rim PC Port requires x86-64 GCC or Clang (including MinGW).
@@ -562,7 +563,7 @@ int main(int argc, char **argv) {
     if (!known_build) {
         char problem[512];
         tsr_game_build_problem(paths.image_dir,problem,sizeof(problem));
-        printf("TSR: %s; Render resolution, Skip Intro and Exit Game stay off and the game code is unchanged\n",problem);
+        printf("TSR: %s; Render resolution, Skip Intro, Exit Game and Japanese Menu Buttons stay off and the game code is unchanged\n",problem);
     }
     char build_key[64]="", code_key[64]="";
     if (known_build) {
@@ -584,6 +585,7 @@ int main(int argc, char **argv) {
     render_resolution=&tsr_resolutions[tsr_render_resolution(settings_file,paths.image_dir)];
     runtime_set_language(tsr_text_language(settings_file,paths.image_dir,app0));
     const int skip_intro_wanted=tsr_skip_intro(settings_file);
+    const int japanese_menu_buttons_wanted=tsr_japanese_menu_buttons(settings_file);
     runtime_pad_set_settings(settings_file);
     printf("Overlay compatibility: %s game process\n",game_child ? "separate" : "original");
     if (content_profile) {
@@ -727,6 +729,9 @@ int main(int argc, char **argv) {
     uint8_t *const hook_stubs = image + round_page(size);
     if (fread(image, 1, size, f) != size || fgetc(f) != EOF) fail("incorrect memory image size");
     fclose(f);
+    const char *verified_build=known_build ? code_key : NULL;
+    const int circle_confirms=menu_buttons_select(image,size,verified_build,japanese_menu_buttons_wanted);
+    runtime_set_enter_button(circle_confirms);
     if (runtime_memory_prepare()) {
 #ifdef _WIN32
         MessageBoxW(NULL,L"13 Sentinels: Aegis Rim could not reserve or commit guest memory. Freeing virtual memory or disk space for the page file may help. Your saved data has not been opened.",
@@ -751,7 +756,7 @@ int main(int argc, char **argv) {
             sfo_value(sfo,"APP_VER",app_ver,sizeof(app_ver),NULL);
             snprintf(running,sizeof(running),"%s %s",serial,app_ver[0]=='0' && app_ver[1] ? app_ver+1 : app_ver);
         }
-        TsrGpuConfig gpu={TSR_WINDOW_TITLE,running,serial,user_dir,settings_file,(uint32_t)sdk,attributes,1920,1080,features};
+        TsrGpuConfig gpu={TSR_WINDOW_TITLE,running,serial,user_dir,settings_file,(uint32_t)sdk,attributes,1920,1080,features,circle_confirms};
         gpu_enabled=1; /* page tracking starts while the rasterizer registers guest memory */
         if (tsrgpu_init(&gpu)) fail("GPU initialization failed");
         printf("GPU: window and presenter ready; SDK 0x%08x, %u HLE symbols\n",(unsigned)sdk,tsrgpu_symbol_count());
@@ -837,7 +842,6 @@ int main(int argc, char **argv) {
         }
         printf("LZCNT: rewritten at %zu sites (executable code of %s)\n",rewritten->count,rewritten->build);
     }
-    const char *verified_build=known_build ? code_key : NULL;
     if (skip_intro_wanted)
         skip_intro_install(image,size,entry,verified_build,hook_stubs,skip_intro_stub_bytes());
     else puts("Skip Intro: off");
@@ -849,7 +853,7 @@ int main(int argc, char **argv) {
             hook_stubs+skip_intro_stub_bytes()+exit_game_stub_bytes()+lzcnt_stub_bytes,capture_readback_stub_bytes());
     }
     const TsrRunSettings run_settings={known_build ? game_build.label : NULL,render_resolution->width,render_resolution->height,
-                                       render_resolution->key};
+                                       render_resolution->key,circle_confirms};
     tsr_startup_phase("patches installed");
     tsr_log_settings_summary(settings_file,paths.image_dir,app0,&run_settings);
 #ifdef _WIN32

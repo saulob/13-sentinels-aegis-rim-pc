@@ -171,6 +171,18 @@ trophies are one shared list. A save made while thumbnails were recorded black (
 game's own skip. **Controller icons** Xbox repaints the button atlas and the icons on the built-in manual's pages in the
 installed archives, reversibly (`scripts/prompts/README.md`).
 
+**Japanese Menu Buttons** (Controls page, off by default) is for players used to confirming with Circle:
+
+| | Confirm | Cancel |
+| --- | --- | --- |
+| Off | Cross (A on an Xbox controller) | Circle (B) |
+| On | Circle (B) | Cross (A) |
+
+The game's own prompts, its save list and the port's text entry change with it, so the button shown is the one that
+works. Combat keeps its buttons; in the story, talking follows Confirm and running follows Cancel, as the game defines
+them. The option is separate from Controller icons, which only chooses PlayStation or Xbox symbols, and it applies the
+next time the game starts. The built-in manual's pages are pictures and keep showing the default buttons.
+
 ## Screenshots
 
 <img width="1279" height="763" alt="2026-11-08_20-54" src="https://github.com/user-attachments/assets/02509ac3-7426-4266-9708-80555894da04" />

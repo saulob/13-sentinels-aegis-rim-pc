@@ -15,6 +15,7 @@
 
 #include <SDL3/SDL.h>
 #include "tsr_accent.h"
+#include "tsr_dialog_input.h"
 #include "tsr_menu_input.h"
 #include "tsr_options_menu.h"
 #include "localization/ui_text.h"
@@ -277,7 +278,7 @@ void TextEntryBox() {
     ImGui::SetWindowFontScale(1.0f);
     ImGui::Separator();
     ImGui::TextDisabled("%s", tsr::Tr("Keyboard: type, Backspace to erase, Enter = OK, Esc = cancel"));
-    ImGui::TextDisabled("%s", tsr::Tr("Controller: Cross (A) = OK, Circle (B) = cancel"));
+    ImGui::TextDisabled("%s", tsr::Tr(TsrDialog::TextEntryHint(TsrSettings::Get().circle_confirms)));
     ImGui::End();
 }
 
@@ -330,7 +331,7 @@ void ChoiceBox() {
         }
     }
     ImGui::Separator();
-    ImGui::TextDisabled("%s", tsr::Tr("Up/Down or D-pad: choose   Enter or Cross (A): OK   Esc or Circle (B): cancel"));
+    ImGui::TextDisabled("%s", tsr::Tr(TsrDialog::ListHint(TsrSettings::Get().circle_confirms)));
     ImGui::End();
 }
 
@@ -523,17 +524,13 @@ void UpdateChoiceTextures() {
 
 // The save list takes the keys and buttons that move and confirm; the rest stays with the game
 // (held neutral by CapturesInput).
-// Moves or closes the list (lock held). finish: 1 accept, 2 cancel.
-void ChoiceStep(int move, int finish) {
+// Moves or closes the list (lock held).
+void ChoiceStep(const TsrDialog::ListStep& step) {
     if (!choice_active) {
         return;
     }
-    const int count = int(choice_items.size());
-    if (move && count) {
-        choice_index = (choice_index + move + count) % count;
-    }
-    if (finish) {
-        choice_result = finish == 1 && count ? choice_index : -2;
+    if (const int result = TsrDialog::ApplyStep(step, int(choice_items.size()), choice_index); result != -1) {
+        choice_result = result;
         choice_active = false;
         RetireChoiceTextures();
     }
@@ -543,64 +540,52 @@ void ChoiceStep(int move, int finish) {
 // stick as up/down), polled every frame: the game may stop reading the pad during the dialog and
 // raw window events depend on focus. Holding up or down repeats.
 uint32_t (*choice_input)() = nullptr;
+std::atomic<TsrDialog::Bindings> pad_bindings{nullptr}, key_bindings{nullptr};
 
 void PollChoiceInput() {
     static std::mutex poll_mutex; // the present thread and the game thread both poll
     std::scoped_lock poll_lock{poll_mutex};
-    static uint32_t previous = 0;
-    static bool open = false;
-    static std::chrono::steady_clock::time_point repeat_at{};
+    static TsrDialog::ListPoll poll;
     if (!choice_input) {
         return;
     }
     if (!choice_active) {
-        open = false;
+        poll.Closed();
         return;
     }
-    const uint32_t buttons = choice_input();
-    const auto now = std::chrono::steady_clock::now();
-    if (!open) { // buttons held when the list opened (the press that opened it) wait for release
-        open = true;
-        previous = buttons;
-        return;
-    }
-    constexpr uint32_t Up = 0x10, Down = 0x40, Circle = 0x2000, Cross = 0x4000;
-    const uint32_t pressed = buttons & ~previous;
-    previous = buttons;
-    int move = (pressed & Up) ? -1 : (pressed & Down) ? 1 : 0;
-    if (move) {
-        repeat_at = now + std::chrono::milliseconds(400);
-    } else if ((buttons & (Up | Down)) && now >= repeat_at) {
-        move = (buttons & Up) ? -1 : 1;
-        repeat_at = now + std::chrono::milliseconds(120);
-    }
-    const int finish = (pressed & Cross) ? 1 : (pressed & Circle) ? 2 : 0;
-    if (move || finish) {
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+    const TsrDialog::ListStep step =
+        poll.Poll(choice_input(), std::chrono::duration_cast<std::chrono::milliseconds>(now).count(),
+                  TsrSettings::Get().circle_confirms);
+    if (step.move || step.answer != TsrDialog::Answer::None) {
         std::scoped_lock lock{imgui_mutex};
-        ChoiceStep(move, finish);
+        ChoiceStep(step);
     }
 }
 
 bool HandleChoiceEvent(const SDL_Event& event) {
-    int move = 0, finish = 0; // finish: 1 accept, 2 cancel
     if (event.type == SDL_EVENT_KEY_DOWN) {
-        const SDL_Keycode key = event.key.key;
-        move = key == SDLK_UP || key == SDLK_W ? -1 : key == SDLK_DOWN || key == SDLK_S ? 1 : 0;
-        finish = key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE ? 1
-                 : key == SDLK_ESCAPE || key == SDLK_BACKSPACE                   ? 2
-                                                                                 : 0;
-    } else if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-        if (choice_input) {
-            return true; // PollChoiceInput reads the gamepad
-        }
-        const u8 button = event.gbutton.button;
-        move = button == SDL_GAMEPAD_BUTTON_DPAD_UP ? -1 : button == SDL_GAMEPAD_BUTTON_DPAD_DOWN ? 1 : 0;
-        finish = button == SDL_GAMEPAD_BUTTON_SOUTH ? 1 : button == SDL_GAMEPAD_BUTTON_EAST ? 2 : 0;
-    } else {
-        return event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_GAMEPAD_BUTTON_UP;
+        const TsrDialog::Bindings keys = key_bindings;
+        const bool space_bound = keys && keys(SDL_SCANCODE_SPACE);
+        ChoiceStep(TsrDialog::ListKey(event.key.key, event.key.repeat, space_bound));
+        return true;
     }
-    ChoiceStep(move, finish);
-    return true;
+    if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+        if (!choice_input) { // else PollChoiceInput reads the gamepad
+            ChoiceStep(TsrDialog::ButtonStep(PadBits(event.gbutton.button), TsrSettings::Get().circle_confirms));
+        }
+        return true;
+    }
+    return event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_GAMEPAD_BUTTON_UP;
+}
+
+void SetBindings(TsrDialog::Bindings pad_button, TsrDialog::Bindings key) {
+    pad_bindings = pad_button;
+    key_bindings = key;
+}
+
+u32 PadBits(int sdl_button) {
+    return TsrDialog::PadBits(sdl_button, pad_bindings);
 }
 
 void SetChoiceInput(uint32_t (*buttons)()) {

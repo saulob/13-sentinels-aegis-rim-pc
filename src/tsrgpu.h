@@ -15,6 +15,7 @@ typedef struct {
     uint32_t psf_attributes;    /* param.sfo ATTRIBUTE */
     int32_t width, height;      /* initial window size */
     uint32_t features;          /* TSR_GPU_FEATURE_*: what the game build supports (the Options menu shows only those) */
+    int32_t circle_confirms;    /* the buttons that accept and cancel in the text entry and the choice list */
 } TsrGpuConfig;
 /* The game window's title in every region, never the localized param.sfo TITLE. */
 #define TSR_WINDOW_TITLE "13 Sentinels: Aegis Rim"
@@ -50,6 +51,8 @@ int tsrgpu_choice_begin(const char *title, const char *const *items, const char 
 int tsrgpu_choice_poll(void);
 /* The choice list reads PS4 pad button bits from this callback every frame while it is open. */
 void tsrgpu_choice_set_input(uint32_t (*buttons)(void));
+/* The PS4 pad button bits an SDL gamepad button and a key (scancode) are mapped to, for both dialogs. */
+void tsrgpu_dialog_set_bindings(uint32_t (*pad_button)(int sdl_button), uint32_t (*key)(int scancode));
 /* 1 while the settings menu is open: the game's pad input should be held neutral. */
 int tsrgpu_overlay_captures_input(void);
 /* TSR_INPUT_LATENCY_TRACE=1: 1 when set; the SDL_GetTicksNS time of the newest host button or key press. */

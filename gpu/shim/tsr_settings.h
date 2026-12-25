@@ -44,6 +44,8 @@ struct Values {
     std::string render_resolution{"native"};
     // What the running game build supports (Feature bits), set by the loader.
     std::atomic<unsigned> features{AllFeatures};
+    // The game confirms with Circle and cancels with Cross (Japanese Menu Buttons), set by the loader.
+    std::atomic<bool> circle_confirms{false};
     // Set by the window: the refresh rate of the display it opened on; 0 when unknown.
     std::atomic<double> display_refresh_hz{0.0};
     // Presentation pacing (driver.cpp). 0: Unlimited.

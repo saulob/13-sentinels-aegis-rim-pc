@@ -19,6 +19,7 @@
 #include "exit_game.h"
 #include "game_files.h"
 #include "lzcnt_compat.h"
+#include "menu_buttons.h"
 #include "skip_intro.h"
 #include "tsr_resolution.h"
 
@@ -260,18 +261,19 @@ CodeSurvey SurveyResolution(const Bytes& image) {
 std::vector<FeatureSurvey> SurveyCodeFeatures(Code& code, std::span<const GameBuild> builds) {
     if (code.image.bytes.empty()) {
         std::vector<FeatureSurvey> features;
-        for (const char* name : {kSurveyCpu, kSurveySkipIntro, kSurveyExitGame, kSurveyResolution, kSurveyThumbnails}) {
+        for (const char* name : {kSurveyCpu, kSurveySkipIntro, kSurveyExitGame, kSurveyResolution, kSurveyThumbnails, kSurveyMenuButtons}) {
             features.push_back(NotChecked(name, code.unavailable));
         }
         return features;
     }
     const uint8_t* image = code.image.bytes.data();
     const uint64_t size = code.image.bytes.size(), entry = code.image.entry;
-    CodeSurvey cpu{}, intro{}, exit{}, readback{};
+    CodeSurvey cpu{}, intro{}, exit{}, readback{}, menu{};
     lzcnt_compat_survey(image, size, code.executable.data(), code.executable.size(), &cpu);
     skip_intro_survey(image, size, &intro);
     exit_game_survey(image, size, &exit);
     capture_readback_survey(image, size, &readback);
+    menu_buttons_survey(image, size, &menu);
     const CodeSurvey resolution = SurveyResolution(code.image.bytes);
 
     const auto cpu_check = [&](const GameBuild& build) -> std::string {
@@ -297,6 +299,11 @@ std::vector<FeatureSurvey> SurveyCodeFeatures(Code& code, std::span<const GameBu
         const CaptureReadbackLocate found = capture_readback_locate(image, size, CodeBuildKey(build).c_str(), nullptr, why, sizeof(why));
         return found == CAPTURE_READBACK_FOUND ? "" : found == CAPTURE_READBACK_UNKNOWN_BUILD ? "no verified sites for this build" : why;
     };
+    const auto menu_check = [&](const GameBuild& build) -> std::string {
+        char why[160] = "";
+        const MenuButtonsLocate found = menu_buttons_locate(image, size, CodeBuildKey(build).c_str(), nullptr, why, sizeof(why));
+        return found == MENU_BUTTONS_FOUND ? "" : found == MENU_BUTTONS_UNKNOWN_BUILD ? "no verified sites for this build" : why;
+    };
     const auto resolution_check = [&](const GameBuild& build) -> std::string {
         char why[160] = "";
         if (build.resolution_sites.empty()) {
@@ -313,6 +320,7 @@ std::vector<FeatureSurvey> SurveyCodeFeatures(Code& code, std::span<const GameBu
         CountForms(code, *found, builds);
     }
     features.push_back(SurveyCode(kSurveyThumbnails, code, readback, builds, readback_check));
+    features.push_back(SurveyCode(kSurveyMenuButtons, code, menu, builds, menu_check));
     return features;
 }
 

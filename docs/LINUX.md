@@ -53,7 +53,7 @@ pins change.
 | Command | Result |
 | --- | --- |
 | `tools/build.sh` | fetches `gpu/deps.txt`, builds FFmpeg once, builds `build/cmake/linux/bin/13_sentinels_aegis_rim` |
-| `tools/build.sh --test` | also builds and runs the 30 headless Linux tests (`TSR_TEST_IMAGES`: the real boot images of the nine builds) |
+| `tools/build.sh --test` | also builds and runs the 32 headless Linux tests (`TSR_TEST_IMAGES`: the real boot images of the nine builds) |
 | `tools/test-linux.sh TEST...` | brings a Linux mirror of the checkout up to date and builds and runs only those tests there |
 | `tools/package-linux.sh` | `dist/13SentinelsAegisRimPC-v<version>-x86_64.AppImage` and `.sha256`; debug symbols in `dist/<name>-symbols/` |
 | `tools/package-linux.sh --self-test` | runs every release check on fixtures that must pass and fixtures that must fail |
@@ -204,7 +204,7 @@ contracts to be identical.
 | --- | --- |
 | Nine builds (USA 1.00/1.01/1.02, Europe 1.00/1.01, Japan 1.00/1.03/1.04, Asia 1.00), Install Game and Install Update from a `.pkg` or an extracted folder, Remove Update, cross-CUSA update refusal, active build choice | same code and tables |
 | Skip Intro, Exit Game, render resolutions (480p to 4K) and the PS4 Pro path, 60 FPS, LZCNT rewrite, BMI1 and MOVBE emulation, GPU command snapshots | same code and site tables |
-| Xbox and PlayStation prompts, controllers (SDL3), text languages, voice behaviour | same code and patches |
+| Xbox and PlayStation prompts, Japanese Menu Buttons (Circle confirms, Cross cancels; Controls page), controllers (SDL3), text languages, voice behaviour | same code and patches |
 | Saves per TITLE_ID, prologue demo transfer, trophies | same code; files under `user/` |
 | Window title with build, resolution and frame rate, frame counter, Options menu | same code |
 | Vulkan, OpenGL (experimental) | same video core |

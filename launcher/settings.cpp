@@ -39,6 +39,7 @@ constexpr ManagedSetting kBaseSettings[] = {
     {kAnisotropyKey, "0"},
     {kTextLanguageKey, "english"},
     {kSkipIntroKey, "0"},
+    {kJapaneseMenuButtonsKey, "0"},
     {kControllerIconsKey, "playstation"},
     {kShowFpsTitleKey, "0"},
     {kShowResolutionTitleKey, "0"},
@@ -97,7 +98,7 @@ bool IsValidSetting(std::string_view key, std::string_view value) {
                                [&](const TextLanguage& language) { return value == language.key; });
         });
     }
-    if (key == kSkipIntroKey) {
+    if (key == kSkipIntroKey || key == kJapaneseMenuButtonsKey) {
         return one_of({"0", "1"});
     }
     if (key == kControllerIconsKey) {
@@ -245,6 +246,11 @@ std::string TextSummary(const LauncherSettings& settings, const LanguageSupport&
     return std::string(effective.name) + Preferred(effective.key, preference);
 }
 
+std::string MenuButtonsSummary(const LauncherSettings& settings, const TsrRunSettings* run) {
+    const bool requested = settings.GetBool(kJapaneseMenuButtonsKey, false);
+    return run && requested && !run->circle_confirms ? "off (requested, unavailable)" : OnOff(requested);
+}
+
 std::string VoiceSummary(const LanguageSupport& support) {
     return support.english_voices ? "game settings" : "Japanese";
 }
@@ -279,7 +285,7 @@ std::string SettingsSummary(const LauncherSettings& settings, const GameBuild* b
          ", overlay programs " +
          (kSeparateGameProcessAvailable ? OnOff(settings.GetBool(kAllowOverlayProgramsKey, false)) : "unsupported"));
     line(std::string("Skip intro ") + OnOff(settings.GetBool(kSkipIntroKey, false)) + ", controller icons " +
-         settings.Get(kControllerIconsKey, "playstation"));
+         settings.Get(kControllerIconsKey, "playstation") + ", Japanese menu buttons " + MenuButtonsSummary(settings, run));
     return out;
 }
 
@@ -298,6 +304,12 @@ extern "C" int tsr_skip_intro(const char* settings_file) {
     using namespace tsr;
     const LauncherSettings settings(PathFromUtf8(settings_file ? settings_file : ""));
     return settings.GetBool(kSkipIntroKey, false) ? 1 : 0;
+}
+
+extern "C" int tsr_japanese_menu_buttons(const char* settings_file) {
+    using namespace tsr;
+    const LauncherSettings settings(PathFromUtf8(settings_file ? settings_file : ""));
+    return settings.GetBool(kJapaneseMenuButtonsKey, false) ? 1 : 0;
 }
 
 extern "C" int tsr_text_language(const char* settings_file, const char* image_dir, const char* app0) {

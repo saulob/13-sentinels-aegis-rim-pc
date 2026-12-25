@@ -7,6 +7,7 @@
 #include <unordered_map>
 #include "common/types.h"
 #include "tsr_cursor.h"
+#include "tsr_dialog_input.h"
 #include "tsr_renderer.h"
 
 struct SDL_Window;
@@ -80,6 +81,7 @@ private:
     std::string title_shown;
     int text_state{};
     std::string text, text_prompt, base_title;
+    void FinishText(TsrDialog::Answer answer);
     void UpdateTextTitle();
     SDL_Window* window{};
     WindowSystemInfo window_info{};

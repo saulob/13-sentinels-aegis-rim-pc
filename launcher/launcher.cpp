@@ -44,6 +44,7 @@
 #include "install_report.h"
 #include "install_source.h"
 #include "launcher_quit.h"
+#include "menu_buttons_row.h"
 #include "localization/ui_text.h"
 #include "options.h"
 #include "package_browser.h"
@@ -704,7 +705,7 @@ private:
         case PageId::kGameplay:
             return {name, "Language, voices, intro and frame rate readouts.", [this](trg::Ui& ui) { PageGameplay(ui); }, nullptr, nullptr};
         case PageId::kControls:
-            return {name, "Controller icons and keyboard.", [this](trg::Ui& ui) { PageControls(ui); }, nullptr, nullptr};
+            return {name, "Controller icons, menu buttons and keyboard.", [this](trg::Ui& ui) { PageControls(ui); }, nullptr, nullptr};
         case PageId::kTrophies:
             return {name, "Your trophies on this PC.", [this](trg::Ui& ui) { PageTrophies(ui); }, nullptr, nullptr};
         case PageId::kBugReport:
@@ -1113,6 +1114,7 @@ private:
         if (files_ == GameFileState::kValid && build_ && !xbox_available_) {
             ui.Help("Xbox icons are not available: the installed archives are not the ones the icons were made for.");
         }
+        JapaneseMenuButtonsRow(ui);
         ui.Info("Keyboard", "Always on, together with the controller.");
         if (ui.ConfirmRow("Keyboard defaults", "Puts the keyboard controls and the port hotkeys back to their defaults.",
                           "Reset to defaults", "Put every key back to its default?", "Reset")) {

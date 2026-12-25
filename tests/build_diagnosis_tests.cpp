@@ -26,7 +26,7 @@ using Status = InstallStatus;
 constexpr InstallSource kSources[] = {kFolder, kPackage};
 constexpr char kLibc[] = "sce_module/libc.prx", kCanonicalLine[] = "  canonical identity (13S-CANON-EXE-V1): ";
 constexpr char kInBase[] = "expected in the base game, which is not part of this update: ";
-constexpr const char* kCodeFeatures[] = {kSurveyCpu, kSurveySkipIntro, kSurveyExitGame, kSurveyResolution, kSurveyThumbnails};
+constexpr const char* kCodeFeatures[] = {kSurveyCpu, kSurveySkipIntro, kSurveyExitGame, kSurveyResolution, kSurveyThumbnails, kSurveyMenuButtons};
 
 size_t Count(std::string_view text, std::string_view part) {
     size_t count = 0;
@@ -419,7 +419,8 @@ void NotInstalled() {
 void EveryFeature() {
     const States expected{{kSurveyBootImage, State::kMatched},   {kSurveyImports, State::kMatched},    {kSurveyModules, State::kAmbiguous},
                           {kSurveyCpu, State::kMatched},         {kSurveySkipIntro, State::kMatched},  {kSurveyExitGame, State::kMatched},
-                          {kSurveyResolution, State::kMatched},  {kSurveyThumbnails, State::kMatched}, {kSurveyPrompts, State::kUnsupported},
+                          {kSurveyResolution, State::kMatched},  {kSurveyThumbnails, State::kMatched}, {kSurveyMenuButtons, State::kMatched},
+                          {kSurveyPrompts, State::kUnsupported},
                           {kSurveyLanguages, State::kMatched},   {kSurveyKorean, State::kAmbiguous},   {kSurveyText, State::kAmbiguous},
                           {kSurveyInterface, State::kAmbiguous}, {kSurveyVoices, State::kMatched}};
     const BuildSurvey survey = SurveyOf(TheEdition());
@@ -449,8 +450,8 @@ void Summary() {
         "  game: CUSA18093 Asia, VERSION 01.02, a known edition awaiting validation",
         "  param.sfo: param.sfo APP_VER 01.00 / VERSION 01.02 is not part of a supported build",
         "  executable: unknown: code or data the loader uses is no supported executable's",
-        "  features: 9 MATCHED (Boot image, Runtime imports, CPU compatibility, Skip Intro, Exit Game, Render Resolution, Save thumbnail "
-        "readback, Languages, Voices); 4 AMBIGUOUS (Modules, Korean, Text location, Interface files); 1 UNSUPPORTED (Controller prompts)",
+        "  features: 10 MATCHED (Boot image, Runtime imports, CPU compatibility, Skip Intro, Exit Game, Render Resolution, Save thumbnail "
+        "readback, Japanese Menu Buttons, Languages, Voices); 4 AMBIGUOUS (Modules, Korean, Text location, Interface files); 1 UNSUPPORTED (Controller prompts)",
         "  closest structural profile: CUSA10602-1.04, 4 of 4 code forms; none of its patches is used for this game",
         "  a match is evidence for adding support, not support"};
     CHECK(std::search(lines.begin(), lines.end(), expected.begin(), expected.end()) != lines.end());

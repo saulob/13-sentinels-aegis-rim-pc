@@ -112,7 +112,7 @@ else()
 endif()
 
 set(TSR_HOOK_SOURCES src/guest_hook.c src/code_signature.c src/skip_intro.c src/exit_game.c src/exit_game_assets.c
-    src/exit_game_data.c src/capture_readback.c)
+    src/exit_game_data.c src/capture_readback.c src/menu_buttons.c)
 # The Exit Game title labels are assembled into exit_game_data.c (.incbin): rebuild it when they change.
 set(TSR_EXIT_GAME_LABELS ${CMAKE_SOURCE_DIR}/assets/exit_game/title-labels.bin)
 set_source_files_properties(src/exit_game_data.c PROPERTIES
@@ -239,6 +239,11 @@ target_link_libraries(tsr-build-parity-tests PRIVATE tsr_launcher_core)
 tsr_add_test(tsr-executable-identity-tests tests/executable_identity_tests.cpp ${TSR_HOOK_SOURCES} src/lzcnt_compat.c
     src/isa_emulate.c)
 target_link_libraries(tsr-executable-identity-tests PRIVATE tsr_launcher_core)
+# Japanese Menu Buttons from the setting to the accepted button and the icon the game picks.
+tsr_add_test(tsr-menu-buttons-tests tests/menu_buttons_tests.cpp tests/menu_buttons_guest.c src/runtime_services.c
+    ${TSR_HOOK_SOURCES} src/lzcnt_compat.c ${TSR_TEST_COMPAT_SOURCES})
+target_link_libraries(tsr-menu-buttons-tests PRIVATE tsr_launcher_core SDL3::SDL3 ${TSR_TEST_SYSTEM_LIBS}
+    $<$<BOOL:${WIN32}>:ws2_32>)
 tsr_add_test(tsr-regional-edition-tests tests/regional_edition_tests.cpp)
 target_link_libraries(tsr-regional-edition-tests PRIVATE tsr_launcher_core)
 # Windows and Linux offer the same features: the shared feature contract of the nine builds and the platform matrix.

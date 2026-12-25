@@ -215,6 +215,7 @@ $steps = @(
     (Step 'Packages' 'release inputs:the nine real boot images found in cache\test-images, only the pinned AppImage runtime, one release command' -Block { Invoke-Script 'tests\release_inputs_tests.ps1' } -Name 'release-inputs'),
     (Step 'Launcher' 'tsr.ini persistence, validation, launcher gate, keys, languages, window sizes' 'tsr-launcher-tests'),
     (Step 'Launcher' 'Install game, Reinstall game and Install update: the PKG or folder choice by mouse, keyboard and controller, cancelling, the folder chooser, layout at 100, 150 and 225% (frames never shown)' 'tsr-install-source-tests'),
+    (Step 'Launcher' 'Japanese Menu Buttons: the option by mouse, keyboard and controller, saving, reset, layout at 100, 150 and 225% (frames never shown)' 'tsr-menu-buttons-ui-tests'),
     (Step 'Launcher' 'Bug Report: JSON, service address, log choice, privacy filter, report and preview, client against a stand-in transport, My Reports, nothing sent on its own' 'tsr-bug-report-tests'),
     (Step 'Launcher' 'Bug Report service (Node, disposable database): submission, receipts, limits, retention, admin, dashboard, and the launcher''s own request' -Block { Invoke-BugReportService } -Name 'bug-report-service'),
     (Step 'Launcher' 'application icon and launcher palette (static): SVG, ICO, PNGs, resources, relink, license, action and link colors' -Block { Invoke-Script 'tests\app_icon_tests.ps1' } -Name 'app-icon'),
@@ -224,6 +225,7 @@ $steps = @(
     (Step 'Updater' 'loopback HTTP server only: 404, 500, 504, dropped and stalled transfers, cancellation, redirects, address policy, retries' 'tsr-update-network-tests'),
     (Step 'Updater' 'trg-updater.exe end to end on temporary folders: waits for its parent, installs, restarts a marker program' 'tsr-update-helper-tests'),
     (Step 'Features' 'Skip Intro hook sites of every build, refusals, hook run on synthetic code' 'tsr-game-hook-tests'),
+    (Step 'Features' 'Japanese Menu Buttons: the setting, confirm and cancel, prompts, dialogs, bindings, and the nine builds'' own key setup and icon picker' 'tsr-menu-buttons-tests'),
     (Step 'Features' 'Exit Game: label data, texture and layout patches, hooks, sites and install on the real 1.00/1.01/1.02 images' 'tsr-exit-game-tests'),
     (Step 'Features' 'Exit Game on the real title files of the five languages (Python, game\prepared)' -Block { Invoke-ExitGameLayout } -Name 'exit-game-layout'),
     (Step 'Features' 'Xbox patches, real archive switching, refusals, rollback, shared links, languages, build status, settings' 'tsr-game-feature-tests'),
@@ -265,6 +267,7 @@ $issues = @(
     [pscustomobject]@{ Number = 4; Title = 'an unknown eboot.bin of CUSA19620 1.00'; Tests = @('tsr-executable-identity-tests') }
     [pscustomobject]@{ Number = 5; Title = 'CUSA18093 VERSION 01.02 is refused'; Tests = @('tsr-regional-edition-tests', 'tsr-build-diagnosis-tests') }
     [pscustomobject]@{ Number = 7; Title = 'black thumbnails in the save menu'; Tests = @('tsr-save-thumbnail-tests', 'tsr-save-image-tests') }
+    [pscustomobject]@{ Number = 8; Title = 'Japanese style control scheme'; Tests = @('tsr-menu-buttons-tests', 'tsr-menu-buttons-ui-tests') }
     [pscustomobject]@{ Number = 12; Title = 'installing from an extracted game folder'; Tests = @('tsr-folder-install-tests', 'tsr-install-source-tests') }
 )
 

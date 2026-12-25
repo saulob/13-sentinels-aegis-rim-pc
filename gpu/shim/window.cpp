@@ -185,6 +185,13 @@ int WindowSDL::PollTextInput(std::string& out) {
     return text_state;
 }
 
+// text_mutex held.
+void WindowSDL::FinishText(TsrDialog::Answer answer) {
+    text_state = answer == TsrDialog::Answer::Accept ? 1 : 2;
+    text_active = false;
+    SDL_StopTextInput(window);
+}
+
 void WindowSDL::UpdateTextTitle() {
     RefreshTitle();
     TsrOverlay::SetTextEntry(text_active, text_prompt, text);
@@ -324,24 +331,21 @@ bool WindowSDL::PollEvents() {
                 size_t cut = text.size() - 1; // drop one UTF-8 code point
                 while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) --cut;
                 text.erase(cut);
-            } else if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER || event.key.key == SDLK_ESCAPE) {
-                text_state = event.key.key == SDLK_ESCAPE ? 2 : 1;
-                text_active = false;
-                SDL_StopTextInput(window);
+            } else if (const auto answer = TsrDialog::TextEntryKey(event.key.key, event.key.repeat);
+                       answer != TsrDialog::Answer::None) {
+                FinishText(answer);
             }
             UpdateTextTitle();
             continue;
         }
-        // The controller finishes the text dialog too: Cross (A) accepts, Circle (B) cancels.
-        if (text_active && event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
-            (event.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH ||
-             event.gbutton.button == SDL_GAMEPAD_BUTTON_EAST)) {
-            std::scoped_lock lock{text_mutex};
-            text_state = event.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH ? 1 : 2;
-            text_active = false;
-            SDL_StopTextInput(window);
-            UpdateTextTitle();
-            continue;
+        if (text_active && event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+            const auto answer = TsrDialog::AnswerOf(TsrOverlay::PadBits(event.gbutton.button), TsrSettings::Get().circle_confirms);
+            if (answer != TsrDialog::Answer::None) {
+                std::scoped_lock lock{text_mutex};
+                FinishText(answer);
+                UpdateTextTitle();
+                continue;
+            }
         }
         if (TsrOverlay::HandleEvent(event)) {
             continue;

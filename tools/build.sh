@@ -55,12 +55,14 @@ linux_tests=(
     tsr-platform-parity-tests
     tsr-launcher-tests
     tsr-install-source-tests
+    tsr-menu-buttons-ui-tests
     tsr-bug-report-tests
     tsr-window-tests
     tsr-sdl-compat-tests
     tsr-update-tests
     tsr-update-network-tests
     tsr-game-hook-tests
+    tsr-menu-buttons-tests
     tsr-exit-game-tests
     tsr-game-feature-tests
     tsr-ajm-tests

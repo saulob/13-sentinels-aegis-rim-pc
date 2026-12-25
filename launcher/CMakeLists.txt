@@ -85,7 +85,7 @@ foreach(entry 1.00=100 1.02=102 eu-1.00=Europe100 jp-1.00=Japan100 jp-1.03=Japan
 endforeach()
 target_include_directories(tsr_launcher_core PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
 
-add_library(tsr_launcher STATIC game_install_ui.cpp host.cpp incident_page.cpp launcher.cpp my_reports_page.cpp package_browser.cpp problem_dialog.cpp
+add_library(tsr_launcher STATIC game_install_ui.cpp host.cpp incident_page.cpp launcher.cpp menu_buttons_row.cpp my_reports_page.cpp package_browser.cpp problem_dialog.cpp
     shift_key.cpp trophy_page.cpp update_config.cpp
     updater/github_release.cpp updater/json.cpp updater/sha256.cpp updater/third_party/miniz/miniz.c
     updater/update_controller.cpp updater/update_job.cpp updater/update_paths.cpp updater/update_platform.cpp
@@ -182,7 +182,10 @@ add_executable(tsr-build-diagnosis-tests EXCLUDE_FROM_ALL ../tests/build_diagnos
     my_reports_page.cpp)
 target_link_libraries(tsr-build-diagnosis-tests PRIVATE tsr_launcher_core trg_launcher_headless)
 target_include_directories(tsr-build-diagnosis-tests PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
-foreach(test tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnosis-tests)
+# The Japanese Menu Buttons row in the real launcher frame.
+add_executable(tsr-menu-buttons-ui-tests EXCLUDE_FROM_ALL ../tests/menu_buttons_ui_tests.cpp menu_buttons_row.cpp)
+target_link_libraries(tsr-menu-buttons-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
+foreach(test tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnosis-tests tsr-menu-buttons-ui-tests)
     target_compile_definitions(${test} PRIVATE TSR_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     set_target_properties(${test} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     target_compile_options(${test} PRIVATE -Wall -Wextra)

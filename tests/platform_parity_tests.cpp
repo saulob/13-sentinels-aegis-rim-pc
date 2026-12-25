@@ -317,7 +317,7 @@ void TestNoLinuxStubs() {
 void TestSharedPatches() {
     current = "shared patches";
     const char* shared[] = {"src/skip_intro.c", "src/exit_game.c", "src/exit_game_assets.c", "src/guest_hook.c", "src/code_signature.c",
-                            "src/capture_readback.c", "gpu/shadps4/video_core/surface_capture.cpp",
+                            "src/capture_readback.c", "src/menu_buttons.c", "gpu/shadps4/video_core/surface_capture.cpp",
                             "src/lzcnt_compat.c", "src/isa_emulate.c", "launcher/game_profile.cpp", "launcher/controller_prompts.cpp",
                             "launcher/cpk_patch.cpp", "launcher/resolution.c", "launcher/language_support.cpp",
                             "gpu/shadps4/video_core/amdgpu/command_snapshot.h", "src/runtime_tsr.c", "src/runtime_ajm.c"};

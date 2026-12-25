@@ -11,6 +11,7 @@
 #include "build_diagnostics.h"
 #include "build_survey.h"
 #include "lzcnt_compat.h"
+#include "menu_code_lab.h"
 
 namespace edition {
 
@@ -88,6 +89,8 @@ public:
     static constexpr uint32_t kScene = 0x200, kPollCall = 0x216, kPoll = 0x300, kFlagGetter = 0x400, kLayoutBind = 0x480, kFlagReads = 0x500,
                               kDispatch = 0x700, kTextureCopy = 0x783, kLayoutGetter = 0x800, kEncoderCalls = 0xA00, kDetiler = 0x2000,
                               kResolution = 0x2400, kLzcnt = 0x2800;
+    static constexpr MenuCode kMenu{.late = true, .query = 0xB40, .layout = 0xBA0, .setup = 0xE90, .defaults = 0xBC0, .picker = 0xC00,
+                                    .icons = 0xC50, .jump_table = 0xC80};
 
     explicit FeatureCode(const std::string& start) : bytes_(start) {
         bytes_.resize(kSize, '\xCC');
@@ -110,6 +113,12 @@ public:
                       "00b80000d3800f84900000004989f44885f60f84800000004989d64885d2");
         Resolution();
         Lzcnt();
+        WriteMenuCode(kMenu, {[this](size_t at, std::string_view hex) { Put(at, hex); },
+                              [this](size_t at, uint32_t value) {
+                                  std::string word;
+                                  AppendLe(word, value);
+                                  bytes_.replace(at, word.size(), word);
+                              }});
     }
 
     void Put(size_t at, std::string_view hex) {
