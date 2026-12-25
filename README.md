@@ -161,13 +161,54 @@ what looks wrong.
 
 How mods are made: [docs/MODS.md](docs/MODS.md). Tools for translators: [docs/LOCALIZATION.md](docs/LOCALIZATION.md).
 
+## Cheats
+
+Eleven optional cheats ([#11](https://github.com/saulob/13-sentinels-aegis-rim-pc/issues/11)). All of them are off until you
+turn them on.
+
+| Where | What it does |
+| --- | --- |
+| Launcher, **Cheats** page | chooses what is on each time the game starts. **Save** or **Play** keeps it |
+| In the game, **F1** or **L3 + R3**, then the **Cheats** page | changes a cheat at once, for this session only. The next start uses the launcher's choice again |
+
+| Cheat | What it does |
+| --- | --- |
+| **Infinite Health** | Your Sentinels take no damage |
+| **Infinite EP** | Your Sentinels spend no EP and can use any weapon they have, even without enough EP for it |
+| **Infinite Terminal Health** | The terminal you defend takes no damage |
+| **Instant Weapon Cooldown** | Your Sentinels can act again right after using a weapon |
+| **Damage Multiplier** | 2x to 100x the damage your side does to enemies |
+| **One Hit Kill** | Every hit of your side destroys the enemy. Used instead of Damage Multiplier when both are on |
+| **No Brain Overload** | Battles put no more strain on your pilots' brains |
+| **Experience Multiplier** \* | 2x to 100x the experience pilots earn in battle |
+| **Infinite Meta-Skills** | Use the Meta-Skills you have as often as you like |
+| **Meta-Chips Multiplier** \* | 2x to 100x the Meta-Chips you earn |
+| **Max Meta-Chips** \* | Gives you 999,999,999 Meta-Chips, the most the game allows |
+
+\* **What you gain stays in your save**, also with the cheat off again. To be able to go back, copy the `user` folder before you
+use one of these.
+
+- **Max Meta-Chips** is only in the game's Options menu. Open it in a battle or in a menu that shows your Meta-Chips, choose
+  the cheat and confirm. It is given once, and nothing happens if you cancel.
+- **Back to normal:** **Turn off every cheat** on the launcher's Cheats page, or **Reset all settings**. The game's own rules
+  apply again from the next hit or reward.
+- **The story stays as it is:** enemies it keeps alive are not destroyed, nothing locked is unlocked, and a pilot who is already
+  overloaded still has to rest.
+- What your Sentinels deploy, and Sentinels that defend by themselves, keep their normal health and EP.
+- The costs and waiting times the game shows do not change.
+- The cheats are there in all nine supported versions of the game. When one does not fit the installed game it says
+  **Unavailable** and the game runs without it.
+
+The cheats have been checked against the code of every supported version, but not in a full playthrough yet: please report
+what looks wrong. How they work: [docs/CHEATS.md](docs/CHEATS.md).
+
 ## Launcher
 
 TRG Launcher pages: **Play** (install game, install update, remove update), **Display**, **Graphics**, **Gameplay**
-(text language, voice language note, skip intro, frame readouts, overlay programs), **Controls** (detected controllers,
-controller icons, keyboard bindings, port hotkeys), **Mods** (install, enable, disable and remove mods and translations),
-**Trophies** (kept on this PC), **Bug Report**, **About** (folders, logs, diagnostics, sponsor). There is no Online
-page and no Cheats page.
+(text language, voice language note, skip intro, frame readouts, overlay programs), **Cheats**, **Controls** (detected
+controllers, controller icons, keyboard bindings, port hotkeys), **Mods** (install, enable, disable and remove mods and
+translations), **Trophies** (kept on this PC), **Bug Report**, **About** (folders, logs, diagnostics, sponsor). There is no
+Online page.
 
 **Renderer** (Display page, also in the in-game Options menu): Vulkan is the default and the supported renderer. OpenGL
 and Direct3D 11 (OpenGL ES through ANGLE, Windows only) are experimental and not yet verified with this game; Auto uses
@@ -215,8 +256,8 @@ installed archives, reversibly (`scripts/prompts/README.md`).
 | Off | Cross (A on an Xbox controller) | Circle (B) |
 | On | Circle (B) | Cross (A) |
 
-The game's own prompts, its save list and the port's text entry change with it, so the button shown is the one that
-works. Combat keeps its buttons; in the story, talking follows Confirm and running follows Cancel, as the game defines
+The game's own prompts, its save list, the port's text entry and its Options menu change with it, so the button shown is the
+one that works. Combat keeps its buttons; in the story, talking follows Confirm and running follows Cancel, as the game defines
 them. The option is separate from Controller icons, which only chooses PlayStation or Xbox symbols, and it applies the
 next time the game starts. The built-in manual's pages are pictures and keep showing the default buttons.
 

@@ -31,6 +31,7 @@
 #include "tsr_displays.h"
 #include "tsr_graphics.h"
 #include "tsr_resolution.h"
+#include "cheats_page.h"
 #include "controller_prompts.h"
 #include "language_support.h"
 #include "game_files.h"
@@ -721,6 +722,8 @@ private:
                     nullptr, nullptr};
         case PageId::kGameplay:
             return {name, "Language, voices, intro and frame rate readouts.", [this](trg::Ui& ui) { PageGameplay(ui); }, nullptr, nullptr};
+        case PageId::kCheats:
+            return {name, "Off until you turn them on.", [this](trg::Ui& ui) { PageCheats(ui); }, nullptr, nullptr};
         case PageId::kControls:
             return {name, "Controller icons, menu buttons and keyboard.", [this](trg::Ui& ui) { PageControls(ui); }, nullptr, nullptr};
         case PageId::kMods:
@@ -1067,6 +1070,8 @@ private:
         }
         ui.EndRows();
     }
+
+    void PageCheats(trg::Ui& ui) { CheatsPage(ui, files_ == GameFileState::kValid ? build_ : nullptr); }
 
     void VoiceLanguageRow(trg::Ui& ui) {
         if (!build_) {

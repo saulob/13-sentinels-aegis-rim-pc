@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <bitset>
 #include <cfloat>
 #include <chrono>
 #include <cmath>
@@ -16,10 +15,8 @@
 #include <SDL3/SDL.h>
 #include "tsr_accent.h"
 #include "tsr_dialog_input.h"
-#include "tsr_menu_input.h"
-#include "tsr_options_menu.h"
+#include "tsr_options_input.h"
 #include "localization/ui_text.h"
-#include "tsr_options_ui.h"
 #include "tsr_settings.h"
 #include "tsr_overlay_box.h"
 #include "imgui.h"
@@ -64,10 +61,6 @@ namespace {
 
 std::mutex imgui_mutex; // the ImGui context: window thread (input) and present thread
 bool initialized = false;
-// The Options menu (F1): open, or closing and still holding the game's input until what the menu received is released.
-std::atomic<bool> options_open{false};
-tsr::menu::CloseGate menu_close;
-std::bitset<ImGuiKey_NamedKey_COUNT> menu_pressed;
 std::atomic<float> display_scale{1.0f};
 std::atomic<bool> loading{false};
 std::atomic<u32> loading_done{0}, loading_total{0};
@@ -99,59 +92,6 @@ float frame_ms_avg = 0.0f;
 void SetNotice(const std::string& text, std::chrono::seconds shown = std::chrono::seconds(2)) {
     notice_text = text;
     notice_until = (std::chrono::steady_clock::now() + shown).time_since_epoch().count();
-}
-
-ImGuiKey KeyFromSdl(SDL_Keycode key) {
-    switch (key) {
-    case SDLK_TAB: return ImGuiKey_Tab;
-    case SDLK_LEFT: return ImGuiKey_LeftArrow;
-    case SDLK_RIGHT: return ImGuiKey_RightArrow;
-    case SDLK_UP: return ImGuiKey_UpArrow;
-    case SDLK_DOWN: return ImGuiKey_DownArrow;
-    case SDLK_PAGEUP: return ImGuiKey_PageUp;
-    case SDLK_PAGEDOWN: return ImGuiKey_PageDown;
-    case SDLK_HOME: return ImGuiKey_Home;
-    case SDLK_END: return ImGuiKey_End;
-    case SDLK_DELETE: return ImGuiKey_Delete;
-    case SDLK_BACKSPACE: return ImGuiKey_Backspace;
-    case SDLK_SPACE: return ImGuiKey_Space;
-    case SDLK_Q: return ImGuiKey_Q;
-    case SDLK_E: return ImGuiKey_E;
-    case SDLK_RETURN: return ImGuiKey_Enter;
-    case SDLK_KP_ENTER: return ImGuiKey_KeypadEnter;
-    case SDLK_ESCAPE: return ImGuiKey_Escape;
-    case SDLK_LCTRL: return ImGuiKey_LeftCtrl;
-    case SDLK_RCTRL: return ImGuiKey_RightCtrl;
-    case SDLK_LSHIFT: return ImGuiKey_LeftShift;
-    case SDLK_RSHIFT: return ImGuiKey_RightShift;
-    case SDLK_LALT: return ImGuiKey_LeftAlt;
-    case SDLK_RALT: return ImGuiKey_RightAlt;
-    default: return ImGuiKey_None;
-    }
-}
-
-ImGuiKey KeyFromGamepad(u8 button) {
-    switch (button) {
-    case SDL_GAMEPAD_BUTTON_SOUTH: return ImGuiKey_GamepadFaceDown;
-    case SDL_GAMEPAD_BUTTON_EAST: return ImGuiKey_GamepadFaceRight;
-    case SDL_GAMEPAD_BUTTON_WEST: return ImGuiKey_GamepadFaceLeft;
-    case SDL_GAMEPAD_BUTTON_NORTH: return ImGuiKey_GamepadFaceUp;
-    case SDL_GAMEPAD_BUTTON_DPAD_UP: return ImGuiKey_GamepadDpadUp;
-    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return ImGuiKey_GamepadDpadDown;
-    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return ImGuiKey_GamepadDpadLeft;
-    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return ImGuiKey_GamepadDpadRight;
-    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return ImGuiKey_GamepadL1;
-    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return ImGuiKey_GamepadR1;
-    case SDL_GAMEPAD_BUTTON_START: return ImGuiKey_GamepadStart;
-    case SDL_GAMEPAD_BUTTON_BACK: return ImGuiKey_GamepadBack;
-    default: return ImGuiKey_None;
-    }
-}
-
-float PixelDensity(SDL_WindowID id) {
-    SDL_Window* window = SDL_GetWindowFromID(id);
-    const float density = window ? SDL_GetWindowPixelDensity(window) : 1.0f;
-    return density > 0.0f ? density : 1.0f;
 }
 
 // The frame counter's text.
@@ -201,61 +141,8 @@ bool FpsCounterShown() {
     return TsrSettings::Get().show_fps && frame_ms_avg > 0.0f;
 }
 
-bool MenuOpen() {
-    return options_open;
-}
-
 ImVec4 Accent() {
     return ImVec4(tsr::kAccentRed / 255.0f, tsr::kAccentGreen / 255.0f, tsr::kAccentBlue / 255.0f, 1.0f);
-}
-
-// The keys and buttons that went down while the menu was open, until they come up again.
-void TrackMenuKeys() {
-    for (int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_NamedKey_END; ++key) {
-        if (key >= ImGuiKey_MouseLeft && key <= ImGuiKey_MouseWheelY) {
-            continue;
-        }
-        const size_t index = size_t(key - ImGuiKey_NamedKey_BEGIN);
-        if (ImGui::IsKeyPressed(ImGuiKey(key), false)) {
-            menu_pressed.set(index);
-        } else if (!ImGui::IsKeyDown(ImGuiKey(key))) {
-            menu_pressed.reset(index);
-        }
-    }
-}
-
-void OptionsMenu() {
-    TrackMenuKeys();
-    if (menu_close.requested()) {
-        if (menu_close.Step(menu_pressed.any(), ImGui::GetTime())) {
-            options_open = false;
-            menu_close = {};
-            menu_pressed.reset();
-            ImGuiIO& io = ImGui::GetIO();
-            io.ClearInputKeys();
-            io.MouseDrawCursor = false;
-        }
-        return;
-    }
-    if (TsrOptionsUi::Frame() == TsrOptionsUi::Result::Close) {
-        menu_close.Request();
-    }
-}
-
-// F1 and the L3 + R3 chord open and close the Options menu; it stays away from the game's own dialogs.
-void PressOptionsMenuKey(bool repeat) {
-    const bool busy = text_entry_active || choice_active || loading;
-    switch (tsr::menu::TogglePress(repeat, options_open, busy)) {
-    case tsr::menu::ToggleAction::Open:
-        options_open = true;
-        menu_close = {};
-        menu_pressed.reset();
-        TsrOptionsUi::Reset();
-        ImGui::GetIO().MouseDrawCursor = true;
-        break;
-    case tsr::menu::ToggleAction::Close: menu_close.Request(); break;
-    case tsr::menu::ToggleAction::None: break;
-    }
 }
 
 // The game's text dialog: what is typed, and how to finish (keyboard or controller).
@@ -600,97 +487,7 @@ bool HandleEvent(const SDL_Event& event) {
     if (choice_active) {
         return HandleChoiceEvent(event);
     }
-    ImGuiIO& io = ImGui::GetIO();
-    switch (event.type) {
-    case SDL_EVENT_KEY_DOWN:
-    case SDL_EVENT_KEY_UP: {
-        const bool down = event.type == SDL_EVENT_KEY_DOWN;
-        if (event.key.scancode == TsrOptions::kKey) {
-            if (down) {
-                PressOptionsMenuKey(event.key.repeat);
-            }
-            return true;
-        }
-        if (MenuOpen() && event.key.key == SDLK_ESCAPE && down) {
-            if (!event.key.repeat) {
-                menu_close.Request();
-            }
-            return true;
-        }
-        if (!MenuOpen()) {
-            return false;
-        }
-        io.AddKeyEvent(ImGuiMod_Ctrl, (event.key.mod & SDL_KMOD_CTRL) != 0);
-        io.AddKeyEvent(ImGuiMod_Shift, (event.key.mod & SDL_KMOD_SHIFT) != 0);
-        io.AddKeyEvent(ImGuiMod_Alt, (event.key.mod & SDL_KMOD_ALT) != 0);
-        if (const ImGuiKey key = KeyFromSdl(event.key.key); key != ImGuiKey_None) {
-            io.AddKeyEvent(key, down);
-        }
-        return true;
-    }
-    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-    case SDL_EVENT_GAMEPAD_BUTTON_UP: {
-        const bool down = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
-        if (TsrOptionsUi::TrackChord(event.gbutton.which, event.gbutton.button, down)) {
-            PressOptionsMenuKey(false);
-        }
-        if (!MenuOpen()) {
-            return false;
-        }
-        if (const ImGuiKey key = KeyFromGamepad(event.gbutton.button); key != ImGuiKey_None) {
-            io.AddKeyEvent(key, down);
-        }
-        return true;
-    }
-    case SDL_EVENT_GAMEPAD_REMOVED:
-        TsrOptionsUi::ForgetPad(event.gdevice.which);
-        return false;
-    case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
-        if (MenuOpen() && (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX || event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY)) {
-            constexpr float kStickDeadZone = 0.25f;
-            const float amount = event.gaxis.value / 32767.0f;
-            const bool vertical = event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY;
-            const ImGuiKey negative = vertical ? ImGuiKey_GamepadLStickUp : ImGuiKey_GamepadLStickLeft;
-            const ImGuiKey positive = vertical ? ImGuiKey_GamepadLStickDown : ImGuiKey_GamepadLStickRight;
-            io.AddKeyAnalogEvent(negative, amount < -kStickDeadZone, std::max(-amount, 0.0f));
-            io.AddKeyAnalogEvent(positive, amount > kStickDeadZone, std::max(amount, 0.0f));
-            return true;
-        }
-        return false;
-    }
-    case SDL_EVENT_TEXT_INPUT:
-        return MenuOpen();
-    case SDL_EVENT_MOUSE_MOTION: {
-        if (!MenuOpen()) {
-            return false;
-        }
-        const float density = PixelDensity(event.motion.windowID);
-        io.AddMousePosEvent(event.motion.x * density, event.motion.y * density);
-        return true;
-    }
-    case SDL_EVENT_MOUSE_BUTTON_DOWN:
-    case SDL_EVENT_MOUSE_BUTTON_UP: {
-        if (!MenuOpen()) {
-            return false;
-        }
-        const int button = event.button.button == SDL_BUTTON_LEFT    ? 0
-                           : event.button.button == SDL_BUTTON_RIGHT  ? 1
-                           : event.button.button == SDL_BUTTON_MIDDLE ? 2
-                                                                      : -1;
-        if (button >= 0) {
-            io.AddMouseButtonEvent(button, event.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
-        }
-        return true;
-    }
-    case SDL_EVENT_MOUSE_WHEEL:
-        if (!MenuOpen()) {
-            return false;
-        }
-        io.AddMouseWheelEvent(event.wheel.x, event.wheel.y);
-        return true;
-    default:
-        return false;
-    }
+    return TsrOptionsInput::HandleEvent(event, text_entry_active || loading);
 }
 
 void SetBackgroundLoading(u32 done, u32 total) {
@@ -711,7 +508,7 @@ void ShowNotice(const std::string& text) {
 
 bool Visible() {
     const auto& s = TsrSettings::Get();
-    return initialized && (loading || background_total || options_open || text_entry_active || choice_active ||
+    return initialized && (loading || background_total || TsrOptionsInput::Open() || text_entry_active || choice_active ||
                            choice_retiring || s.show_fps || NoticeShown());
 }
 
@@ -720,7 +517,7 @@ void SetDisplayScale(float scale) {
 }
 
 bool CapturesInput() {
-    return options_open || text_entry_active || choice_active;
+    return TsrOptionsInput::Open() || text_entry_active || choice_active;
 }
 
 void BeginChoice(const std::string& title, const std::vector<std::string>& items,
@@ -796,8 +593,8 @@ void BuildFrame(u32 width, u32 height, void (*new_frame)()) {
     if (loading) {
         LoadingScreen();
     }
-    if (options_open) {
-        OptionsMenu();
+    if (TsrOptionsInput::Open()) {
+        TsrOptionsInput::Frame();
     }
     if (TsrSettings::Get().show_fps) {
         FpsCounter();

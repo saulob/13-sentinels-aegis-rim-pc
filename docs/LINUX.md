@@ -23,6 +23,10 @@ Its files are copied, so it can be moved or deleted once the installation is com
 Mods and translations are the same as on Windows: the **Mods** page installs a translation's `.pkg`, its extracted folder or a
 mod folder into `user/mods` ([README](../README.md#mods-and-translations), [MODS.md](MODS.md)).
 
+Cheats are the same too: the launcher's **Cheats** page chooses what is on at every start, and the game's Options menu (F1, or
+L3 + R3) changes them for the session ([README](../README.md#cheats), [CHEATS.md](CHEATS.md)). On a Steam Deck the menu opens
+with both sticks pressed in, like on any controller.
+
 A version that is not supported is refused with a technical report, as on Windows: **View diagnostics**, **Save report**
 (into `logs/reports/`) and **Open Bug Report** on the Play page. That report is all that is needed, never the game's files
 ([README](../README.md#not-supported-yet-and-executable-not-recognized)).
@@ -208,6 +212,7 @@ contracts to be identical.
 | Nine builds (USA 1.00/1.01/1.02, Europe 1.00/1.01, Japan 1.00/1.03/1.04, Asia 1.00), Install Game and Install Update from a `.pkg` or an extracted folder, Remove Update, cross-CUSA update refusal, active build choice | same code and tables |
 | Skip Intro, Exit Game, render resolutions (480p to 4K) and the PS4 Pro path, 60 FPS, LZCNT rewrite, BMI1 and MOVBE emulation, GPU command snapshots | same code and site tables |
 | Xbox and PlayStation prompts, Japanese Menu Buttons (Circle confirms, Cross cancels; Controls page), controllers (SDL3), text languages, voice behaviour | same code and patches |
+| Cheats, on the launcher's page and in the Options menu | same code and site tables |
 | Saves per TITLE_ID, prologue demo transfer, trophies | same code; files under `user/` |
 | Window title with build, resolution and frame rate, frame counter, Options menu | same code |
 | Vulkan, OpenGL (experimental) | same video core |

@@ -36,7 +36,7 @@ struct FeatureSurvey {
 inline constexpr char kSurveyBootImage[] = "Boot image", kSurveyImports[] = "Runtime imports", kSurveyModules[] = "Modules",
                       kSurveyCpu[] = "CPU compatibility", kSurveySkipIntro[] = "Skip Intro", kSurveyExitGame[] = "Exit Game",
                       kSurveyResolution[] = "Render Resolution", kSurveyThumbnails[] = "Save thumbnail readback",
-                      kSurveyMenuButtons[] = "Japanese Menu Buttons",
+                      kSurveyMenuButtons[] = "Japanese Menu Buttons", kSurveyCheats[] = "Cheats",
                       kSurveyPrompts[] = "Controller prompts", kSurveyLanguages[] = "Languages", kSurveyKorean[] = "Korean",
                       kSurveyText[] = "Text location", kSurveyInterface[] = "Interface files", kSurveyVoices[] = "Voices";
 

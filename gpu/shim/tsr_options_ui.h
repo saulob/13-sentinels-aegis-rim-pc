@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The Options menu's window: drawn and read once per overlay frame. The overlay owns when it opens and closes.
+// The Options menu's window: drawn and read once per overlay frame. tsr_options_input.h owns when it opens and closes.
 #pragma once
 
 #include <cstddef>
@@ -9,8 +9,11 @@ namespace TsrOptionsUi {
 
 enum class Result { Stay, Close };
 
+// When it opens and when it has closed.
 void Reset();
 Result Frame();
+// Whether the menu was asking something, which this answers with Cancel.
+bool CancelQuestion();
 
 // Controller events, for the L3 + R3 chord: true when the button completes the chord on that controller.
 bool TrackChord(uint32_t pad, int sdl_button, bool down);

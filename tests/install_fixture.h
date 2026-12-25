@@ -97,10 +97,19 @@ inline std::string Masked(std::string text) {
     return text;
 }
 
+// Whether a line is still being written, piece by piece.
+inline bool unfinished_line = false;
+inline void StartLine() {
+    if (std::exchange(unfinished_line, false)) {
+        std::printf("\n");
+    }
+}
+
 inline void Check(bool passed, int line, const std::string& what) {
     ++checks;
     if (!passed) {
         ++failures;
+        StartLine();
         std::printf("FAIL line %d: %s\n", line, Masked(what).c_str());
         std::string where, state;
         for (Surrounding& outer : surroundings) {
@@ -152,6 +161,7 @@ inline int RunScenarios(const char* program, std::span<const Scenario> scenarios
         try {
             scenario.run();
         } catch (const Unprepared& stop) {
+            StartLine();
             std::printf("  the scenario stopped at %s: what it needs could not be prepared\n", stop.what());
         } catch (const std::exception& error) {
             Check(false, 0, std::string("exception: ") + error.what());
@@ -162,6 +172,7 @@ inline int RunScenarios(const char* program, std::span<const Scenario> scenarios
         }
         const int done = checks - checks_before;
         const char* state = failures != failures_before ? "failed" : done ? "ok" : "not run";
+        StartLine();
         std::printf("%-7s %02d %s (%d)\n", state, scenario.number, scenario.name, done);
         std::fflush(stdout);
     }

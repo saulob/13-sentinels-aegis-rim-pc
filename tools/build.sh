@@ -62,6 +62,7 @@ linux_tests=(
     tsr-launcher-tests
     tsr-install-source-tests
     tsr-menu-buttons-ui-tests
+    tsr-cheats-ui-tests
     tsr-mods-ui-tests
     tsr-bug-report-tests
     tsr-window-tests
@@ -70,6 +71,7 @@ linux_tests=(
     tsr-update-network-tests
     tsr-game-hook-tests
     tsr-menu-buttons-tests
+    tsr-cheats-tests
     tsr-exit-game-tests
     tsr-game-feature-tests
     tsr-ajm-tests

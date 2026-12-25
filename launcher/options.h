@@ -23,11 +23,11 @@ inline constexpr WindowSize kGamePictureSize{1920, 1080};
 
 std::vector<WindowSize> WindowSizes();
 
-enum class PageId { kPlay, kDisplay, kGraphics, kGameplay, kControls, kMods, kTrophies, kBugReport, kAbout };
+enum class PageId { kPlay, kDisplay, kGraphics, kGameplay, kCheats, kControls, kMods, kTrophies, kBugReport, kAbout };
 
-inline constexpr PageId kPageOrder[] = {PageId::kPlay,     PageId::kDisplay, PageId::kGraphics, PageId::kGameplay,
-                                        PageId::kControls, PageId::kMods,    PageId::kTrophies, PageId::kBugReport,
-                                        PageId::kAbout};
+inline constexpr PageId kPageOrder[] = {PageId::kPlay,     PageId::kDisplay, PageId::kGraphics,  PageId::kGameplay,
+                                        PageId::kCheats,   PageId::kControls, PageId::kMods,     PageId::kTrophies,
+                                        PageId::kBugReport, PageId::kAbout};
 
 const char* PageName(PageId page);
 

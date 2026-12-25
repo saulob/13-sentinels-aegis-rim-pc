@@ -50,6 +50,11 @@ add_library(tsr_startup_phase STATIC src/startup_phase.c)
 target_include_directories(tsr_startup_phase PUBLIC src)
 target_compile_options(tsr_startup_phase PRIVATE -Wall -Wextra -Werror)
 
+# What the cheats are and what each is set to: used by the launcher, the in-game menu and the hooks.
+add_library(tsr_cheats STATIC src/cheats.c)
+target_include_directories(tsr_cheats PUBLIC src)
+target_compile_options(tsr_cheats PRIVATE -Wall -Wextra -Werror)
+
 # The launcher's and the in-game menus' text lookup (header only).
 add_library(tsr_ui_text INTERFACE)
 target_include_directories(tsr_ui_text INTERFACE launcher)
@@ -112,7 +117,9 @@ else()
 endif()
 
 set(TSR_HOOK_SOURCES src/guest_hook.c src/code_signature.c src/skip_intro.c src/exit_game.c src/exit_game_assets.c
-    src/exit_game_data.c src/capture_readback.c src/menu_buttons.c)
+    src/exit_game_data.c src/capture_readback.c src/menu_buttons.c src/cheat_sites.c src/cheat_hooks.c)
+# The hook stubs save xmm0-7 only, and the cheats' sites lie inside functions that use the others.
+set_source_files_properties(src/cheat_hooks.c PROPERTIES COMPILE_OPTIONS -mgeneral-regs-only)
 # The Exit Game title labels are assembled into exit_game_data.c (.incbin): rebuild it when they change.
 set(TSR_EXIT_GAME_LABELS ${CMAKE_SOURCE_DIR}/assets/exit_game/title-labels.bin)
 set_source_files_properties(src/exit_game_data.c PROPERTIES
@@ -121,6 +128,7 @@ set_source_files_properties(src/exit_game_data.c PROPERTIES
 # The same locators and validators for the launcher's read-only diagnosis of a build it does not know.
 add_library(tsr_hooks STATIC ${TSR_HOOK_SOURCES} src/lzcnt_compat.c)
 target_include_directories(tsr_hooks PRIVATE src)
+target_link_libraries(tsr_hooks PUBLIC tsr_cheats)
 target_compile_options(tsr_hooks PRIVATE -Wall -Wextra -Werror)
 set(TSR_GAME_SOURCES src/loader.c src/isa_emulate.c src/lzcnt_compat.c ${TSR_PLATFORM_SOURCES} ${TSR_RUNTIME_SOURCES}
     ${TSR_HOOK_SOURCES})
@@ -140,7 +148,7 @@ if (WIN32)
     # The PS4 user range (64 GiB - 1 TiB) must stay free of host allocations: no high-entropy ASLR.
     # The guest main thread runs on the process stack: 16 MiB, committed (guest code has no stack probes).
     target_link_options(tsr_game PRIVATE -Wl,--disable-high-entropy-va "SHELL:-Xlinker --stack -Xlinker 16777216,16777216")
-    target_link_libraries(tsr_game PRIVATE tsr_launcher tsrgpu tsr_atrac9 SDL3::SDL3 Freetype::Freetype onecore bcrypt ws2_32 -pthread)
+    target_link_libraries(tsr_game PRIVATE tsr_launcher tsrgpu tsr_cheats tsr_atrac9 SDL3::SDL3 Freetype::Freetype onecore bcrypt ws2_32 -pthread)
     # A release folder holds the update helper next to the program (launcher/CMakeLists.txt).
     add_dependencies(tsr_game trg-updater)
 else()
@@ -154,7 +162,7 @@ else()
         file(RELATIVE_PATH TSR_FFMPEG_RPATH "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}" "${TSR_FFMPEG_LIBRARY_DIR}")
         set_target_properties(tsr_game PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "\$ORIGIN/${TSR_FFMPEG_RPATH}")
     endif()
-    target_link_libraries(tsr_game PRIVATE tsr_launcher tsrgpu tsr_atrac9 SDL3::SDL3 Freetype::Freetype Threads::Threads
+    target_link_libraries(tsr_game PRIVATE tsr_launcher tsrgpu tsr_cheats tsr_atrac9 SDL3::SDL3 Freetype::Freetype Threads::Threads
         ${CMAKE_DL_LIBS} m)
 endif()
 
@@ -204,7 +212,9 @@ endif()
 # Linux guest thread stacks come from the guest memory layer (below 1 TiB).
 set(TSR_TEST_STACK_SOURCES $<$<NOT:$<BOOL:${WIN32}>>:src/runtime_memory.c>)
 tsr_add_test(tsr-game-hook-tests tests/game_hook_tests.c ${TSR_HOOK_SOURCES})
+target_link_libraries(tsr-game-hook-tests PRIVATE tsr_cheats)
 tsr_add_test(tsr-exit-game-tests tests/exit_game_tests.c ${TSR_HOOK_SOURCES})
+target_link_libraries(tsr-exit-game-tests PRIVATE tsr_cheats)
 tsr_add_test(tsr-isa-tests tests/isa_tests.c src/isa_emulate.c src/lzcnt_compat.c)
 target_compile_options(tsr-isa-tests PRIVATE -Werror)
 tsr_add_test(tsr-module-history-tests tests/module_history_tests.c src/module_history.c src/call_site.c src/startup_phase.c)
@@ -233,7 +243,7 @@ tsr_add_test(tsr-save-thumbnail-tests tests/save_thumbnail_tests.cpp ${TSR_HOOK_
 set_target_properties(tsr-save-thumbnail-tests PROPERTIES CXX_STANDARD 23)
 target_include_directories(tsr-save-thumbnail-tests PRIVATE launcher gpu/shadps4)
 target_compile_definitions(tsr-save-thumbnail-tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-target_link_libraries(tsr-save-thumbnail-tests PRIVATE fmt::fmt magic_enum)
+target_link_libraries(tsr-save-thumbnail-tests PRIVATE tsr_cheats fmt::fmt magic_enum)
 tsr_add_test(tsr-ajm-tests tests/ajm_tests.c)
 target_link_libraries(tsr-ajm-tests PRIVATE tsr_atrac9 -pthread)
 tsr_add_test(tsr-graphics-tests tests/graphics_tests.cpp)
@@ -248,6 +258,9 @@ tsr_add_test(tsr-menu-buttons-tests tests/menu_buttons_tests.cpp tests/menu_butt
     ${TSR_HOOK_SOURCES} src/lzcnt_compat.c ${TSR_TEST_COMPAT_SOURCES})
 target_link_libraries(tsr-menu-buttons-tests PRIVATE tsr_launcher_core SDL3::SDL3 ${TSR_TEST_SYSTEM_LIBS}
     $<$<BOOL:${WIN32}>:ws2_32>)
+# The cheats from the settings file to what the hooks do in the game's own code.
+tsr_add_test(tsr-cheats-tests tests/cheats_tests.cpp tests/cheat_guest.c)
+target_link_libraries(tsr-cheats-tests PRIVATE tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
 tsr_add_test(tsr-regional-edition-tests tests/regional_edition_tests.cpp)
 target_link_libraries(tsr-regional-edition-tests PRIVATE tsr_launcher_core)
 # Windows and Linux offer the same features: the shared feature contract of the nine builds and the platform matrix.

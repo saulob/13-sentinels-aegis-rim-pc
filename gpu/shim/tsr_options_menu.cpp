@@ -3,10 +3,12 @@
 
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include <SDL3/SDL.h>
+#include "cheats.h"
 #include "tsr_accent.h"
 #include "tsr_options_menu.h"
 #include "localization/ui_text.h"
@@ -29,6 +31,15 @@ constexpr float kFooterOptionalLines = 2.0f;
 constexpr char kArrowLeft[] = "\xE2\x80\xB9";
 constexpr char kArrowRight[] = "\xE2\x80\xBA";
 
+constexpr double kMaxChipsWaitSeconds = 2.0;
+constexpr char kUnavailable[] = "Unavailable";
+constexpr char kMaxChipsQuestion[] =
+    "Your Meta-Chips become 999,999,999. This cannot be undone, and it stays in your save when you save the game.";
+constexpr char kMaxChipsDone[] = "You have 999,999,999 Meta-Chips now.";
+constexpr char kMaxChipsAlready[] = "You already have the most Meta-Chips.";
+constexpr char kMaxChipsRefused[] = "Nothing changed: your Meta-Chips could not be read.";
+constexpr char kMaxChipsNowhere[] = "Nothing changed: go where the game shows your Meta-Chips first.";
+
 const ImVec4 kPanel(0.03f, 0.04f, 0.09f, 0.94f);
 const ImVec4 kDim(0.64f, 0.66f, 0.76f, 1.0f);
 const ImVec4 kShade(0.0f, 0.0f, 0.0f, 0.55f);
@@ -40,7 +51,8 @@ struct PadChord {
 };
 std::map<uint32_t, PadChord> pad_chords;
 
-enum class Kind { Setting, Info };
+enum class Kind { Setting, Cheat, Answer, Info };
+enum MaxChipsAnswer : size_t { kKeepChips, kTakeMaxChips };
 
 struct RowRef {
     Kind kind;
@@ -52,11 +64,22 @@ struct Info {
     std::string value;
 };
 
+// Which rows are on screen.
+struct View {
+    Page page = Page::Display;
+    bool asking = false;
+    bool operator==(const View&) const = default;
+};
+
 struct State {
     Page page = Page::Display;
     int row = 0;
     int first = 0;
     bool focused = false;
+    bool asking = false; ///< the rows are the answers to the Max Meta-Chips question
+    double requested_at = 0.0;
+    View drawn;
+    std::optional<View> clicked; ///< what was on screen when the click, or the first of a double click, began
     std::string status;
 };
 State state;
@@ -84,7 +107,14 @@ bool Offered(const TsrOptions::Setting& setting) {
 
 std::vector<RowRef> RowsOf(Page page) {
     std::vector<RowRef> rows;
-    if (page == Page::Controls) {
+    if (page == Page::Cheats) {
+        if (state.asking) {
+            return {{Kind::Answer, kKeepChips}, {Kind::Answer, kTakeMaxChips}};
+        }
+        for (size_t id = 0; id < CHEAT_COUNT; ++id) {
+            rows.push_back({Kind::Cheat, id});
+        }
+    } else if (page == Page::Controls) {
         for (const TsrOptions::Setting& setting : TsrOptions::kSettings) {
             if (setting.page == page && Offered(setting)) {
                 rows.push_back({Kind::Setting, size_t(setting.id)});
@@ -107,6 +137,8 @@ std::vector<RowRef> RowsOf(Page page) {
 std::string Label(const RowRef& row) {
     switch (row.kind) {
     case Kind::Setting: return tsr::Tr(TsrOptions::kSettings[row.index].label);
+    case Kind::Cheat: return tsr::Tr(cheat_info(CheatId(row.index))->name);
+    case Kind::Answer: return tsr::Tr(row.index == kTakeMaxChips ? "Give me the most Meta-Chips" : "Cancel");
     case Kind::Info: return Hotkeys()[row.index].label;
     }
     return {};
@@ -120,6 +152,16 @@ std::string Help(const RowRef& row) {
                    ? std::string(tsr::Tr(setting.help)) + " " + tsr::Tr("Applies after a restart.")
                    : std::string(tsr::Tr(setting.help));
     }
+    case Kind::Cheat: {
+        const CheatInfo& cheat = *cheat_info(CheatId(row.index));
+        if (const char* reason = cheat_unavailable(cheat.id)) {
+            return tsr::Tr(reason);
+        }
+        return std::string(tsr::Tr(cheat.description)) +
+               (cheat.kind == CHEAT_ACTION ? std::string(" ") + tsr::Tr("Works in a battle or in a menu that shows your Meta-Chips.") : "") +
+               (cheat.permanent ? std::string(" ") + tsr::Tr("What you gain stays in your save.") : "");
+    }
+    case Kind::Answer: return tsr::Tr(kMaxChipsQuestion);
     case Kind::Info: return {};
     }
     return {};
@@ -137,7 +179,61 @@ float WrappedHeight(const std::string& text, float wrap_width) {
     return text.empty() ? 0.0f : ImGui::CalcTextSize(text.c_str(), nullptr, false, wrap_width).y;
 }
 
+void CloseQuestion() {
+    state.asking = false;
+    state.row = CHEAT_MAX_META_CHIPS;
+}
+
+void ChangeCheat(CheatId id, int direction) {
+    const CheatInfo& cheat = *cheat_info(id);
+    if (cheat_unavailable(id)) {
+        return;
+    }
+    if (cheat.kind == CHEAT_ACTION) {
+        if (direction == 0 && max_chips_state() == MAX_CHIPS_IDLE) {
+            state.asking = true;
+            state.row = kKeepChips;
+        }
+        return;
+    }
+    const int* const end = cheat.values + cheat.value_count;
+    const int current = int(std::find(cheat.values, end, cheat_value(id)) - cheat.values);
+    const int next = direction == 0 ? tsr::menu::NextChoiceWrapping(current, cheat.value_count)
+                                    : tsr::menu::StepChoice(current, cheat.value_count, direction);
+    cheat_choose(id, cheat.values[next]);
+}
+
+void AnswerQuestion(size_t answer) {
+    CloseQuestion();
+    if (answer == kTakeMaxChips && max_chips_request()) {
+        state.requested_at = ImGui::GetTime();
+    }
+}
+
+// Turns the outcome of a request into the status line, and takes back one the game did not get to.
+void WatchMaxChips() {
+    const char* outcome = nullptr;
+    switch (max_chips_state()) {
+    case MAX_CHIPS_IDLE:
+    case MAX_CHIPS_RUNNING: return;
+    case MAX_CHIPS_WAITING:
+        if (ImGui::GetTime() - state.requested_at < kMaxChipsWaitSeconds) {
+            return;
+        }
+        outcome = kMaxChipsNowhere;
+        break;
+    case MAX_CHIPS_DONE: outcome = kMaxChipsDone; break;
+    case MAX_CHIPS_ALREADY: outcome = kMaxChipsAlready; break;
+    case MAX_CHIPS_REFUSED: outcome = kMaxChipsRefused; break;
+    }
+    max_chips_dismiss();
+    if (max_chips_state() == MAX_CHIPS_IDLE) {
+        state.status = outcome;
+    }
+}
+
 void Change(const RowRef& row, int direction) {
+    state.status.clear();
     switch (row.kind) {
     case Kind::Setting: {
         const TsrOptions::Id id = TsrOptions::Id(row.index);
@@ -145,12 +241,35 @@ void Change(const RowRef& row, int direction) {
         state.status = outcome.changed && !outcome.saved ? "Could not save the settings." : std::string();
         break;
     }
+    case Kind::Cheat: ChangeCheat(CheatId(row.index), direction); break;
+    case Kind::Answer:
+        if (direction == 0) {
+            AnswerQuestion(row.index);
+        }
+        break;
     case Kind::Info: break;
     }
 }
 
+View Shown() {
+    return {state.page, state.asking};
+}
+
+void WatchClicks() {
+    const int count = ImGui::GetMouseClickedCount(ImGuiMouseButton_Left);
+    if (count == 1 || (count > 1 && !state.clicked)) {
+        state.clicked = state.drawn;
+    }
+}
+
+// The rest of a double click is not for what its first click brought up.
+bool ClickIsForShown() {
+    return state.clicked == Shown();
+}
+
 void SelectPage(Page page) {
     state.page = page;
+    state.asking = false;
     state.row = 0;
     state.first = 0;
 }
@@ -158,8 +277,11 @@ void SelectPage(Page page) {
 // Returns true when the menu should close.
 bool HandleInput(const TsrOptions::PageList& pages, int page_index, int row_count) {
     const auto pressed = [](ImGuiKey key, bool repeat = false) { return ImGui::IsKeyPressed(key, repeat); };
-    if (pressed(ImGuiKey_GamepadFaceRight)) {
-        return true;
+    const bool circle_confirms = TsrSettings::Get().circle_confirms;
+    const ImGuiKey confirm = circle_confirms ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceDown;
+    const ImGuiKey back = circle_confirms ? ImGuiKey_GamepadFaceDown : ImGuiKey_GamepadFaceRight;
+    if (pressed(back)) {
+        return !CancelQuestion();
     }
     if (pressed(ImGuiKey_GamepadL1) || pressed(ImGuiKey_Q)) {
         SelectPage(pages.pages[size_t(tsr::menu::WrapIndex(page_index, int(pages.count), -1))]);
@@ -189,14 +311,16 @@ bool HandleInput(const TsrOptions::PageList& pages, int page_index, int row_coun
         pressed(ImGuiKey_RightArrow, true)) {
         Change(row, 1);
     }
-    if (pressed(ImGuiKey_GamepadFaceDown) || pressed(ImGuiKey_Enter) || pressed(ImGuiKey_KeypadEnter) ||
+    if (pressed(confirm) || pressed(ImGuiKey_Enter) || pressed(ImGuiKey_KeypadEnter) ||
         pressed(ImGuiKey_Space)) {
         Change(row, 0);
     }
     return false;
 }
 
-void DrawTabs(const TsrOptions::PageList& pages, int page_index, const ImVec4& accent, float em) {
+// The page whose name was clicked.
+std::optional<Page> DrawTabs(const TsrOptions::PageList& pages, int page_index, const ImVec4& accent, float em) {
+    std::optional<Page> clicked;
     ImGui::TextColored(kDim, "%s[LB]", kArrowLeft);
     for (size_t i = 0; i < pages.count; ++i) {
         ImGui::SameLine(0.0f, em * 0.9f);
@@ -204,8 +328,8 @@ void DrawTabs(const TsrOptions::PageList& pages, int page_index, const ImVec4& a
         const char* name = tsr::Tr(TsrOptions::PageName(pages.pages[i]));
         ImGui::PushStyleColor(ImGuiCol_Text, selected ? accent : kDim);
         ImGui::PushID(int(i));
-        if (ImGui::Selectable(name, false, ImGuiSelectableFlags_None, ImGui::CalcTextSize(name)) && !selected) {
-            SelectPage(pages.pages[i]);
+        if (ImGui::Selectable(name, false, ImGuiSelectableFlags_None, ImGui::CalcTextSize(name)) && !selected && ClickIsForShown()) {
+            clicked = pages.pages[i];
         }
         if (selected) {
             const ImVec2 min = ImGui::GetItemRectMin();
@@ -218,10 +342,17 @@ void DrawTabs(const TsrOptions::PageList& pages, int page_index, const ImVec4& a
     }
     ImGui::SameLine(0.0f, em * 0.9f);
     ImGui::TextColored(kDim, "[RB]%s", kArrowRight);
+    return clicked;
 }
 
-void DrawRows(const std::vector<RowRef>& rows, int visible, const ImVec4& accent,
-              const ImVec4& focus, float em) {
+struct RowClick {
+    int row;
+    int direction;
+};
+
+std::optional<RowClick> DrawRows(const std::vector<RowRef>& rows, int visible, const ImVec4& accent,
+                                 const ImVec4& focus, float em) {
+    std::optional<RowClick> result;
     const float height = RowHeight(em);
     const float pad = em * 0.5f;
     const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -229,12 +360,16 @@ void DrawRows(const std::vector<RowRef>& rows, int visible, const ImVec4& accent
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const ImGuiIO& io = ImGui::GetIO();
     const int last = std::min(state.first + visible, int(rows.size()));
+    bool pointed = false;
     for (int i = state.first; i < last; ++i) {
         const RowRef& row = rows[size_t(i)];
         ImGui::PushID(i);
         const bool clicked = ImGui::Selectable("##row", false, ImGuiSelectableFlags_None, ImVec2(0.0f, height));
-        if (ImGui::IsItemHovered() && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
-            state.row = i;
+        if (!pointed && ImGui::IsItemHovered()) { // rows can share a pixel, and a click there is the first one's
+            pointed = true;
+            if (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f) {
+                state.row = i;
+            }
         }
         const ImVec2 min = ImGui::GetItemRectMin();
         const ImVec2 max = ImGui::GetItemRectMax();
@@ -264,20 +399,35 @@ void DrawRows(const std::vector<RowRef>& rows, int visible, const ImVec4& accent
             }
             break;
         }
+        case Kind::Cheat: {
+            const CheatInfo& cheat = *cheat_info(CheatId(row.index));
+            if (cheat_unavailable(cheat.id)) {
+                value = tsr::Tr(kUnavailable);
+                lit = false;
+            } else if (cheat.kind == CHEAT_ACTION) {
+                value = max_chips_state() == MAX_CHIPS_IDLE ? kArrowRight : "...";
+            } else {
+                const int current = cheat_value(cheat.id);
+                value = std::string(kArrowLeft) + "  " + tsr::Tr(cheat_value_name(cheat.id, current)) + "  " + kArrowRight;
+                steppable = true;
+                lit = selected || current != 0;
+            }
+            break;
+        }
+        case Kind::Answer: break;
         case Kind::Info: value = Hotkeys()[row.index].value; break;
         }
         const float value_w = ImGui::CalcTextSize(value.c_str()).x;
         draw->AddText(ImVec2(max.x - pad - value_w, y), ImGui::GetColorU32(warn ? kWarn : lit ? accent : kDim),
                       value.c_str());
         ImGui::PopID();
-        if (clicked) {
-            state.row = i;
+        if (clicked && ClickIsForShown()) {
             const float x = io.MousePos.x;
             const int direction = !steppable ? 0
                                   : x >= max.x - pad - value_w && x < max.x - pad - value_w * 0.5f ? -1
                                   : x >= max.x - pad - value_w * 0.5f                                ? 1
                                                                                                      : 0;
-            Change(row, direction);
+            result = RowClick{i, direction};
         }
     }
     if (int(rows.size()) > visible) {
@@ -290,6 +440,7 @@ void DrawRows(const std::vector<RowRef>& rows, int visible, const ImVec4& accent
         draw->AddRectFilled(ImVec2(x, origin.y + offset), ImVec2(x + 3.0f, origin.y + offset + thumb),
                             ImGui::GetColorU32(accent));
     }
+    return result;
 }
 
 // Draws into the space reserved for `capacity` and pads out the rest, so what follows starts at the same Y whatever
@@ -319,9 +470,16 @@ void DrawFooter(const ImVec4& accent, float line) {
         ImGui::TextColored(accent, "%s", tsr::Tr(state.status).c_str());
     }
     ReserveSpace(line * kFooterOptionalLines, ImGui::GetCursorPosY() - start_y);
-    const std::string hints = std::string(tsr::Tr("D-pad / Arrows  Select")) + "     " + kArrowLeft + " " +
-                              kArrowRight + " / A  " + tsr::Tr("Change") + "     [LB] [RB] / Q E  " +
-                              tsr::Tr("Page") + "     B / Esc  " + tsr::Tr("Back");
+    const bool circle_confirms = TsrSettings::Get().circle_confirms;
+    std::string hints;
+    if (state.asking) {
+        hints = std::string(tsr::Tr(circle_confirms ? "Circle (B)" : "Cross (A)")) + " / Enter  " + tsr::Tr("Choose") + "     " +
+                tsr::Tr(circle_confirms ? "Cross (A)" : "Circle (B)") + " / Esc  " + tsr::Tr("Cancel");
+    } else {
+        hints = std::string(tsr::Tr("D-pad / Arrows  Select")) + "     " + kArrowLeft + " " + kArrowRight +
+                (circle_confirms ? " / B  " : " / A  ") + tsr::Tr("Change") + "     [LB] [RB] / Q E  " + tsr::Tr("Page") +
+                (circle_confirms ? "     A / Esc  " : "     B / Esc  ") + tsr::Tr("Back");
+    }
     ImGui::TextColored(kDim, "%s", hints.c_str());
 }
 
@@ -334,6 +492,7 @@ void Draw(const TsrOptions::PageList& pages, int page_index, float em, float sca
     const float width = std::min(em * kWidthEm, io.DisplaySize.x - em * 2.0f);
     const float wrap_width = width - em * 2.0f;
     const Page page = state.page;
+    state.drawn = Shown();
 
     float note_capacity = 0.0f, help_capacity = 0.0f;
     size_t max_rows = 0;
@@ -383,13 +542,17 @@ void Draw(const TsrOptions::PageList& pages, int page_index, float em, float sca
                                        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
                                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings |
                                        ImGuiWindowFlags_NoNav;
+    std::optional<Page> clicked_page;
+    std::optional<RowClick> clicked_row;
     if (ImGui::Begin("##tsr_options_menu", nullptr, flags)) {
         ImGui::PushFont(nullptr, em * 1.2f / scales);
         ImGui::TextColored(accent, "%s", tsr::Tr(TsrOptions::kTitle));
         ImGui::PopFont();
-        DrawTabs(pages, page_index, accent, em);
+        clicked_page = DrawTabs(pages, page_index, accent, em);
         ImGui::Separator();
-        DrawRows(rows, visible, accent, focus, em);
+        ImGui::PushID(state.asking ? -1 : int(page)); // a button held on a row is not let go on another page's
+        clicked_row = DrawRows(rows, visible, accent, focus, em);
+        ImGui::PopID();
         if (visible > int(rows.size())) {
             ImGui::Dummy(ImVec2(0.0f, float(visible - int(rows.size())) * (row_height + style.ItemSpacing.y)));
         }
@@ -402,12 +565,29 @@ void Draw(const TsrOptions::PageList& pages, int page_index, float em, float sca
     ImGui::End();
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(4);
+
+    // Only now: a click can replace the rows this frame was drawn from.
+    if (clicked_page) {
+        SelectPage(*clicked_page);
+    } else if (clicked_row) {
+        state.row = clicked_row->row;
+        Change(rows[size_t(clicked_row->row)], clicked_row->direction);
+    }
 }
 
 } // namespace
 
 void Reset() {
     state = {};
+    max_chips_dismiss();
+}
+
+bool CancelQuestion() {
+    if (!state.asking) {
+        return false;
+    }
+    CloseQuestion();
+    return true;
 }
 
 Result Frame() {
@@ -420,6 +600,8 @@ Result Frame() {
     if (pages.pages[size_t(recovered)] != state.page) {
         SelectPage(pages.pages[size_t(recovered)]);
     }
+    WatchMaxChips();
+    WatchClicks();
     const int row_count = int(RowsOf(state.page).size());
     if (HandleInput(pages, recovered, row_count)) {
         return Result::Close;

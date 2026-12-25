@@ -141,6 +141,47 @@ played through with it yet. Please report what looks wrong.
 - Mods stay on when the launcher is turned off.
 
 
+CHEATS
+------
+All cheats are off until you turn them on.
+
+- In the launcher: the Cheats page chooses what is on each time the game starts.
+- In the game: F1 (or L3 + R3 on a controller) opens the Options menu; go to its
+  Cheats page. A change there works at once and lasts until you close the game.
+  The next start uses the launcher's choice again.
+
+  Infinite Health            your Sentinels take no damage
+  Infinite EP                your Sentinels spend no EP and can use any weapon
+                             they have
+  Infinite Terminal Health   the terminal you defend takes no damage
+  Instant Weapon Cooldown    your Sentinels can act again right after using a
+                             weapon
+  Damage Multiplier          2x to 100x the damage your side does to enemies
+  One Hit Kill               every hit of your side destroys the enemy
+  No Brain Overload          battles put no more strain on your pilots' brains
+  Experience Multiplier *    2x to 100x the experience pilots earn in battle
+  Infinite Meta-Skills       use the Meta-Skills you have as often as you like
+  Meta-Chips Multiplier *    2x to 100x the Meta-Chips you earn
+  Max Meta-Chips *           gives you 999,999,999 Meta-Chips, the most the game
+                             allows
+
+* What you gain stays in your save, also with the cheat off again. To be able to
+  go back, copy the "user" folder before you use one of these.
+
+- Max Meta-Chips is only in the game's Options menu. Open it in a battle or in a
+  menu that shows your Meta-Chips, choose the cheat and confirm. It is given
+  once.
+- Back to normal: "Turn off every cheat" on the launcher's Cheats page.
+- Enemies the story keeps alive are not destroyed, nothing locked is unlocked,
+  and a pilot who is already overloaded still has to rest.
+- What your Sentinels deploy, and Sentinels that defend by themselves, keep
+  their normal health and EP.
+- A cheat that does not fit the installed game says "Unavailable", and the game
+  runs without it.
+The cheats have been checked against the code of every supported version, but
+not in a full playthrough yet. Please report what looks wrong.
+
+
 PORT UPDATES
 ------------
 The launcher checks the project's GitHub releases once per start. When a newer

@@ -29,8 +29,8 @@ public:
 
     ImGuiContext& context() const { return *context_; }
 
-    template <typename Draw> void Frame(Draw&& draw) {
-        ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    template <typename Draw> void Frame(Draw&& draw, float seconds = 1.0f / 60.0f) {
+        ImGui::GetIO().DeltaTime = seconds;
         ImGui::NewFrame();
         draw();
         ImGui::Render();

@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "cheats.h"
 #include "tsr_keys.h"
 #include "tsr_launcher.h"
 #include "tsr_resolution.h"
@@ -59,6 +60,16 @@ constexpr ManagedSetting kBaseSettings[] = {
 constexpr std::string_view kPlacementKeys[] = {kLauncherXKey,         kLauncherYKey,         kLauncherWidthKey,
                                                 kLauncherHeightKey,    kLauncherMaximizedKey, kLauncherFullscreenKey};
 
+const CheatInfo* CheatOfKey(std::string_view key) {
+    for (int id = 0; id < CHEAT_COUNT; ++id) {
+        const CheatInfo* cheat = cheat_info(static_cast<CheatId>(id));
+        if (cheat->key && key == cheat->key) {
+            return cheat;
+        }
+    }
+    return nullptr;
+}
+
 constexpr char kFileHeader[] =
     "# 13 Sentinels: Aegis Rim user settings (written by the launcher; F11 saves the display mode).\n"
     "# Remove a line to use the default.\n";
@@ -74,6 +85,11 @@ std::span<const ManagedSetting> ManagedSettings() {
             default_names.emplace_back(tsr_key_name(action.default_scancode, name, sizeof(name)));
             all.push_back({action.ini_key, default_names.back()});
         }
+        for (int id = 0; id < CHEAT_COUNT; ++id) {
+            if (const char* key = cheat_info(static_cast<CheatId>(id))->key) {
+                all.push_back({key, "0"});
+            }
+        }
         return all;
     }();
     return settings;
@@ -86,6 +102,9 @@ bool IsValidSetting(std::string_view key, std::string_view value) {
     if (std::any_of(std::begin(tsr_key_actions), std::end(tsr_key_actions),
                     [&](const TsrKeyInfo& action) { return key == action.ini_key; })) {
         return tsr_key_from_name(std::string(value).c_str()) != 0;
+    }
+    if (const CheatInfo* cheat = CheatOfKey(key)) {
+        return value == std::to_string(cheat_parse(cheat->id, std::string(value).c_str()));
     }
     if (key == kDisplayModeKey) {
         return one_of({"windowed", "borderless"});
@@ -256,6 +275,19 @@ std::string MenuButtonsSummary(const LauncherSettings& settings, const TsrRunSet
     return run && requested && !run->circle_confirms ? "off (requested, unavailable)" : OnOff(requested);
 }
 
+std::string CheatsSummary(const LauncherSettings& settings, const TsrRunSettings* run) {
+    std::string text;
+    for (int id = 0; id < CHEAT_COUNT; ++id) {
+        const CheatInfo& cheat = *cheat_info(static_cast<CheatId>(id));
+        const int stored = cheat.key ? cheat_parse(cheat.id, settings.Get(cheat.key).c_str()) : 0;
+        if (stored) {
+            text += (text.empty() ? "" : ", ") + std::string(cheat.name) + " " + cheat_value_name(cheat.id, stored) +
+                    (run && run->cheats && !run->cheats[id] ? " (requested, unavailable)" : "");
+        }
+    }
+    return text.empty() ? "off" : text;
+}
+
 std::string VoiceSummary(const LanguageSupport& support) {
     return support.english_voices ? "game settings" : "Japanese";
 }
@@ -291,6 +323,7 @@ std::string SettingsSummary(const LauncherSettings& settings, const GameBuild* b
          (kSeparateGameProcessAvailable ? OnOff(settings.GetBool(kAllowOverlayProgramsKey, false)) : "unsupported"));
     line(std::string("Skip intro ") + OnOff(settings.GetBool(kSkipIntroKey, false)) + ", controller icons " +
          settings.Get(kControllerIconsKey, "playstation") + ", Japanese menu buttons " + MenuButtonsSummary(settings, run));
+    line("Cheats " + CheatsSummary(settings, run));
     return out;
 }
 
@@ -315,6 +348,15 @@ extern "C" int tsr_japanese_menu_buttons(const char* settings_file) {
     using namespace tsr;
     const LauncherSettings settings(PathFromUtf8(settings_file ? settings_file : ""));
     return settings.GetBool(kJapaneseMenuButtonsKey, false) ? 1 : 0;
+}
+
+extern "C" void tsr_cheats(const char* settings_file, int* values) {
+    using namespace tsr;
+    const LauncherSettings settings(PathFromUtf8(settings_file ? settings_file : ""));
+    for (int id = 0; id < CHEAT_COUNT; ++id) {
+        const CheatInfo& cheat = *cheat_info(static_cast<CheatId>(id));
+        values[id] = cheat.key ? cheat_parse(cheat.id, settings.Get(cheat.key).c_str()) : 0;
+    }
 }
 
 extern "C" int tsr_text_language(const char* settings_file, const char* image_dir, const char* app0) {

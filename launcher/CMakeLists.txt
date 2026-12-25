@@ -47,7 +47,7 @@ add_library(tsr_launcher_core STATIC boot_image.cpp build_diagnostics.cpp build_
     ${PROJECT_SOURCE_DIR}/src/trophies/trophy_view.cpp ${PROJECT_SOURCE_DIR}/src/trophies/trp_archive.cpp)
 target_include_directories(tsr_launcher_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(tsr_launcher_core PRIVATE TSR_PORT_VERSION="${PROJECT_VERSION}")
-target_link_libraries(tsr_launcher_core PUBLIC trg_core SDL3::SDL3 tsr_keys tsr_startup_phase PRIVATE tsr_hooks ZLIB::ZLIB)
+target_link_libraries(tsr_launcher_core PUBLIC trg_core SDL3::SDL3 tsr_keys tsr_startup_phase tsr_cheats PRIVATE tsr_hooks ZLIB::ZLIB)
 # Hashes and ciphers, and the Bug Report's HTTPS: CNG and WinHTTP on Windows, OpenSSL elsewhere.
 if (WIN32)
     target_sources(tsr_launcher_core PRIVATE crypto_win.cpp)
@@ -87,7 +87,7 @@ foreach(entry 1.00=100 1.02=102 eu-1.00=Europe100 jp-1.00=Japan100 jp-1.03=Japan
 endforeach()
 target_include_directories(tsr_launcher_core PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
 
-add_library(tsr_launcher STATIC game_install_ui.cpp host.cpp incident_page.cpp launcher.cpp menu_buttons_row.cpp mods_page.cpp
+add_library(tsr_launcher STATIC cheats_page.cpp game_install_ui.cpp host.cpp incident_page.cpp launcher.cpp menu_buttons_row.cpp mods_page.cpp
     my_reports_page.cpp package_browser.cpp problem_dialog.cpp shift_key.cpp text_language_row.cpp trophy_page.cpp update_config.cpp
     updater/github_release.cpp updater/json.cpp updater/sha256.cpp updater/third_party/miniz/miniz.c
     updater/update_controller.cpp updater/update_job.cpp updater/update_paths.cpp updater/update_platform.cpp
@@ -187,6 +187,12 @@ target_include_directories(tsr-build-diagnosis-tests PRIVATE ${PROJECT_SOURCE_DI
 # The Japanese Menu Buttons row in the real launcher frame.
 add_executable(tsr-menu-buttons-ui-tests EXCLUDE_FROM_ALL ../tests/menu_buttons_ui_tests.cpp menu_buttons_row.cpp)
 target_link_libraries(tsr-menu-buttons-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
+# The Cheats pages of the launcher and of the in-game Options menu.
+add_executable(tsr-cheats-ui-tests EXCLUDE_FROM_ALL ../tests/cheats_ui_tests.cpp cheats_page.cpp
+    ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_options_input.cpp ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_options_menu.cpp
+    ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_settings.cpp)
+target_link_libraries(tsr-cheats-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
+target_include_directories(tsr-cheats-ui-tests PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
 # Mods: on made-up games, on the real Russian translation (only read, skipped without it), the localization tools with what
 # they make, and the Mods page in the real launcher frame.
 add_executable(tsr-mods-tests EXCLUDE_FROM_ALL ../tests/mods_tests.cpp)
@@ -199,8 +205,8 @@ endforeach()
 add_executable(tsr-mods-ui-tests EXCLUDE_FROM_ALL ../tests/mods_ui_tests.cpp mods_page.cpp text_language_row.cpp game_install_ui.cpp
     package_browser.cpp)
 target_link_libraries(tsr-mods-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
-foreach(test tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnosis-tests tsr-menu-buttons-ui-tests tsr-mods-tests
-        tsr-mod-install-tests tsr-russian-translation-tests tsr-localization-tests tsr-mods-ui-tests)
+foreach(test tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnosis-tests tsr-menu-buttons-ui-tests
+        tsr-cheats-ui-tests tsr-mods-tests tsr-mod-install-tests tsr-russian-translation-tests tsr-localization-tests tsr-mods-ui-tests)
     target_compile_definitions(${test} PRIVATE TSR_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     set_target_properties(${test} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     target_compile_options(${test} PRIVATE -Wall -Wextra)

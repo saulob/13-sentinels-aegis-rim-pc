@@ -71,6 +71,9 @@ int tsr_skip_intro(const char *settings_file);
 /* 1 when japanese_menu_buttons is on in the settings file (off by default). */
 int tsr_japanese_menu_buttons(const char *settings_file);
 
+/* What each cheat of cheats.h is set to in the settings file, CHEAT_COUNT values: Off for a missing or an invalid one. */
+void tsr_cheats(const char *settings_file, int *values);
+
 /* 1 when the settings file keeps the logs of normal sessions (detailed_logging; 1 by default). */
 int tsr_detailed_logging(const char *settings_file);
 
@@ -80,6 +83,7 @@ typedef struct TsrRunSettings {
     int render_width, render_height;
     const char *render_resolution; /* tsr_resolutions key */
     int circle_confirms;           /* Japanese Menu Buttons in effect */
+    const int *cheats;             /* what each cheat of cheats.h does in this run; NULL when not known */
 } TsrRunSettings;
 
 /* Prints the startup state support needs as "Settings:" lines: port version, platform, game build and the display and

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The Options menu (F1, or L3 + R3): the tsr.ini settings it offers, how each applies and where it saves. Settings the
-// launcher alone owns have no row.
+// launcher alone owns have no row. The Cheats page has none of them: it changes cheats.h, which is never saved.
 #pragma once
 
 #include <algorithm>
@@ -24,8 +24,8 @@ namespace TsrOptions {
 inline constexpr int kKey = SDL_SCANCODE_F1;
 inline constexpr char kTitle[] = "OPTIONS";
 
-enum class Page { Display, Graphics, Gameplay, Controls };
-inline constexpr std::array kPages{Page::Display, Page::Graphics, Page::Gameplay, Page::Controls};
+enum class Page { Display, Graphics, Gameplay, Cheats, Controls };
+inline constexpr std::array kPages{Page::Display, Page::Graphics, Page::Gameplay, Page::Cheats, Page::Controls};
 
 struct PageList {
     std::array<Page, kPages.size()> pages{};
@@ -60,6 +60,7 @@ constexpr const char* PageName(Page page) {
     case Page::Display: return "Display";
     case Page::Graphics: return "Graphics";
     case Page::Gameplay: return "Gameplay";
+    case Page::Cheats: return "Cheats";
     case Page::Controls: return "Controls";
     }
     return "";
@@ -73,6 +74,8 @@ constexpr const char* PageNote(Page page) {
         return "Renderer, render resolution and texture filtering apply after a restart.";
     case Page::Gameplay:
         return "Language is launcher-only.";
+    case Page::Cheats:
+        return "Changes here last until you close the game. The next start uses the launcher's Cheats page again.";
     case Page::Controls:
         return "Keyboard bindings and port hotkeys are launcher-only.";
     }

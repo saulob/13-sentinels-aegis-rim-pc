@@ -23,6 +23,8 @@
 #include "skip_intro.h"
 #include "menu_buttons.h"
 #include "capture_readback.h"
+#include "cheat_sites.h"
+#include "cheats.h"
 #if !defined(__x86_64__) || !defined(__GNUC__)
 #error The 13 Sentinels: Aegis Rim PC Port requires x86-64 GCC or Clang (including MinGW).
 #endif
@@ -564,7 +566,7 @@ int main(int argc, char **argv) {
     if (!known_build) {
         char problem[512];
         tsr_game_build_problem(paths.image_dir,problem,sizeof(problem));
-        printf("TSR: %s; Render resolution, Skip Intro, Exit Game and Japanese Menu Buttons stay off and the game code is unchanged\n",problem);
+        printf("TSR: %s; Render resolution, Skip Intro, Exit Game, Japanese Menu Buttons and cheats stay off and the game code is unchanged\n",problem);
     }
     char build_key[64]="", code_key[64]="";
     if (known_build) {
@@ -587,6 +589,9 @@ int main(int argc, char **argv) {
     runtime_set_language(tsr_text_language(settings_file,paths.image_dir,app0));
     const int skip_intro_wanted=tsr_skip_intro(settings_file);
     const int japanese_menu_buttons_wanted=tsr_japanese_menu_buttons(settings_file);
+    int cheats[CHEAT_COUNT];
+    tsr_cheats(settings_file,cheats);
+    cheats_start(cheats);
     runtime_pad_set_settings(settings_file);
     printf("Overlay compatibility: %s game process\n",game_child ? "separate" : "original");
     if (content_profile) {
@@ -725,7 +730,7 @@ int main(int argc, char **argv) {
     const int lzcnt_rewrite = lzcnt_compat_needed(isa_host_features()) || getenv("TSR_EMULATE_LZCNT");
     const size_t lzcnt_stub_bytes = lzcnt_rewrite ? lzcnt_compat_stub_bytes() : 0;
     const size_t hook_bytes = round_page(skip_intro_stub_bytes() + exit_game_stub_bytes() + lzcnt_stub_bytes +
-                                         capture_readback_stub_bytes());
+                                         capture_readback_stub_bytes() + cheat_sites_stub_bytes());
     image = allocate(round_page(size) + hook_bytes);
     uint8_t *const hook_stubs = image + round_page(size);
     if (fread(image, 1, size, f) != size || fgetc(f) != EOF) fail("incorrect memory image size");
@@ -858,8 +863,12 @@ int main(int argc, char **argv) {
         capture_readback_install(image,size,entry,verified_build,
             hook_stubs+skip_intro_stub_bytes()+exit_game_stub_bytes()+lzcnt_stub_bytes,capture_readback_stub_bytes());
     }
+    cheat_sites_install(image,size,entry,verified_build,
+        hook_stubs+skip_intro_stub_bytes()+exit_game_stub_bytes()+lzcnt_stub_bytes+capture_readback_stub_bytes(),
+        cheat_sites_stub_bytes());
+    for (int id=0;id<CHEAT_COUNT;++id) cheats[id]=cheat_value((CheatId)id);
     const TsrRunSettings run_settings={known_build ? game_build.label : NULL,render_resolution->width,render_resolution->height,
-                                       render_resolution->key,circle_confirms};
+                                       render_resolution->key,circle_confirms,cheats};
     tsr_startup_phase("patches installed");
     tsr_log_settings_summary(settings_file,paths.image_dir,app0,&run_settings);
 #ifdef _WIN32

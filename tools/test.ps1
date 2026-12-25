@@ -227,6 +227,7 @@ $steps = @(
     (Step 'Launcher' 'tsr.ini persistence, validation, launcher gate, keys, languages, window sizes' 'tsr-launcher-tests'),
     (Step 'Launcher' 'Install game, Reinstall game and Install update: the PKG or folder choice by mouse, keyboard and controller, cancelling, the folder chooser, layout at 100, 150 and 225% (frames never shown)' 'tsr-install-source-tests'),
     (Step 'Launcher' 'Japanese Menu Buttons: the option by mouse, keyboard and controller, saving, reset, layout at 100, 150 and 225% (frames never shown)' 'tsr-menu-buttons-ui-tests'),
+    (Step 'Launcher' 'Cheats: the launcher''s page and the in-game one by mouse, keyboard and controller, the question before Max Meta-Chips, saving, layout at 100, 125, 150 and 225% (frames never shown)' 'tsr-cheats-ui-tests'),
     (Step 'Launcher' 'Mods page and Text Language: install, enable, disable, remove, cancel, refusals, by mouse, keyboard and controller, layout at 100, 150 and 225% (frames never shown)' 'tsr-mods-ui-tests'),
     (Step 'Launcher' 'Bug Report: JSON, service address, log choice, privacy filter, report and preview, client against a stand-in transport, My Reports, nothing sent on its own' 'tsr-bug-report-tests'),
     (Step 'Launcher' 'Bug Report service (Node, disposable database): submission, receipts, limits, retention, admin, dashboard, and the launcher''s own request' -Block { Invoke-BugReportService } -Name 'bug-report-service'),
@@ -238,6 +239,7 @@ $steps = @(
     (Step 'Updater' 'trg-updater.exe end to end on temporary folders: waits for its parent, installs, restarts a marker program' 'tsr-update-helper-tests'),
     (Step 'Features' 'Skip Intro hook sites of every build, refusals, hook run on synthetic code' 'tsr-game-hook-tests'),
     (Step 'Features' 'Japanese Menu Buttons: the setting, confirm and cancel, prompts, dialogs, bindings, and the nine builds'' own key setup and icon picker' 'tsr-menu-buttons-tests'),
+    (Step 'Features' 'Cheats: settings, session, hook sites, and the hooks in the nine builds'' own code on made-up units: who is protected, limits, off as the original' 'tsr-cheats-tests'),
     (Step 'Features' 'Exit Game: label data, texture and layout patches, hooks, sites and install on the real 1.00/1.01/1.02 images' 'tsr-exit-game-tests'),
     (Step 'Features' 'Exit Game on the real title files of the five languages (Python, game\prepared)' -Block { Invoke-ExitGameLayout } -Name 'exit-game-layout'),
     (Step 'Features' 'Xbox patches, real archive switching, refusals, rollback, shared links, languages, build status, settings' 'tsr-game-feature-tests'),
@@ -282,6 +284,7 @@ $issues = @(
     [pscustomobject]@{ Number = 7; Title = 'black thumbnails in the save menu'; Tests = @('tsr-save-thumbnail-tests', 'tsr-save-image-tests') }
     [pscustomobject]@{ Number = 8; Title = 'Japanese style control scheme'; Tests = @('tsr-menu-buttons-tests', 'tsr-menu-buttons-ui-tests') }
     [pscustomobject]@{ Number = 10; Title = 'the Russian translation is refused'; Tests = @('tsr-russian-translation-tests', 'tsr-localization-tests', 'tsr-mod-install-tests') }
+    [pscustomobject]@{ Number = 11; Title = 'cheats'; Tests = @('tsr-cheats-tests', 'tsr-cheats-ui-tests') }
     [pscustomobject]@{ Number = 12; Title = 'installing from an extracted game folder'; Tests = @('tsr-folder-install-tests', 'tsr-install-source-tests') }
 )
 
