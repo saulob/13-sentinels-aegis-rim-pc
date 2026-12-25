@@ -25,7 +25,7 @@ static int boot_image_load(const char *path, BootImage *image) {
     fseek(f, 0, SEEK_END);
     const long length = ftell(f);
     fseek(f, 0, SEEK_SET);
-    uint8_t *file = malloc((size_t)length);
+    uint8_t *file = (uint8_t *)malloc((size_t)length);
     const int read_all = file && fread(file, 1, (size_t)length, f) == (size_t)length;
     fclose(f);
     if (!read_all || length < 8 * 15 || memcmp(file, "TSRBOOT1", 8)) { free(file); return 0; }
@@ -38,7 +38,7 @@ static int boot_image_load(const char *path, BootImage *image) {
     const uint64_t bindings = boot_le64(p);
     p += 8 + bindings * 3 * 8 + ns * 3 * 8 + imports * 128 + nr * 4 * 8;
     if ((uint64_t)(p - file) + size != (uint64_t)length) { free(file); return 0; }
-    image->bytes = malloc(size);
+    image->bytes = (uint8_t *)malloc(size);
     memcpy(image->bytes, p, size);
     image->size = size;
     image->entry = entry;

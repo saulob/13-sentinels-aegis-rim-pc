@@ -30,7 +30,7 @@ logged() { grep -c -- "^$1" "$FAKE_LOG" || true; }
 stub() { cat >"$work/bin/$1"; chmod +x "$work/bin/$1"; }
 
 declare -A configs=([tools/build.sh]=dev [tools/build-ffmpeg-linux.sh]=dev [tools/package-linux.sh]=release
-                    [tools/package-release-linux.sh]=release [tools/build-appimage-runtime.sh]=release)
+                    [tools/package-release-linux.sh]=release [tools/test-linux.sh]=dev [tools/build-appimage-runtime.sh]=release)
 
 make_tree() {
     work=$(mktemp -d -- "${TMPDIR:-/tmp}/tsr-ubuntubuild.XXXXXXXX") || exit 1
@@ -186,7 +186,7 @@ EOF
 
     # A stand-in that runs the command as ub-run does.
     printf '#!/usr/bin/env bash\necho entered >>"$FAKE_LOG"\nwhile [[ $1 != -- ]]; do shift; done\nshift\nexec env UB_RUN_ID=1 "$@"\n' >"$FAKE_UB_RUN"
-    for script in tools/build.sh tools/package-linux.sh tools/package-release-linux.sh; do
+    for script in tools/build.sh tools/package-linux.sh tools/package-release-linux.sh tools/test-linux.sh; do
         : >"$FAKE_LOG"
         check "$script --help runs through ub-run" bash "$tree/$script" --help
         check "$script enters exactly once" test "$(logged entered)" = 1
@@ -200,7 +200,7 @@ EOF
         check "$script stops in UbuntuBuild without ub-run" test $? = 1
         check "$script says what is missing there" grep -q 'has no .*ub-run.*ub-doctor' <<<"$said"
     done
-    for script in tools/build.sh tools/package-linux.sh tools/package-release-linux.sh; do
+    for script in tools/build.sh tools/package-linux.sh tools/package-release-linux.sh tools/test-linux.sh; do
         said=$(WSL_DISTRO_NAME=Focal bash "$tree/$script" --help 2>&1)
         check "$script works on a Linux without UbuntuBuild" test $? = 0
         check "$script --help shows its options and no code" eval '[[ $said == *"$script"* && $said != *"set -euo"* ]]'
@@ -210,6 +210,34 @@ EOF
     check 'missing tools end the build with an error' test $? = 1
     check 'that names them and both environments' grep -qz 'Missing: .*pkg-config:sdl3.*UbuntuBuild.*ub-doctor.*ci-deps\.sh' <<<"$said"
     check_not 'and starts no build tool' grep -qE '^(cmake|ninja|make|git|curl|apt)' "$FAKE_LOG"
+
+    local bin="$tree/build/cmake/linux/bin" broken=tsr-save-image-tests good=tsr-save-thumbnail-tests
+    mkdir -p "$tree/gpu" "$bin"
+    : >"$tree/gpu/deps.txt"
+    echo 'exit 0' >"$tree/tools/build-ffmpeg-linux.sh"
+    for tool in clang clang++ cmake pkg-config git make curl xz glslang; do printf '#!/usr/bin/env bash\nexit 0\n' | stub "$tool"; done
+    printf '#!/usr/bin/env bash\necho "ninja $*" >>"$FAKE_LOG"\n[[ " $* " != *" %s "* ]]\n' "$broken" | stub ninja
+    printf '#!/usr/bin/env bash\necho "old program" >>"$FAKE_LOG"\n' >"$bin/$broken"
+    printf '#!/usr/bin/env bash\necho "its output"\nexit "${FAKE_TEST_EXIT:-0}"\n' >"$bin/$good"
+    chmod +x "$bin/$broken" "$bin/$good"
+    : >"$FAKE_LOG"
+    said=$(UB_RUN_ID=1 bash "$tree/tools/build.sh" --test-timeout 20 --only-tests "$broken" "$good" 2>&1)
+    check '--only-tests ends with an error when a test does not build' test $? = 1
+    check 'which is said' grep -q "^TEST-RESULT $broken FAIL [0-9]* it did not build" <<<"$said"
+    check_not 'and never runs an older program' grep -q 'old program' "$FAKE_LOG"
+    check 'the other test still runs' grep -q "^TEST-RESULT $good PASS " <<<"$said"
+    check_not 'the program itself is not built' grep -q tsr_game "$FAKE_LOG"
+    said=$(UB_RUN_ID=1 bash "$tree/tools/build.sh" --only-tests "$good" 2>&1)
+    check '--only-tests ends with 0 when its tests pass' test $? = 0
+    said=$(FAKE_TEST_EXIT=4 UB_RUN_ID=1 bash "$tree/tools/build.sh" --only-tests "$good" 2>&1)
+    check 'and with 1 when one fails' test $? = 1
+    check 'with its exit code' grep -q "^TEST-RESULT $good FAIL [0-9]* exit code 4" <<<"$said"
+    said=$(UB_RUN_ID=1 bash "$tree/tools/build.sh" --only-tests tsr-other-tests 2>&1)
+    check 'an unknown test is refused' test $? = 2
+    for tool in '' '--test-timeout'; do
+        UB_RUN_ID=1 bash "$tree/tools/test-linux.sh" $tool >/dev/null 2>&1
+        check "test-linux.sh '$tool' without a test is refused" test $? = 2
+    done
 }
 
 part_cache() {
@@ -590,6 +618,19 @@ part_mirror() {
     for folder in .git game user cache logs build dist out .venv .ub-lastuse; do
         check "/$folder is neither copied nor deleted" eval 'grep -A1 -xF -e --exclude "$FAKE_LOG.rsync" | grep -xF "/$folder"'
     done
+
+    local dev="$work/ub/13s/dev"
+    mkdir -p "$dev/build/cmake/linux"
+    touch "$dev/build/cmake/linux/object"
+    before=$(logged package)
+    check 'the tests of an issue run in the dev mirror' env UB_RUN_ID=1 UB_WORK="$dev" TSR_TEST_IMAGES="$work/boot images" \
+        bash "$tree/tools/test-linux.sh" --test-timeout 9 tsr-a-tests tsr-b-tests
+    check 'brought up to date first' test "$(last_mirror)" = "$dev/"
+    check 'and only they' grep -qxF "build $dev <--test-timeout 9 --only-tests tsr-a-tests tsr-b-tests> <$work/boot images>" "$FAKE_LOG"
+    check 'its build tree is kept' test -e "$dev/build/cmake/linux/object"
+    check 'and nothing is packaged' test "$(logged package)" = "$before"
+    FAKE_BUILD_EXIT=5 UB_RUN_ID=1 UB_WORK="$dev" bash "$tree/tools/test-linux.sh" tsr-a-tests >/dev/null 2>&1
+    check 'their exit code comes back' test $? = 5
 
     check 'TSR_WSL_BUILD_DIR comes first' env TSR_WSL_BUILD_DIR="$hand" UB_RUN_ID=1 UB_WORK="$ub" bash "$tree/tools/package-release-linux.sh"
     check 'and names the mirror' test "$(last_mirror)" = "$hand/"

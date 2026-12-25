@@ -1,0 +1,3 @@
+#include <winuser.h>
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "../src/13_sentinels_aegis_rim.manifest"

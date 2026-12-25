@@ -6,6 +6,8 @@
 #   tools/build.sh --clean           delete build/cmake/linux first
 #   tools/build.sh --test            also build and run the focused headless tests (no window, game, audio or network);
 #                                    TSR_TEST_IMAGES names the folder with the real boot images of the nine builds
+#   tools/build.sh [--test-timeout SECONDS] --only-tests TEST...
+#                                    build and run just these headless tests, without the program
 #   tools/build.sh --run [args...]   start the loader that was just built (arguments after --run go to it)
 #
 # Missing tools or libraries are listed; UbuntuBuild has them, and packaging/linux/ci-deps.sh prepares another Ubuntu
@@ -20,14 +22,16 @@ require_ub_run
 build_dir=$root/build/cmake/linux
 deps_dir=$root/build/deps/linux
 config=RelWithDebInfo
-clean=0 test=0 run=0
-loader_args=()
+clean=0 test=0 run=0 test_timeout=300
+loader_args=() only_tests=()
 while (($#)); do
     case $1 in
         --clean) clean=1 ;;
         --test) test=1 ;;
+        --test-timeout) test_timeout=${2:-}; (($# < 2)) || shift ;;
+        --only-tests) shift; only_tests=("$@"); (($#)) || { echo '--only-tests needs the name of a test' >&2; exit 2; }; break ;;
         --run) run=1; shift; loader_args=("$@"); break ;;
-        -h|--help) sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -40,6 +44,8 @@ linux_tests=(
     tsr-module-history-tests
     tsr-isa-tests
     tsr-savedata-tests
+    tsr-save-image-tests
+    tsr-save-thumbnail-tests
     tsr-game-profile-tests
     tsr-build-parity-tests
     tsr-platform-parity-tests
@@ -63,6 +69,11 @@ linux_tests=(
 
 step() { printf '\n==> %s\n' "$*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
+
+[[ $test_timeout =~ ^[1-9][0-9]*$ ]] || { echo '--test-timeout needs a number of seconds' >&2; exit 2; }
+for name in "${only_tests[@]}"; do
+    [[ " ${linux_tests[*]} " == *" $name "* ]] || { echo "Unknown Linux test: $name" >&2; exit 2; }
+done
 
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || die 'This script builds for Linux x86_64 only (Windows: tools\build.ps1).'
 
@@ -132,6 +143,30 @@ if ! grep -qs "CMAKE_BUILD_TYPE:STRING=$config" "$build_dir/CMakeCache.txt" || [
     step 'Configuring'
     cmake -S "$root" -B "$build_dir" -G Ninja -DCMAKE_BUILD_TYPE=$config \
         -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_PREFIX_PATH="$deps_dir/ffmpeg"
+fi
+if ((${#only_tests[@]})); then
+    step "Building ${#only_tests[@]} test program(s)"
+    ninja -C "$build_dir" -k 0 "${only_tests[@]}" || true
+    failed=0
+    for name in "${only_tests[@]}"; do
+        step "Test $name"
+        began=$SECONDS code=0 why=
+        # tools\test.ps1 reads the TEST-RESULT lines. An older program never stands in for one that did not build.
+        if ! ninja -C "$build_dir" "$name" >/dev/null 2>&1; then
+            why='it did not build; no older program was run'
+        else
+            (cd "$build_dir/bin" && exec timeout -k 10 "$test_timeout" "./$name") || code=$?
+            case $code in
+                0) ;;
+                124 | 137) why="timed out after $test_timeout s" ;;
+                *) why="exit code $code" ;;
+            esac
+        fi
+        echo "TEST-RESULT $name $([[ -z $why ]] && echo PASS || echo FAIL) $((SECONDS - began)) $why"
+        [[ -z $why ]] || failed=$((failed + 1))
+    done
+    ((failed == 0)) || exit 1
+    exit 0
 fi
 step 'Building'
 targets=(tsr_game)

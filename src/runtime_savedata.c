@@ -109,11 +109,13 @@ static int read_param(const char *meta, Param *p) {
 }
 #ifdef _WIN32
 static void remove_tree(const char *path) { compat_remove_tree(path); }
+static int replace_file(const char *from, const char *to) { return compat_replace_file(from,to); }
 #else
 static int remove_entry(const char *path, const struct stat *st, int flag, struct FTW *ftw) {
     (void)st; (void)flag; (void)ftw; return remove(path);
 }
 static void remove_tree(const char *path) { nftw(path,remove_entry,16,FTW_DEPTH|FTW_PHYS); }
+static int replace_file(const char *from, const char *to) { return rename(from,to); }
 #endif
 
 /* A save's param (title, subtitle, date) for the save dialog; 0 when it exists. */
@@ -275,17 +277,26 @@ bad:
 static ABI int32_t save_set_param(const MountPoint *point, uint32_t type, const void *buffer, uint64_t size) {
     return traced("sceSaveDataSetParam",point_name(point),set_param(point,type,buffer,size));
 }
+/* The file at path changes only once the new contents are complete. */
+static int write_whole_file(const char *path, const void *data, size_t size) {
+    char temp[720]; snprintf(temp,sizeof(temp),"%s.tmp",path);
+    FILE *f=fopen(temp,"wb");
+    if (!f) return -1;
+    int failed=fwrite(data,1,size,f)!=size || fflush(f);
+    failed|=fclose(f);
+    if (!failed) failed=replace_file(temp,path);
+    if (failed) remove(temp);
+    return failed ? -1 : 0;
+}
 static int32_t icon_save(const MountPoint *point, const Icon *icon) {
     if (!initialized) return ERR_NOT_INITIALIZED;
-    if (!icon || !icon->buffer) return ERR_PARAMETER;
+    if (!icon || !icon->buffer || !icon->data_size || icon->data_size>icon->buffer_size) return ERR_PARAMETER;
     pthread_mutex_lock(&lock);
     int slot=slot_of(point);
     int32_t r=slot>=0 && slots[slot].read_only ? ERR_NO_PERMISSION : ERR_NOT_MOUNTED;
     if (slot>=0 && !slots[slot].read_only) {
         char path[700]; snprintf(path,sizeof(path),"%s/icon0.png",slots[slot].meta);
-        FILE *f=fopen(path,"wb");
-        r=f && fwrite(icon->buffer,1,icon->data_size,f)==icon->data_size ? 0 : ERR_INTERNAL;
-        if (f) fclose(f);
+        r=write_whole_file(path,icon->buffer,icon->data_size) ? ERR_INTERNAL : 0;
     }
     pthread_mutex_unlock(&lock);
     return r;

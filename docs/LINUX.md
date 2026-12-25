@@ -45,10 +45,12 @@ pins change.
 | Command | Result |
 | --- | --- |
 | `tools/build.sh` | fetches `gpu/deps.txt`, builds FFmpeg once, builds `build/cmake/linux/bin/13_sentinels_aegis_rim` |
-| `tools/build.sh --test` | also builds and runs the 23 headless Linux tests (`TSR_TEST_IMAGES`: the real boot images of the nine builds) |
+| `tools/build.sh --test` | also builds and runs the 25 headless Linux tests (`TSR_TEST_IMAGES`: the real boot images of the nine builds) |
+| `tools/test-linux.sh TEST...` | brings a Linux mirror of the checkout up to date and builds and runs only those tests there |
 | `tools/package-linux.sh` | `dist/13SentinelsAegisRimPC-v<version>-x86_64.AppImage` and `.sha256`; debug symbols in `dist/<name>-symbols/` |
 | `tools/package-linux.sh --self-test` | runs every release check on fixtures that must pass and fixtures that must fail |
 | `tools\package-release.ps1` (Windows) | the Windows ZIP and this AppImage in one run (below) |
+| `tools\test.ps1 -Issue 7` (Windows) | the tests of that GitHub issue, on Windows and through `tools/test-linux.sh` in `UbuntuBuild` (below) |
 | `tools\test.ps1 -Group UbuntuBuild` (Windows) | tests these scripts on temporary copies with stand-in commands: no build, download, package or WSL |
 
 ### UbuntuBuild
@@ -56,12 +58,13 @@ pins change.
 `UbuntuBuild` is an Ubuntu 20.04 WSL2 distribution shared by several projects, provisioned once by its own repository and
 checked by its `ub-doctor`. It is optional. Where `/opt/ubuntu-build/bin/ub-run` exists, the build and packaging scripts
 start themselves again through `ub-run --project 13s`, which gives each run a lock, a worker limit and a private
-`TMPDIR`; `tools/build.sh` and `tools/build-ffmpeg-linux.sh` use its configuration `dev`, the packaging and release
+`TMPDIR`; `tools/build.sh`, `tools/build-ffmpeg-linux.sh` and `tools/test-linux.sh` use its configuration `dev`, the packaging and release
 scripts `release`. Arguments, environment and exit codes pass through. Nothing is installed there: `ci-deps.sh` ends
 without changes, and the scripts refuse to build in a distribution of that name that has no `ub-run`.
 
 `tools/build.sh` and `tools/package-linux.sh` work in the checkout they are run from. The release run mirrors the
-sources into `TSR_WSL_BUILD_DIR`, else `$UB_WORK` (`/var/lib/ubuntu-build/work/13s/release`), else
+sources into `TSR_WSL_BUILD_DIR`, else `$UB_WORK` (`/var/lib/ubuntu-build/work/13s/release`; `tools/test-linux.sh` has
+its own, `.../13s/dev`), else
 `~/.cache/13-sentinels-aegis-rim-pc-build`. A folder named in `TSR_WSL_BUILD_DIR` must be new, empty or an earlier
 mirror, because everything else in it is deleted.
 
@@ -76,6 +79,23 @@ that is missing, damaged or read-only never stops a build.
 A file is used only after its SHA-256 matched, wherever it comes from, and is written under a temporary name and then
 renamed, so an interrupted or simultaneous run leaves no partial file behind that name. Without `UB_DL_CACHE` the
 downloads are kept under `build/`.
+
+### Tests of one issue
+
+`tools\test.ps1 -Issue 7` builds and runs only the test programs listed for that issue in `tools\test.ps1` (`$issues`),
+on Windows and in `UbuntuBuild`; `-Issue 3,7` takes several, `-Platform Windows|Linux|All` limits the platforms and
+`-List` only names the programs. The game is not built. The last line on the terminal is the path of the run's
+`validation.log`, which alone holds everything needed to look into a failure (below). Exit codes: 0 every test passed on
+every platform asked for, 1 a test or its build failed, 3 a platform could not be tested (for example without
+`UbuntuBuild`).
+
+### Test runs and their logs
+
+Every `tools\test.ps1` run except `-List` has a folder `build\logs\validation\run_NNN` with `validation.log`, `summary.txt`,
+`summary.json` and `suites\`; `latest\` holds copies of the first three. Personal paths, names and credentials are taken
+out of these files, so `validation.log` can be shared. `-Verbose` shows the full output instead of the progress area. The
+ETA comes from the times of earlier successful runs in `build\test-history\timings.json`. `tools\test.ps1 -Group
+TestRunner` tests the runner itself, without building anything.
 
 ### Another Ubuntu 20.04
 
@@ -202,7 +222,7 @@ Windows only, by technical necessity, and not offered on Linux:
 Done on Ubuntu 20.04 (a WSL2 distribution prepared by `ci-deps.sh`; a full build in `UbuntuBuild` is still to be done),
 headless:
 
-- configure and full build of the game and all 23 Linux test targets with Clang 20, no compiler warnings in the game;
+- configure and full build of the game and the 23 Linux test targets of 0.1.0 with Clang 20, no compiler warnings in the game;
 - `tools/build.sh --test` with the real boot images of the nine builds: runtime, CPU, saves, packages, build parity,
   platform parity, launcher, Bug Report, updater (including the AppImage replacement and rollback), Skip Intro, Exit Game,
   Xbox prompts, Ajm, frame pacing, command snapshots, renderer selection, OpenGL backend and render resolution tests;

@@ -28,6 +28,9 @@ struct PreparedDraw;
 
 namespace VideoCore {
 
+struct CaptureRequest;
+struct CapturedImage;
+
 class RasterizerBackend {
 public:
     virtual ~RasterizerBackend() = default;
@@ -74,6 +77,8 @@ public:
     virtual void WaitDeferredSignals() = 0;
     virtual void SignalAfterHostCopies(std::function<void()> signal) = 0;
     virtual void ProcessDownloadImages() = 0;
+    /// GPU thread: reads the newest rendered image that can serve the request, waiting for the GPU.
+    virtual bool CaptureImage(const CaptureRequest& request, CapturedImage& image) = 0;
 
     virtual void MapMemory(VAddr addr, u64 size) = 0;
     virtual void RegisterMemory(VAddr addr, u64 size) = 0;

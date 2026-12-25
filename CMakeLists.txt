@@ -112,7 +112,7 @@ else()
 endif()
 
 set(TSR_HOOK_SOURCES src/guest_hook.c src/code_signature.c src/skip_intro.c src/exit_game.c src/exit_game_assets.c
-    src/exit_game_data.c)
+    src/exit_game_data.c src/capture_readback.c)
 # The Exit Game title labels are assembled into exit_game_data.c (.incbin): rebuild it when they change.
 set(TSR_EXIT_GAME_LABELS ${CMAKE_SOURCE_DIR}/assets/exit_game/title-labels.bin)
 set_source_files_properties(src/exit_game_data.c PROPERTIES
@@ -188,9 +188,14 @@ if (WIN32)
     tsr_add_test(tsr-log-tests tests/log_tests.c src/runtime_log.c src/runtime_session_log.c)
     set(TSR_TEST_SYSTEM_LIBS bcrypt -pthread)
     set(TSR_TEST_COMPAT_SOURCES src/compat_win.c)
+    # The game's manifest, for a test whose host paths are not ASCII.
+    add_library(tsr_test_utf8_paths OBJECT EXCLUDE_FROM_ALL tests/utf8_paths.rc)
+    target_include_directories(tsr_test_utf8_paths PRIVATE tests)
+    set(TSR_TEST_UTF8_PATHS $<TARGET_OBJECTS:tsr_test_utf8_paths>)
 else()
     set(TSR_TEST_SYSTEM_LIBS Threads::Threads ${CMAKE_DL_LIBS} m)
     set(TSR_TEST_COMPAT_SOURCES)
+    set(TSR_TEST_UTF8_PATHS)
 endif()
 # Linux guest thread stacks come from the guest memory layer (below 1 TiB).
 set(TSR_TEST_STACK_SOURCES $<$<NOT:$<BOOL:${WIN32}>>:src/runtime_memory.c>)
@@ -207,6 +212,20 @@ target_link_libraries(tsr-runtime-tests PRIVATE ${TSR_TEST_SYSTEM_LIBS})
 tsr_add_test(tsr-savedata-tests tests/savedata_tests.c src/runtime_file.c ${TSR_TEST_COMPAT_SOURCES})
 target_compile_definitions(tsr-savedata-tests PRIVATE TSR_SAVEDATA_TEST_ROOT="${CMAKE_BINARY_DIR}/savedata-tests")
 target_link_libraries(tsr-savedata-tests PRIVATE ${TSR_TEST_SYSTEM_LIBS})
+find_package(PNG REQUIRED)
+find_package(fmt REQUIRED)
+tsr_add_test(tsr-save-image-tests tests/save_image_tests.c tests/png_bridge.cpp gpu/shim/tsr_png.cpp src/runtime_file.c
+    ${TSR_TEST_COMPAT_SOURCES} ${TSR_TEST_UTF8_PATHS})
+target_compile_definitions(tsr-save-image-tests PRIVATE TSR_SAVE_IMAGE_TEST_ROOT="${CMAKE_BINARY_DIR}/save-image-tests")
+target_link_libraries(tsr-save-image-tests PRIVATE PNG::PNG ${TSR_TEST_SYSTEM_LIBS})
+# The capture readback up to the renderer: tiler, request matching and hook, with the game's own detiler as the reader.
+tsr_add_test(tsr-save-thumbnail-tests tests/save_thumbnail_tests.cpp ${TSR_HOOK_SOURCES} launcher/resolution.c
+    gpu/shadps4/video_core/surface_capture.cpp gpu/shadps4/video_core/renderer_opengl/gl_detile.cpp
+    gpu/shadps4/video_core/amdgpu/tiling.cpp gpu/shim/common/assert.cpp)
+set_target_properties(tsr-save-thumbnail-tests PROPERTIES CXX_STANDARD 23)
+target_include_directories(tsr-save-thumbnail-tests PRIVATE launcher gpu/shadps4)
+target_compile_definitions(tsr-save-thumbnail-tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(tsr-save-thumbnail-tests PRIVATE fmt::fmt magic_enum)
 tsr_add_test(tsr-ajm-tests tests/ajm_tests.c)
 target_link_libraries(tsr-ajm-tests PRIVATE tsr_atrac9 -pthread)
 tsr_add_test(tsr-graphics-tests tests/graphics_tests.cpp)

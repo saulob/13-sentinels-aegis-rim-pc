@@ -199,6 +199,20 @@ void ImageInfo::UpdateSize() {
     }
 }
 
+CaptureSurface ImageInfo::AsCaptureSurface() const {
+    return {
+        .address = guest_address,
+        .guest_size = guest_size,
+        .tiling = {tile_mode, array_mode, num_bits, num_samples, alt_tile, bank_swizzle},
+        .width = size.width,
+        .height = size.height,
+        .pitch = pitch,
+        .tiled_height = mips_layout[0].height,
+        .plain_color = props.is_tiled && !props.is_depth && !props.is_block && !props.is_volume &&
+                       num_samples == 1 && size.depth == 1 && resources.layers == 1,
+    };
+}
+
 s32 ImageInfo::MipOf(const ImageInfo& info) const {
     if (!IsCompatible(info)) {
         return -1;

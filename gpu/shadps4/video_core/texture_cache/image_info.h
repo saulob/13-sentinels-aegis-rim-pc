@@ -7,6 +7,7 @@
 #include "video_core/amdgpu/cb_db_extent.h"
 #include "video_core/amdgpu/tiling.h"
 #include "video_core/renderer_vulkan/vk_common.h"
+#include "video_core/surface_capture.h"
 #include "video_core/texture_cache/types.h"
 
 namespace AmdGpu {
@@ -57,6 +58,8 @@ struct ImageInfo {
 
     bool IsCompatible(const ImageInfo& info) const;
     void UpdateSize();
+
+    CaptureSurface AsCaptureSurface() const;
 
     struct {
         VAddr cmask_addr;

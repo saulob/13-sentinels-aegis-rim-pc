@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "capture_readback.h"
 #include "controller_prompts.h"
 #include "cpk_patch.h"
 #include "exit_game.h"
@@ -338,6 +339,9 @@ void TestRealImages() {
         ranges.push_back({"Exit Game confirm", {exit.confirm_dispatch, exit.confirm_dispatch + 6}});
         ranges.push_back({"Exit Game layout", {exit.layout_bind, exit.layout_bind + 7}});
         ranges.push_back({"Exit Game texture", {exit.texture_copy, exit.texture_copy + 5}});
+        uint32_t capture = 0;
+        CHECK(capture_readback_locate(image.bytes.data(), image.size, code.c_str(), &capture, nullptr, 0) == CAPTURE_READBACK_FOUND);
+        ranges.push_back({"Capture readback", {capture, capture + 6}});
         for (const TsrResolutionSite& site : build.resolution_sites) {
             ranges.push_back({"Render resolution", {site.offset, site.offset + site.opcode_length + 4}});
         }
@@ -374,7 +378,7 @@ void TestRealImages() {
     }
     current = "";
     if (verified == SupportedBuilds().size()) {
-        std::printf("real boot images: every build's Skip Intro, Exit Game, render size and LZCNT sites located, no overlap\n");
+        std::printf("real boot images: every build's Skip Intro, Exit Game, capture readback, render size and LZCNT sites located, no overlap\n");
     }
 }
 

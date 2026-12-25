@@ -35,6 +35,13 @@ unsigned tsrgpu_symbol_count(void);
 /* Queues the shutdown a closed window performs (clean-exit mark, log finalize, process exit). Callable from any thread;
  * 1 for the first request, 0 with no window or once already requested. */
 int tsrgpu_request_close(void);
+/* A tiled 2D color surface the game's CPU code is about to read; tile_mode is the PS4 tile mode index, pitch in pixels. */
+typedef struct {
+    uintptr_t address;
+    uint32_t tile_mode, width, height, pitch, bits_per_pixel;
+} TsrGpuSurface;
+/* Writes the surface's rendered pixels to its guest memory, waiting for the GPU. Any thread but the GPU's; 1 when done. */
+int tsrgpu_read_back_surface(const TsrGpuSurface *surface);
 /* Keyboard text entry and list selection drawn by the video core; begin returns 0 without a window.
  * text poll: 0 typing, 1 confirmed, 2 cancelled. choice poll: -1 open, -2 cancelled, else the index. */
 int tsrgpu_text_input_begin(const char *initial_utf8, const char *prompt_utf8);

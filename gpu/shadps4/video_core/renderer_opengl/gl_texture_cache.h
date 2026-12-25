@@ -68,6 +68,8 @@ public:
     Image* FindDisplayBuffer(const Libraries::VideoOut::BufferAttributeGroup& group, VAddr address);
     /// An image already at this address, whatever its format.
     Image* FindAt(VAddr address, u64 size);
+    /// The last used rendered image that can serve the capture.
+    Image* FindCaptureSource(const VideoCore::CaptureRequest& request);
 
     /// `image` must be bound to `unit`.
     void ApplyView(Image& image, GLuint unit, const SampledView& view);

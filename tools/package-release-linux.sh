@@ -29,14 +29,6 @@ done
 
 step() { printf '\n==> %s\n' "$*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
-# Compares the folders themselves: one drive can be mounted under two names.
-is_in() { # path folder
-    local path=$1
-    until [[ ${path:-/} -ef $2 ]]; do
-        [[ $path == /* ]] || return 1
-        path=${path%/*}
-    done
-}
 
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || die 'This needs Linux x86_64 (WSL2 on a 64-bit PC).'
 command -v rsync >/dev/null || die 'rsync is missing. UbuntuBuild is provisioned once for all projects (ub-doctor checks it); on another Ubuntu 20.04 machine run packaging/linux/ci-deps.sh.'
@@ -48,26 +40,8 @@ max_glibc=$(sed -n 's/^max_glibc=//p' "$source/tools/package-linux.sh")
 [[ $(printf '%s\n' "$host_glibc" "$max_glibc" | sort -V | tail -1) == "$max_glibc" ]] ||
     die "This system has glibc $host_glibc; the AppImage is built on Ubuntu 20.04 (glibc $max_glibc): UbuntuBuild, or a system prepared by packaging/linux/ci-deps.sh."
 
-mirror=$(realpath -m -- "${TSR_WSL_BUILD_DIR:-${UB_WORK:-${XDG_CACHE_HOME:-$HOME/.cache}/13-sentinels-aegis-rim-pc-build}}")
-home=$(realpath -m -- "$HOME")
-if is_in "$mirror" "$source" || is_in "$source" "$mirror" || is_in "$home" "$mirror" ||
-   [[ $mirror/ == */.git/* ]]; then
-    die "$mirror cannot be the build folder: it is, holds or lies in the checkout, the home folder or a Git repository's data."
-fi
-# rsync --delete empties it of everything else, so a folder named by hand must be new, empty or an earlier mirror.
-if [[ -n ${TSR_WSL_BUILD_DIR:-} && -d $mirror && -n $(ls -A -- "$mirror") ]]; then
-    [[ ! -e $mirror/.git ]] && grep -qs '^project(thirteen_sentinels_aegis_rim_pc ' "$mirror/CMakeLists.txt" ||
-        die "$mirror holds other files; name an empty folder in TSR_WSL_BUILD_DIR."
-fi
-mkdir -p "$mirror"
-
-step "Mirroring the sources into $mirror"
-# Content, not timestamps, decides what is copied: a restored older file must still rebuild.
-rsync -rl --checksum --no-times --delete --chmod=D755,F644 \
-    --exclude '/.git' --exclude '/game' --exclude '/user' --exclude '/cache' --exclude '/logs' --exclude '/build' \
-    --exclude '/dist' --exclude '/out' --exclude '/.venv' --exclude '__pycache__' \
-    --exclude '/.ub-lastuse' "$source/" "$mirror/"
-chmod +x "$mirror"/tools/*.sh "$mirror"/packaging/linux/*.sh "$mirror"/packaging/linux/AppRun
+step 'Mirroring the sources'
+mirror_checkout "$source"
 
 cd "$mirror"
 ((clean)) && rm -rf build/cmake/linux

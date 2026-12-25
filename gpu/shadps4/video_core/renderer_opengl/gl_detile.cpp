@@ -278,6 +278,16 @@ bool SurfaceTiler::UsesMicroTileCopies() const {
            height % MicroTileHeight == 0;
 }
 
+std::array<u32, 64> SurfaceTiler::MicroTileOffsets() const {
+    std::array<u32, 64> offsets;
+    for (u32 y = 0; y < MicroTileHeight; ++y) {
+        for (u32 x = 0; x < MicroTileWidth; ++x) {
+            offsets[y * MicroTileWidth + x] = PixelIndex(x, y, 0) * (num_bits / 8);
+        }
+    }
+    return offsets;
+}
+
 void SurfaceTiler::Detile(const u8* tiled, size_t tiled_size, u8* linear, u32 slices) const {
     const u32 element_bytes = num_bits / 8;
     const size_t row_bytes = size_t(pitch) * element_bytes;
@@ -297,12 +307,7 @@ void SurfaceTiler::Detile(const u8* tiled, size_t tiled_size, u8* linear, u32 sl
         }
         return;
     }
-    std::array<u32, 64> element_offsets;
-    for (u32 y = 0; y < MicroTileHeight; ++y) {
-        for (u32 x = 0; x < MicroTileWidth; ++x) {
-            element_offsets[y * MicroTileWidth + x] = PixelIndex(x, y, 0) * element_bytes;
-        }
-    }
+    const auto element_offsets = MicroTileOffsets();
     for (u32 slice = 0; slice < slices; ++slice) {
         u8* out = linear + slice_bytes * slice;
         for (u32 tile_y = 0; tile_y < height; tile_y += MicroTileHeight) {
@@ -316,6 +321,38 @@ void SurfaceTiler::Detile(const u8* tiled, size_t tiled_size, u8* linear, u32 sl
                     const size_t row = i / MicroTileWidth, column = i % MicroTileWidth;
                     std::memcpy(tile_out + row * row_bytes + column * element_bytes,
                                 tiled + base + element_offsets[i], element_bytes);
+                }
+            }
+        }
+    }
+}
+
+void SurfaceTiler::Tile(const u8* linear, u32 linear_pitch, u32 width, u32 rows, u8* tiled,
+                        size_t tiled_size) const {
+    const size_t element_bytes = num_bits / 8;
+    const size_t row_bytes = size_t(linear_pitch) * element_bytes;
+    const auto put = [&](u32 x, u32 y, size_t address) {
+        if (address + element_bytes <= tiled_size) {
+            std::memcpy(tiled + address, linear + y * row_bytes + x * element_bytes, element_bytes);
+        }
+    };
+    if (!UsesMicroTileCopies()) {
+        for (u32 y = 0; y < rows; ++y) {
+            for (u32 x = 0; x < width; ++x) {
+                put(x, y, Address(x, y, 0));
+            }
+        }
+        return;
+    }
+    const auto element_offsets = MicroTileOffsets();
+    for (u32 tile_y = 0; tile_y < rows; tile_y += MicroTileHeight) {
+        const u32 tile_rows = std::min(MicroTileHeight, rows - tile_y);
+        for (u32 tile_x = 0; tile_x < width; tile_x += MicroTileWidth) {
+            const u32 tile_columns = std::min(MicroTileWidth, width - tile_x);
+            const size_t base = Address(tile_x, tile_y, 0);
+            for (u32 y = 0; y < tile_rows; ++y) {
+                for (u32 x = 0; x < tile_columns; ++x) {
+                    put(tile_x + x, tile_y + y, base + element_offsets[y * MicroTileWidth + x]);
                 }
             }
         }

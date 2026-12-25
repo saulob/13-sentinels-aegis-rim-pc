@@ -38,6 +38,7 @@
     X(glPolygonMode, PolygonMode)                                                                  \
     X(glPolygonOffset, PolygonOffset)                                                              \
     X(glReadBuffer, ReadBuffer)                                                                    \
+    X(glReadPixels, ReadPixels)                                                                    \
     X(glScissor, Scissor)                                                                          \
     X(glTexImage1D, TexImage1D)                                                                    \
     X(glTexImage2D, TexImage2D)                                                                    \

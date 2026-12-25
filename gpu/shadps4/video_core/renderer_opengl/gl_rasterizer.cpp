@@ -340,6 +340,33 @@ void Rasterizer::Resolve() {
     gl::BlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 }
 
+bool Rasterizer::CaptureImage(const VideoCore::CaptureRequest& request,
+                              VideoCore::CapturedImage& captured) {
+    Image* image = texture_cache.FindCaptureSource(request);
+    if (!image) {
+        return false;
+    }
+    const auto internal_format = image->format->internal_format;
+    if (internal_format != GL_RGBA8 && internal_format != GL_SRGB8_ALPHA8) {
+        ReportFirst("capture format", "capture: this color format is not read back");
+        return false;
+    }
+    captured.surface = image->info.AsCaptureSurface();
+    captured.linear_pitch = captured.surface.width;
+    captured.texels.resize(size_t(captured.surface.width) * captured.surface.height * 4);
+    state.BindReadFramebuffer(resolve_framebuffers[0]);
+    gl::FramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                             image->handle, 0);
+    gl::PixelStorei(GL_PACK_ALIGNMENT, 1);
+    gl::ReadPixels(0, 0, GLsizei(captured.surface.width), GLsizei(captured.surface.height), GL_RGBA,
+                   GL_UNSIGNED_BYTE, captured.texels.data());
+    if (StoresBlueFirst(*image->format)) {
+        ConvertTexels(TexelConversion::SwapRedBlue8888, captured.texels.data(),
+                      captured.texels.size());
+    }
+    return true;
+}
+
 GLuint Rasterizer::FramebufferFor(const AttachedTargets& targets) {
     u64 key = targets.depth ? targets.depth->handle : 0;
     for (const Image* image : targets.color) {

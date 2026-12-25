@@ -123,6 +123,8 @@ public:
     bool OnWriteFault(VAddr addr, bool assume_locks);
     bool ReadMemory(VAddr addr, u64 size, bool assume_locks = false);
     void ProcessDownloadImages() override;
+    bool CaptureImage(const VideoCore::CaptureRequest& request,
+                      VideoCore::CapturedImage& image) override;
     bool IsMapped(VAddr addr, u64 size);
     void MapMemory(VAddr addr, u64 size) override;
     void RegisterMemory(VAddr addr, u64 size) override;

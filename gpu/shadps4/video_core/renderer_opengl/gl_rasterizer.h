@@ -72,6 +72,8 @@ public:
         signal();
     }
     void ProcessDownloadImages() override {}
+    bool CaptureImage(const VideoCore::CaptureRequest& request,
+                      VideoCore::CapturedImage& image) override;
 
     void MapMemory(VAddr, u64) override {}
     void RegisterMemory(VAddr, u64) override {}

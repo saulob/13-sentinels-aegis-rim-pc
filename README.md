@@ -106,7 +106,7 @@ has: English, French, German, Italian and Spanish (USA, Europe), Japanese (Japan
 (Asia). It is kept as chosen: a language a region lacks shows that region's default and the choice stays. Voice Language
 is shown for information only: every build has the Japanese voices; USA and Europe 1.01 and 1.02 and Japan 1.04 ship the
 English ones too, and the game's own Audio Language option picks between them. Saves are kept per region (title ID);
-trophies are one shared list. The Japanese and Asian games can carry over a prologue demo save found in the user folder. **Skip Intro** answers the startup logo scene's button poll, the
+trophies are one shared list. A save made while thumbnails were recorded black ([#7](https://github.com/saulob/13-sentinels-aegis-rim-pc/issues/7)) keeps its black picture until you save over that slot. The Japanese and Asian games can carry over a prologue demo save found in the user folder. **Skip Intro** answers the startup logo scene's button poll, the
 game's own skip. **Controller icons** Xbox repaints the button atlas and the icons on the built-in manual's pages in the
 installed archives, reversibly (`scripts/prompts/README.md`).
 
@@ -131,6 +131,7 @@ Windows 10 1903+ with [MSYS2](https://www.msys2.org/) CLANG64:
 .\tools\setup.ps1              # checks the toolchain and lists missing packages
 .\tools\build.ps1              # fetches the pinned dependencies (gpu\deps.txt) and builds
 .\tools\test.ps1               # focused headless tests
+.\tools\test.ps1 -Issue 7      # only the tests of a GitHub issue, on Windows and Linux (WSL2)
 ```
 
 The output is `build\cmake\clang64\bin\13_sentinels_aegis_rim.exe` (launcher and game in one program) and the update

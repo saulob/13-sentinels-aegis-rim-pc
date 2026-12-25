@@ -483,6 +483,22 @@ Image* TextureCache::FindAt(VAddr address, u64 size) {
     return nullptr;
 }
 
+Image* TextureCache::FindCaptureSource(const VideoCore::CaptureRequest& request) {
+    const auto it = images.find(request.address);
+    if (it == images.end()) {
+        return nullptr;
+    }
+    Image* newest = nullptr;
+    for (auto& image : it->second) {
+        if (image->gpu_written && image->target == GL_TEXTURE_2D &&
+            VideoCore::CanServeCapture(request, image->info.AsCaptureSurface()) &&
+            (!newest || newest->last_used_frame < image->last_used_frame)) {
+            newest = image.get();
+        }
+    }
+    return newest;
+}
+
 void TextureCache::QueueUnmap(VAddr address, u64 size) {
     std::scoped_lock lock{unmap_mutex};
     pending_unmaps.emplace_back(address, size);

@@ -122,6 +122,8 @@ public:
 
     /// Schedules a copy of pending images for download back to CPU memory.
     void ProcessDownloadImages();
+    /// See RasterizerBackend::CaptureImage.
+    bool CaptureImage(const CaptureRequest& request, CapturedImage& captured);
     bool ResolveReadbacks(VAddr address, u64 size, bool assume_locks = true,
                           ReadbackSource source = ReadbackSource::Unknown);
     void CancelReadbacks(VAddr address, u64 size);

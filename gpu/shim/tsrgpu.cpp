@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -33,7 +34,9 @@
 #include "core/memory.h"
 #include "core/signals.h"
 #include "sdl_window.h"
+#include "video_core/amdgpu/liverpool.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
+#include "video_core/surface_capture.h"
 
 extern "C" {
 // runtime_memory.c
@@ -62,6 +65,7 @@ void tsr_startup_phase(const char* phase);
 }
 
 Frontend::WindowSDL* g_window = nullptr;
+extern std::unique_ptr<AmdGpu::Liverpool> liverpool;
 
 namespace Libraries::GnmDriver { void RegisterLib(Core::Loader::SymbolsResolver* sym); }
 namespace Libraries::VideoOut { void RegisterLib(Core::Loader::SymbolsResolver* sym); }
@@ -355,6 +359,37 @@ extern "C" int tsrgpu_request_close(void) {
     if (!g_window || !g_window->RequestClose()) return 0;
     std::printf("Exit Game: host exit scheduled\n");
     return 1;
+}
+
+extern "C" int tsrgpu_read_back_surface(const TsrGpuSurface* surface) {
+    auto* const rasterizer = Core::Memory::Instance()->GetRasterizer();
+    if (!surface || !rasterizer || !liverpool) return 0;
+    const VideoCore::CaptureRequest request{surface->address, AmdGpu::TileMode(surface->tile_mode),
+                                            surface->width,   surface->height,
+                                            surface->pitch,   surface->bits_per_pixel};
+    // The game may submit without a pause from another thread, so the wait is bounded.
+    constexpr std::chrono::milliseconds MaxIdleWait{500};
+    if (!liverpool->WaitGpuIdleFor(MaxIdleWait)) {
+        std::puts("Capture readback: the GPU stayed busy; reading the image as it is");
+    }
+    VideoCore::CapturedImage captured;
+    bool found = false;
+    liverpool->SendCommand<true>([&] { found = rasterizer->CaptureImage(request, captured); });
+    const char* failure = nullptr;
+    if (!found) {
+        failure = "no rendered image with this layout";
+    } else if (const auto tiled = VideoCore::TileCapturedImage(captured); tiled.empty()) {
+        failure = "the image does not fit its guest memory";
+    } else if (!Core::Memory::Instance()->TryWriteBacking(reinterpret_cast<void*>(surface->address),
+                                                          tiled.data(), tiled.size())) {
+        failure = "guest memory is not writable";
+    }
+    std::printf("Capture readback: %ux%u, pitch %u, tile mode %u, %u bits: %s\n", surface->width,
+                surface->height, surface->pitch, surface->tile_mode, surface->bits_per_pixel,
+                failure                         ? failure
+                : VideoCore::IsBlack(captured) ? "done, the image is black"
+                                               : "done");
+    return failure ? 0 : 1;
 }
 
 extern "C" int tsrgpu_text_input_begin(const char* initial, const char* prompt) {

@@ -2840,6 +2840,12 @@ void Rasterizer::ProcessDownloadImages() {
     texture_cache.ProcessDownloadImages();
 }
 
+bool Rasterizer::CaptureImage(const VideoCore::CaptureRequest& request,
+                              VideoCore::CapturedImage& image) {
+    DrainDrawPipe();
+    return texture_cache.CaptureImage(request, image);
+}
+
 bool Rasterizer::IsMapped(VAddr addr, u64 size) {
     if (size == 0) {
         // There is no memory, so not mapped.

@@ -5,6 +5,7 @@
 
 #include <cstdlib>
 
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <coroutine>
@@ -109,6 +110,11 @@ public:
     void WaitGpuIdle() noexcept {
         std::unique_lock lk{submit_mutex};
         submit_cv.wait(lk, [this] { return num_submits == 0; });
+    }
+
+    bool WaitGpuIdleFor(std::chrono::milliseconds limit) {
+        std::unique_lock lk{submit_mutex};
+        return submit_cv.wait_for(lk, limit, [this] { return num_submits == 0; });
     }
 
     /// tsr: also the draw recording thread and the fences it deferred are done (see

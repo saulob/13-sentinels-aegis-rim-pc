@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include "common/types.h"
 #include "video_core/amdgpu/tiling.h"
@@ -29,10 +30,16 @@ public:
     /// Fills `linear` with `slices` tightly packed pitch x height images.
     void Detile(const u8* tiled, size_t tiled_size, u8* linear, u32 slices) const;
 
+    /// The inverse of Detile for the top left `width` x `rows` elements of the first slice; the
+    /// other tiled bytes are left as they are. `linear_pitch` is in elements.
+    void Tile(const u8* linear, u32 linear_pitch, u32 width, u32 rows, u8* tiled,
+              size_t tiled_size) const;
+
     [[nodiscard]] bool UsesMicroTileCopies() const;
 
 private:
     [[nodiscard]] u32 PixelIndex(u32 x, u32 y, u32 z) const;
+    [[nodiscard]] std::array<u32, 64> MicroTileOffsets() const;
     [[nodiscard]] u32 MicroTiledAddress(u32 x, u32 y, u32 slice) const;
     [[nodiscard]] u32 MacroTiledAddress(u32 x, u32 y, u32 slice) const;
     [[nodiscard]] u32 Pipe(u32 x, u32 y, u32 slice) const;

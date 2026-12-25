@@ -18,6 +18,7 @@
 #include <string_view>
 #include <vector>
 
+#include "capture_readback.h"
 #include "controller_prompts.h"
 #include "exit_game.h"
 #include "game_files.h"
@@ -119,7 +120,10 @@ void RealImageLines(const GameBuild& build, std::vector<std::string>& out) {
     std::string exit_line = "image.exit_game";
     for (uint32_t read : exit.flag_reads) exit_line += " " + Hex(read);
     exit_line += " confirm=" + Hex(exit.confirm_dispatch) + " layout=" + Hex(exit.layout_bind) + " texture=" + Hex(exit.texture_copy);
+    uint32_t capture = 0;
     char error[256] = "";
+    const CaptureReadbackLocate capture_status = capture_readback_locate(image.bytes.data(), image.size, code.c_str(), &capture, error, sizeof(error));
+    CHECK(capture_status == CAPTURE_READBACK_FOUND);
     std::vector<uint8_t> scratch = image.bytes;
     const int resolution = tsr_apply_resolution(scratch.data(), image.size, build.resolution_sites.data(), build.resolution_sites.size(),
                                                 &tsr_resolutions[TSR_RESOLUTION_COUNT - 1], error, sizeof(error));
@@ -136,6 +140,7 @@ void RealImageLines(const GameBuild& build, std::vector<std::string>& out) {
     out.push_back("image.identity size=" + Hex(image.size) + " entry=" + Hex(image.entry));
     out.push_back("image.skip_intro " + Hex(intro));
     out.push_back(exit_line);
+    out.push_back("image.capture_readback " + Hex(capture));
     out.push_back("image.patched_sha256 " + Sha256(scratch.data(), image.size) + " (4K render size and LZCNT rewrite applied)");
 }
 
@@ -189,8 +194,11 @@ std::vector<std::string> FeatureContract() {
         const bool skip_intro = skip_intro_locate(blank.data(), blank.size(), CodeBuildKey(build).c_str(), &site) == SKIP_INTRO_MISMATCH;
         const bool exit_game = exit_game_locate(blank.data(), blank.size(), CodeBuildKey(build).c_str(), nullptr, nullptr) ==
                                EXIT_GAME_SITE_MISMATCH;
-        CHECK(skip_intro && exit_game);
-        out.push_back(std::string("  skip_intro ") + (skip_intro ? "known" : "MISSING") + " exit_game " + (exit_game ? "known" : "MISSING"));
+        const bool capture = capture_readback_locate(blank.data(), blank.size(), CodeBuildKey(build).c_str(), &site, nullptr, 0) ==
+                             CAPTURE_READBACK_MISMATCH;
+        CHECK(skip_intro && exit_game && capture);
+        out.push_back(std::string("  skip_intro ") + (skip_intro ? "known" : "MISSING") + " exit_game " + (exit_game ? "known" : "MISSING") +
+                      " capture_readback " + (capture ? "known" : "MISSING"));
         const LzcntBuild* lzcnt = nullptr;
         for (const LzcntBuild& known : lzcnt_builds) {
             if (CodeBuildKey(build) == known.build) lzcnt = &known;
@@ -309,6 +317,7 @@ void TestNoLinuxStubs() {
 void TestSharedPatches() {
     current = "shared patches";
     const char* shared[] = {"src/skip_intro.c", "src/exit_game.c", "src/exit_game_assets.c", "src/guest_hook.c", "src/code_signature.c",
+                            "src/capture_readback.c", "gpu/shadps4/video_core/surface_capture.cpp",
                             "src/lzcnt_compat.c", "src/isa_emulate.c", "launcher/game_profile.cpp", "launcher/controller_prompts.cpp",
                             "launcher/cpk_patch.cpp", "launcher/resolution.c", "launcher/language_support.cpp",
                             "gpu/shadps4/video_core/amdgpu/command_snapshot.h", "src/runtime_tsr.c", "src/runtime_ajm.c"};
@@ -359,6 +368,12 @@ void TestSameTests() {
         const bool listed = std::binary_search(windows.begin(), windows.end(), name);
         if (!listed) std::printf("  %s runs on Linux only\n", name.c_str());
         CHECK(listed && !windows_only.count(name));
+    }
+    const std::vector<std::string> issue_tests = ListedTargets(Source("tools/test.ps1"), "$issues = @(", "\n)\n");
+    CHECK(!issue_tests.empty());
+    for (const std::string& name : issue_tests) {
+        CHECK(std::binary_search(windows.begin(), windows.end(), name));
+        CHECK(std::binary_search(linux_tests.begin(), linux_tests.end(), name));
     }
     current = "";
 }

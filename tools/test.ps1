@@ -14,48 +14,72 @@
   The tests only read the installed game (game\prepared, build\image) and the user's save (user\savedata): the save
   test works on a copy in the build folder. TSR_TEST_PACKAGES names a folder with the real USA packages, which are only
   opened; TSR_TEST_INSTALL adds a full install into that folder.
+
+  -Issue runs only the test programs of the named GitHub issues, on Windows and in UbuntuBuild (WSL). The exit code is 0
+  when everything passed on both, 1 when a test failed and 3 when a platform could not run.
+
+  The terminal shows one progress area and a short result; its last line is the path of the run's validation.log, which
+  holds everything (build\logs\validation\run_NNN).
 .PARAMETER Group
-  Runtime, CPU, SaveData, Packages, Launcher, Updater, Features, Audio, Video, Graphics, Imports, UbuntuBuild, or All (the
-  default). Several can be given.
+  Runtime, CPU, SaveData, Packages, Launcher, Updater, Features, Audio, Video, Graphics, Imports, UbuntuBuild, TestRunner, or
+  All (the default). Several can be given.
+.PARAMETER Issue
+  One or more issue numbers, instead of groups.
+.PARAMETER Platform
+  With -Issue: Windows, Linux or All (the default).
 .PARAMETER List
-  Lists the groups and their steps and exits; with -Group only those. Nothing is built or run.
+  Lists the groups and their steps and exits; with -Group or -Issue only those. Nothing is built or run.
 .PARAMETER TimeoutSeconds
   Fails a test that runs longer than this.
+.PARAMETER Verbose
+  Shows the full output instead of the progress area.
 .EXAMPLE
   .\tools\test.ps1
   .\tools\test.ps1 -Group SaveData
   .\tools\test.ps1 -Group Runtime,Audio
   .\tools\test.ps1 -Group UbuntuBuild -List
+  .\tools\test.ps1 -Issue 7
+  .\tools\test.ps1 -Issue 7 -Platform Linux
 #>
 [CmdletBinding()]
 param(
     [string[]]$Group = @('All'),
+    [string[]]$Issue,
+    [ValidateSet('Windows', 'Linux', 'All')][string]$Platform = 'All',
     [switch]$List,
-    [int]$TimeoutSeconds = 300
+    [int]$TimeoutSeconds = 300,
+    [Parameter(DontShow)][switch]$Captured
 )
 
 . (Join-Path $PSScriptRoot '_common.ps1')
+if (-not $List -and -not $Captured) {
+    . (Join-Path $PSScriptRoot '_validation.ps1')
+    $forwarded = @(foreach ($name in 'Group', 'Issue', 'Platform', 'TimeoutSeconds') { if ($PSBoundParameters.ContainsKey($name)) { "-$name"; @($PSBoundParameters[$name]) -join ',' } })
+    $scope = if ($PSBoundParameters.ContainsKey('Issue')) { 'Issue ' + ((($Issue -join ',') -split ',' | ForEach-Object { "#$($_.Trim().TrimStart('#'))" }) -join ', ') }
+             elseif ($Group -contains 'All') { 'All tests' } else { $Group -join ', ' }
+    exit (Invoke-CompactScript $PSCommandPath $forwarded $scope ([bool]$PSBoundParameters['Verbose']))
+}
+. (Join-Path $PSScriptRoot '_test_runner.ps1')
+try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch { $null = $_ }
+trap { [Console]::WriteLine("error: $($_.Exception.Message) ($(Split-Path "$($_.InvocationInfo.ScriptName)" -Leaf):$($_.InvocationInfo.ScriptLineNumber))"); exit 1 }
 $root = $script:RepoRoot
 $buildDir = Join-Path $root 'build\cmake\clang64'
-$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild')
+$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner')
 # powershell -File passes "-Group A,B" as one string.
 $Group = @($Group | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($name in $Group) {
     if ($name -ne 'All' -and $groupOrder -notcontains $name) { Stop-Tool "Unknown group '$name'. Groups: All, $($groupOrder -join ', ')." }
 }
 
-function Step([string]$GroupName, [string]$Title, [string]$Target = '', [scriptblock]$Block = $null) {
-    [pscustomobject]@{ Group = $GroupName; Title = $Title; Target = $Target; Block = $Block }
-}
-function Result([string]$State, [string]$Reason = '', [string[]]$Notes = @()) {
-    [pscustomobject]@{ State = $State; Reason = $Reason; Notes = $Notes }
-}
+$byIssue = $PSBoundParameters.ContainsKey('Issue')
+$Issue = @($Issue | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().TrimStart('#') } | Where-Object { $_ } | Select-Object -Unique)
+if ($byIssue -and -not $Issue.Count) { Stop-Tool '-Issue needs an issue number.' }
+if ($byIssue -and $PSBoundParameters.ContainsKey('Group')) { Stop-Tool '-Issue and -Group cannot be used together.' }
+if (-not $byIssue -and $PSBoundParameters.ContainsKey('Platform')) { Stop-Tool '-Platform needs -Issue.' }
 
-# Windows PowerShell turns a native program's stderr into errors, which 'Stop' would make fatal.
-function Invoke-Native([scriptblock]$Command) {
-    $ErrorActionPreference = 'Continue'
-    $lines = @(& $Command 2>&1 | ForEach-Object { "$_" })
-    [pscustomobject]@{ Lines = $lines; Code = $LASTEXITCODE }
+# Name is the short one shown while the step runs; a test program's is its target.
+function Step([string]$GroupName, [string]$Title, [string]$Target = '', [scriptblock]$Block = $null, [string]$Name = '') {
+    [pscustomobject]@{ Group = $GroupName; Title = $Title; Target = $Target; Block = $Block; Name = $(if ($Target) { $Target } else { $Name }) }
 }
 
 function Invoke-Imports([string]$Version, [bool]$Required) {
@@ -108,10 +132,7 @@ function Invoke-PromptArt {
     $run = Invoke-Native { & $python.Exe @($python.Args) '-I' (Join-Path $root 'tests\prompt_art_tests.py') $folder }
     $notes = @($run.Lines | Where-Object { $_ -match '^prompt art' })
     if ($run.Code -eq 2) { return Result 'SKIPPED' (($run.Lines | Select-Object -Last 1) -join ' ') }
-    if ($run.Code -ne 0) {
-        $run.Lines | ForEach-Object { Write-Host "    $_" }
-        return Result 'FAIL' (@($run.Lines | Where-Object { $_ -match '^FAIL|Error' } | Select-Object -First 3) -join '; ') $notes
-    }
+    if ($run.Code -ne 0) { return Result 'FAIL' (@($run.Lines | Where-Object { $_ -match '^FAIL|Error' } | Select-Object -First 3) -join '; ') $notes }
     return Result 'PASS' '' $notes
 }
 
@@ -127,7 +148,6 @@ function Invoke-ExitGameLayout {
     $notes = @($run.Lines | Where-Object { $_ -match '^exit game' })
     if ($run.Code -eq 2) { return Result 'SKIPPED' (($run.Lines | Select-Object -Last 1) -join ' ') }
     if ($run.Code -ne 0) {
-        $run.Lines | Where-Object { $_ -match '^FAIL|Error' } | Select-Object -First 12 | ForEach-Object { Write-Host "    $_" }
         return Result 'FAIL' (@($run.Lines | Where-Object { $_ -match '^FAIL|Error' } | Select-Object -First 3) -join '; ') $notes
     }
     return Result 'PASS' '' $notes
@@ -142,44 +162,35 @@ function Invoke-BugReportService {
     $env:TSR_CPP_REQUEST = $request
     Push-Location $folder
     try { $run = Invoke-Native { & $node.Source '--test' '--test-reporter=tap' 'test/*.test.js' } } finally { Pop-Location; Remove-Item Env:\TSR_CPP_REQUEST -ErrorAction SilentlyContinue }
-    $summary = @($run.Lines | Where-Object { $_ -match '^# (tests|pass|fail) ' })
-    if ($run.Code -ne 0) {
-        $run.Lines | Where-Object { $_ -match '^\s*not ok|Error' } | Select-Object -First 12 | ForEach-Object { Write-Host "    $_" }
-        return Result 'FAIL' "node --test exited with $($run.Code)"
-    }
-    $summary | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
-    return Result 'PASS'
+    $checks = $run.Lines | Where-Object { $_ -match '^# tests (\d+)' } | ForEach-Object { $_ -replace '\D', '' } | Select-Object -Last 1
+    if ($run.Code -ne 0) { return Result 'FAIL' "node --test exited with $($run.Code)" @() $checks $run.Code }
+    return Result 'PASS' '' @() $checks 0
 }
 
 function Invoke-Script([string]$Relative) {
     $run = Invoke-Native { & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root $Relative) }
-    if ($run.Code -ne 0) {
-        $run.Lines | ForEach-Object { Write-Host "    $_" }
-        $fails = @($run.Lines | Where-Object { $_ -match '^FAIL' } | Select-Object -First 3)
-        return Result 'FAIL' $(if ($fails) { $fails -join '; ' } else { "exit code $($run.Code)" })
-    }
-    $run.Lines | Select-Object -Last 1 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
-    return Result 'PASS'
+    $checks = Get-CheckCount $run.Lines
+    if ($run.Code -ne 0) { return Result 'FAIL' (Get-FailureReason $run.Lines "exit code $($run.Code)") @() $checks $run.Code }
+    return Result 'PASS' '' @() $checks 0
 }
 
-# tests\ubuntubuild_tests.ps1 runs every part at once and prints one "STATE part: text" line for each.
-$script:ubuntuBuild = $null
-$script:ubuntuBuildShown = $false
-function Invoke-UbuntuBuildPart([string]$Part) {
-    if (-not $script:ubuntuBuild) {
-        $script:ubuntuBuild = Invoke-Native { & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'tests\ubuntubuild_tests.ps1') }
-    }
-    $line = @($script:ubuntuBuild.Lines | Where-Object { $_ -match "^(PASS|FAIL|SKIPPED) ${Part}: " }) | Select-Object -Last 1
-    if (-not $line) {
-        if (-not $script:ubuntuBuildShown) { $script:ubuntuBuild.Lines | Select-Object -Last 12 | ForEach-Object { Write-Host "    $_" } }
-        $script:ubuntuBuildShown = $true
-        return Result 'FAIL' "no result (exit code $($script:ubuntuBuild.Code))"
-    }
+# These scripts print one "STATE part: text" line for each of their parts.
+function Get-PartResult($Run, [string]$Part) {
+    $line = @($run.Lines | Where-Object { $_ -match "^(PASS|FAIL|SKIPPED) ${Part}: " }) | Select-Object -Last 1
+    if (-not $line) { return Result 'FAIL' "no result (exit code $($run.Code))" }
     $state, $text = $line -split " ${Part}: ", 2
-    if ($state -eq 'SKIPPED') { return Result $state $text }
-    if ($state -eq 'FAIL') { $script:ubuntuBuild.Lines | Where-Object { $_ -match "^\s+\[$Part\]" } | ForEach-Object { Write-Host "    $_" } }
-    else { Write-Host "    $text" -ForegroundColor DarkGray }
-    return Result $state $text
+    $failures = @($run.Lines | Where-Object { $_ -match "^\s+\[$Part\]" } | Select-Object -First 3 | ForEach-Object { $_.Trim() })
+    if ($state -eq 'FAIL' -and $failures.Count) { $text += "; $($failures -join '; ')" }
+    return Result $state $(if ($state -ne 'PASS') { $text }) @() (Get-CheckCount $text)
+}
+# The first part runs them all, side by side.
+$script:ubuntuBuild = $null
+function Invoke-UbuntuBuildPart([string]$Part) {
+    if (-not $script:ubuntuBuild) { $script:ubuntuBuild = Invoke-Native { & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'tests\ubuntubuild_tests.ps1') } }
+    Get-PartResult $script:ubuntuBuild $Part
+}
+function Invoke-TestRunnerPart([string]$Part) {
+    Get-PartResult (Invoke-Native { & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'tests\validation_tests.ps1') -Part $Part }) $Part
 }
 
 $steps = @(
@@ -189,17 +200,18 @@ $steps = @(
     (Step 'Runtime' 'crash report module history' 'tsr-module-history-tests'),
     (Step 'CPU' 'MOVBE and BMI1 emulation, CPU requirements, LZCNT rewrite of every site against the processor and on the real images of every build' 'tsr-isa-tests'),
     (Step 'SaveData' 'mounts, files, handles, errors, interrupted writes, metadata, user save copy' 'tsr-savedata-tests'),
+    (Step 'SaveData' 'save pictures: icon0.png written, replaced, refused and read back pixel by pixel, slots, regions, damaged files, Unicode paths, ROBO13.DAT thumbnails' 'tsr-save-image-tests'),
     (Step 'Packages' 'identities of every region and build, real packages, installs, highest-version precedence, update removal, isolation, voice banks, boot images, prompt art export' 'tsr-game-profile-tests'),
     (Step 'Packages' 'parity gate: every region and build keeps identity, layering, languages, voices, Xbox icons, Exit Game labels and executable features; sites located on the real images without overlap' 'tsr-build-parity-tests'),
     (Step 'Packages' 'Windows and Linux parity: the nine builds'' shared feature contract, platform counterparts, Windows-only options, test lists, release names' 'tsr-platform-parity-tests'),
-    (Step 'Packages' 'Xbox prompt art coverage (Python, on the entries the step above exported)' -Block { Invoke-PromptArt }),
-    (Step 'Packages' 'release scripts (static): ZIP and executable hashes, nothing uploaded or published, quiet run with a log file' -Block { Invoke-Script 'tests\release_script_tests.ps1' }),
-    (Step 'Packages' 'one program (static): launcher, game process, overlay mode and update restart in 13_sentinels_aegis_rim, GUI subsystem, no launcher program built or packaged' -Block { Invoke-Script 'tests\single_executable_tests.ps1' }),
-    (Step 'Packages' 'release inputs:the nine real boot images found in cache\test-images, only the pinned AppImage runtime, one release command' -Block { Invoke-Script 'tests\release_inputs_tests.ps1' }),
+    (Step 'Packages' 'Xbox prompt art coverage (Python, on the entries the step above exported)' -Block { Invoke-PromptArt } -Name 'prompt-art'),
+    (Step 'Packages' 'release scripts (static): ZIP and executable hashes, nothing uploaded or published, quiet run with a log file' -Block { Invoke-Script 'tests\release_script_tests.ps1' } -Name 'release-scripts'),
+    (Step 'Packages' 'one program (static): launcher, game process, overlay mode and update restart in 13_sentinels_aegis_rim, GUI subsystem, no launcher program built or packaged' -Block { Invoke-Script 'tests\single_executable_tests.ps1' } -Name 'single-executable'),
+    (Step 'Packages' 'release inputs:the nine real boot images found in cache\test-images, only the pinned AppImage runtime, one release command' -Block { Invoke-Script 'tests\release_inputs_tests.ps1' } -Name 'release-inputs'),
     (Step 'Launcher' 'tsr.ini persistence, validation, launcher gate, keys, languages, window sizes' 'tsr-launcher-tests'),
     (Step 'Launcher' 'Bug Report: JSON, service address, log choice, privacy filter, report and preview, client against a stand-in transport, My Reports, nothing sent on its own' 'tsr-bug-report-tests'),
-    (Step 'Launcher' 'Bug Report service (Node, disposable database): submission, receipts, limits, retention, admin, dashboard, and the launcher''s own request' -Block { Invoke-BugReportService }),
-    (Step 'Launcher' 'application icon and launcher palette (static): SVG, ICO, PNGs, resources, relink, license, action and link colors' -Block { Invoke-Script 'tests\app_icon_tests.ps1' }),
+    (Step 'Launcher' 'Bug Report service (Node, disposable database): submission, receipts, limits, retention, admin, dashboard, and the launcher''s own request' -Block { Invoke-BugReportService } -Name 'bug-report-service'),
+    (Step 'Launcher' 'application icon and launcher palette (static): SVG, ICO, PNGs, resources, relink, license, action and link colors' -Block { Invoke-Script 'tests\app_icon_tests.ps1' } -Name 'app-icon'),
     (Step 'Launcher' 'windowed-mode size and centring' 'tsr-window-tests'),
     (Step 'Launcher' 'SDL gamepad defaults' 'tsr-sdl-compat-tests'),
     (Step 'Updater' 'versions, release JSON, SHA-256, ZIP safety, staging, protected game and user data, jobs, install, rollback, the 13S release contract' 'tsr-update-tests'),
@@ -207,7 +219,7 @@ $steps = @(
     (Step 'Updater' 'trg-updater.exe end to end on temporary folders: waits for its parent, installs, restarts a marker program' 'tsr-update-helper-tests'),
     (Step 'Features' 'Skip Intro hook sites of every build, refusals, hook run on synthetic code' 'tsr-game-hook-tests'),
     (Step 'Features' 'Exit Game: label data, texture and layout patches, hooks, sites and install on the real 1.00/1.01/1.02 images' 'tsr-exit-game-tests'),
-    (Step 'Features' 'Exit Game on the real title files of the five languages (Python, game\prepared)' -Block { Invoke-ExitGameLayout }),
+    (Step 'Features' 'Exit Game on the real title files of the five languages (Python, game\prepared)' -Block { Invoke-ExitGameLayout } -Name 'exit-game-layout'),
     (Step 'Features' 'Xbox patches, real archive switching, refusals, rollback, shared links, languages, build status, settings' 'tsr-game-feature-tests'),
     (Step 'Audio' 'Ajm contexts, instances, batch slots, pending batches, errors' 'tsr-ajm-tests'),
     (Step 'Video' 'presentation pacing' 'tsr-frame-pacing-tests'),
@@ -215,24 +227,70 @@ $steps = @(
     (Step 'Video' 'renderer selection (Vulkan default, Auto, OpenGL, Direct3D 11, requirements, launcher and Options menu)' 'tsr-renderer-selection-tests'),
     (Step 'Video' 'OpenGL backend (detiler, emitted GLSL through glslang, no context)' 'tsr-opengl-backend-tests'),
     (Step 'Video' 'OpenGL fast paths (write watch with real faults, state tracker, stream ring, no context)' 'tsr-opengl-perf-tests'),
-    (Step 'Video' 'ANGLE dependency (pin, cache, extraction, DLL staging, package checks, no network)' -Block { Invoke-Script 'tests\angle_dependency_tests.ps1' }),
-    (Step 'Video' 'H.264 decoder (Videodec2)' -Block { Result 'SKIPPED' 'lives in the video core library; no headless test target yet' }),
+    (Step 'Video' 'ANGLE dependency (pin, cache, extraction, DLL staging, package checks, no network)' -Block { Invoke-Script 'tests\angle_dependency_tests.ps1' } -Name 'angle-dependency'),
+    (Step 'Video' 'H.264 decoder (Videodec2)' -Block { Result 'SKIPPED' 'lives in the video core library; no headless test target yet' } -Name 'videodec2'),
     (Step 'Graphics' 'render resolution sites on the real images of every build, refusals, 16:9 presentation, downsample filter, settings, menus, backends' 'tsr-graphics-tests'),
-    (Step 'Imports' 'USA 1.00 import coverage' -Block { Invoke-Imports '1.00' $true }),
-    (Step 'Imports' 'USA 1.01 import coverage' -Block { Invoke-Imports '1.01' $false }),
-    (Step 'Imports' 'USA 1.02 import coverage' -Block { Invoke-Imports '1.02' $false }),
-    (Step 'UbuntuBuild' 'script syntax and line endings, unchanged pins and glibc 2.31 baseline, ci-deps.sh changes nothing in UbuntuBuild' -Block { Invoke-UbuntuBuildPart 'guards' }),
-    (Step 'UbuntuBuild' 'entry into ub-run: detection, no UbuntuBuild, no recursion, dev and release, arguments, spaces, environment, exit codes' -Block { Invoke-UbuntuBuildPart 'entry' }),
-    (Step 'UbuntuBuild' 'download cache: valid, missing, damaged, read-only, interrupted and simultaneous downloads' -Block { Invoke-UbuntuBuildPart 'cache' }),
-    (Step 'UbuntuBuild' 'FFmpeg and nasm sources from the shared cache, no second download' -Block { Invoke-UbuntuBuildPart 'ffmpeg' }),
-    (Step 'UbuntuBuild' 'AppImage runtime: SHA-256 before anything runs, manifest rules, stale stamp, stock and foreign runtimes' -Block { Invoke-UbuntuBuildPart 'runtime' }),
-    (Step 'UbuntuBuild' 'AppImage runtime: runtime store, chroot build with stand-in tools, Alpine from the shared cache' -Block { Invoke-UbuntuBuildPart 'store' }),
-    (Step 'UbuntuBuild' 'AppImage runtime import into cache\: store, earlier WSL caches, manifests' -Block { Invoke-UbuntuBuildPart 'import' }),
-    (Step 'UbuntuBuild' 'release mirror: chosen folder, refused folders, incremental tree, exit codes, artifacts back in dist\' -Block { Invoke-UbuntuBuildPart 'mirror' }),
-    (Step 'UbuntuBuild' 'release mirror with the real rsync: deletions, game, user and cache folders left out' -Block { Invoke-UbuntuBuildPart 'rsync' }),
-    (Step 'UbuntuBuild' 'tools\package-release.ps1 with a stand-in wsl.exe: distribution, arguments, exit codes, reviewed runtime' -Block { Invoke-UbuntuBuildPart 'windows' }),
-    (Step 'UbuntuBuild' 'this runner: the group is listed and runs without a build, the other groups still need one' -Block { Invoke-UbuntuBuildPart 'runner' })
+    (Step 'Graphics' 'save thumbnail capture: tiling at every resolution, readback requests, hook sites, and the nine builds'' own detiler reading the picture' 'tsr-save-thumbnail-tests'),
+    (Step 'Imports' 'USA 1.00 import coverage' -Block { Invoke-Imports '1.00' $true } -Name 'imports-1.00'),
+    (Step 'Imports' 'USA 1.01 import coverage' -Block { Invoke-Imports '1.01' $false } -Name 'imports-1.01'),
+    (Step 'Imports' 'USA 1.02 import coverage' -Block { Invoke-Imports '1.02' $false } -Name 'imports-1.02'),
+    (Step 'UbuntuBuild' 'script syntax and line endings, unchanged pins and glibc 2.31 baseline, ci-deps.sh changes nothing in UbuntuBuild' -Block { Invoke-UbuntuBuildPart 'guards' } -Name 'ubuntubuild-guards'),
+    (Step 'UbuntuBuild' 'entry into ub-run: detection, no UbuntuBuild, no recursion, dev and release, arguments, spaces, environment, exit codes' -Block { Invoke-UbuntuBuildPart 'entry' } -Name 'ubuntubuild-entry'),
+    (Step 'UbuntuBuild' 'download cache: valid, missing, damaged, read-only, interrupted and simultaneous downloads' -Block { Invoke-UbuntuBuildPart 'cache' } -Name 'ubuntubuild-cache'),
+    (Step 'UbuntuBuild' 'FFmpeg and nasm sources from the shared cache, no second download' -Block { Invoke-UbuntuBuildPart 'ffmpeg' } -Name 'ubuntubuild-ffmpeg'),
+    (Step 'UbuntuBuild' 'AppImage runtime: SHA-256 before anything runs, manifest rules, stale stamp, stock and foreign runtimes' -Block { Invoke-UbuntuBuildPart 'runtime' } -Name 'ubuntubuild-runtime'),
+    (Step 'UbuntuBuild' 'AppImage runtime: runtime store, chroot build with stand-in tools, Alpine from the shared cache' -Block { Invoke-UbuntuBuildPart 'store' } -Name 'ubuntubuild-store'),
+    (Step 'UbuntuBuild' 'AppImage runtime import into cache\: store, earlier WSL caches, manifests' -Block { Invoke-UbuntuBuildPart 'import' } -Name 'ubuntubuild-import'),
+    (Step 'UbuntuBuild' 'release mirror: chosen folder, refused folders, incremental tree, exit codes, artifacts back in dist\' -Block { Invoke-UbuntuBuildPart 'mirror' } -Name 'ubuntubuild-mirror'),
+    (Step 'UbuntuBuild' 'release mirror with the real rsync: deletions, game, user and cache folders left out' -Block { Invoke-UbuntuBuildPart 'rsync' } -Name 'ubuntubuild-rsync'),
+    (Step 'UbuntuBuild' 'tools\package-release.ps1 with a stand-in wsl.exe: distribution, arguments, exit codes, reviewed runtime' -Block { Invoke-UbuntuBuildPart 'windows' } -Name 'ubuntubuild-windows'),
+    (Step 'UbuntuBuild' 'this runner: the group is listed and runs without a build, the other groups still need one' -Block { Invoke-UbuntuBuildPart 'runner' } -Name 'ubuntubuild-runner'),
+    (Step 'TestRunner' 'percentages, times, ETA and the progress area with a simulated clock, narrow terminals' -Block { Invoke-TestRunnerPart 'format' } -Name 'testrunner-format'),
+    (Step 'TestRunner' 'duration history: missing, damaged, newer, medians, successful runs only' -Block { Invoke-TestRunnerPart 'history' } -Name 'testrunner-history'),
+    (Step 'TestRunner' 'processes: silent, slow, large output on both streams, timeouts, nothing left behind' -Block { Invoke-TestRunnerPart 'streams' } -Name 'testrunner-streams'),
+    (Step 'TestRunner' 'what never reaches a shared file, and the technical text that stays' -Block { Invoke-TestRunnerPart 'privacy' } -Name 'testrunner-privacy'),
+    (Step 'TestRunner' 'run folders, latest, logs written while running, the last line, interruption, a log that cannot be created' -Block { Invoke-TestRunnerPart 'runs' } -Name 'testrunner-runs'),
+    (Step 'TestRunner' 'tools\test.ps1 on synthetic trees: success, failure, crash, timeout, skipped, configuration, -Verbose, -List, redirected, another folder, spaces and Unicode' -Block { Invoke-TestRunnerPart 'runner' } -Name 'testrunner-runner')
 )
+
+# The test programs that prove an issue's fix; one can belong to several issues.
+$issues = @(
+    [pscustomobject]@{ Number = 7; Title = 'black thumbnails in the save menu'; Tests = @('tsr-save-thumbnail-tests', 'tsr-save-image-tests') }
+)
+
+function Build-TestTargets([string[]]$Names) {
+    Send-Stage 'Windows' 'Compiling'
+    if (Get-Command clang -ErrorAction SilentlyContinue) { Send-Info 'Windows toolchain' "$((Invoke-Native { & clang --version }).Lines | Select-Object -First 1)" }
+    $cache = Join-Path $buildDir 'CMakeCache.txt'
+    if (Test-Path -LiteralPath $cache) { Send-Info 'Windows configuration' ((@([IO.File]::ReadAllLines($cache) -match '^CMAKE_BUILD_TYPE:') -replace '^[^=]*=', '') -join '') }
+    Show-Line "Targets: $($Names -join ' ')"
+    $build = Invoke-Native { & ninja -C $buildDir -k 0 @Names }
+    $built = @{}
+    foreach ($target in $Names) {
+        $built[$target] = $build.Code -eq 0 -or (Invoke-Native { & ninja -C $buildDir $target }).Code -eq 0
+    }
+    return $built
+}
+function Get-BuildResult([hashtable]$Built) {
+    $broken = @($Built.Keys | Where-Object { -not $Built[$_] } | Sort-Object)
+    if ($broken.Count) { return Result 'FAIL' "did not build: $($broken -join ', ')" }
+    return Result 'PASS'
+}
+
+function Invoke-TestExe([string]$Target, [hashtable]$Built) {
+    if (-not $Built[$Target]) { return Result 'FAIL' 'it did not build; no older program was run' }
+    $exe = Join-Path $buildDir "bin\$Target.exe"
+    if (-not (Test-Path -LiteralPath $exe)) { return Result 'FAIL' "bin\$Target.exe is missing after the build" }
+    return Get-RunResult (Invoke-Program $exe '' $TimeoutSeconds) $TimeoutSeconds
+}
+
+if ($byIssue) {
+    . (Join-Path $PSScriptRoot '_issue_tests.ps1')
+    $chosen = @(Select-Issues $issues $Issue)
+    $plan = @(Get-IssuePlan $chosen $steps @(if ($Platform -eq 'All') { 'Windows', 'Linux' } else { $Platform }))
+    if ($List) { Show-IssuePlan $chosen $plan; exit 0 }
+    exit (Invoke-IssueTests $plan $TimeoutSeconds)
+}
 
 $wanted = @(if ($Group -contains 'All') { $groupOrder } else { $groupOrder | Where-Object { $Group -contains $_ } })
 $steps = @($steps | Where-Object { $wanted -contains $_.Group })
@@ -249,100 +307,32 @@ if ($List) {
     exit 0
 }
 
-function Invoke-Captured([string]$Exe) {
-    $info = New-Object System.Diagnostics.ProcessStartInfo
-    # One stream, so the output keeps its order.
-    $info.FileName = Join-Path $env:SystemRoot 'System32\cmd.exe'
-    $info.Arguments = "/d /s /c `"`"$Exe`" 2>&1`""
-    $info.WorkingDirectory = Split-Path $Exe -Parent
-    $info.UseShellExecute = $false
-    $info.RedirectStandardOutput = $true
-    $info.RedirectStandardError = $true
-    $info.CreateNoWindow = $true
-    $process = [System.Diagnostics.Process]::Start($info)
-    $out = $process.StandardOutput.ReadToEndAsync()
-    $err = $process.StandardError.ReadToEndAsync()
-    $finished = $process.WaitForExit($TimeoutSeconds * 1000)
-    if (-not $finished) { $process.Kill(); $process.WaitForExit() }
-    $lines = @(($out.Result + $err.Result) -split "`r?`n" | Where-Object { $_ -ne '' })
-    [pscustomobject]@{ Code = $process.ExitCode; Lines = $lines; TimedOut = -not $finished }
-}
+if ($targets.Count) { Send-Unit '' 'Windows' 'build' 'build' }
+foreach ($step in $steps) { Send-Unit $step.Group 'Windows' 'test' $step.Name }
+Send-Info 'Platforms' 'Windows'
 
-function Invoke-TestExe([string]$Target, [hashtable]$Built) {
-    if (-not $Built[$Target]) { return Result 'FAIL' "$Target did not build (see the build output above); the old executable was not run" }
-    $exe = Join-Path $buildDir "bin\$Target.exe"
-    if (-not (Test-Path -LiteralPath $exe)) { return Result 'FAIL' "$exe is missing after the build" }
-    $run = Invoke-Captured $exe
-    $notes = @($run.Lines | Where-Object { $_ -match '^(skipped|not covered|note):' -or $_ -match '^(user save copy|local install|real archive|real boot images|real install|removal|packages:|package |prompt art|voice table|CUSA19610 1\.0[12] USA boot image)' })
-    if ($run.TimedOut) { return Result 'FAIL' "timed out after $TimeoutSeconds s" $notes }
-    if ($run.Code -ne 0) {
-        $run.Lines | ForEach-Object { Write-Host "    $_" }
-        $fails = @($run.Lines | Where-Object { $_ -match '^FAIL' } | Select-Object -First 3)
-        $why = if ($fails) { $fails -join '; ' } else { "exit code $($run.Code)" }
-        return Result 'FAIL' $why $notes
-    }
-    $last = $run.Lines | Select-Object -Last 1
-    if ($last) { Write-Host "    $last" -ForegroundColor DarkGray }
-    return Result 'PASS' '' $notes
-}
-
+$built = @{}
 if ($targets.Count) {
+    Send-Begin 'Windows' 'build'
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
     $tc = Resolve-Toolchain 'auto'
     $env:PATH = "$($tc.Bin);$env:PATH"
     if (-not (Test-Path -LiteralPath (Join-Path $buildDir 'build.ninja'))) { Stop-Tool 'Run tools\build.ps1 once first: the tests reuse its build folder.' }
+    Send-Stage 'Windows' 'Checking dependencies'
+    Sync-GpuDependencies | ForEach-Object { Show-Line "$_" }
+    $built = Build-TestTargets $targets
+    Send-End 'Windows' 'build' (Get-BuildResult $built) $clock.Elapsed.TotalSeconds
 }
 
-$started = Get-Date
-$built = @{}
-if ($targets.Count) {
-    Sync-GpuDependencies
-    Write-Step "Building $($targets.Count) test target(s) incrementally"
-    $build = Invoke-Native { & ninja -C $buildDir -k 0 @targets }
-    if ($build.Code -ne 0) { $build.Lines | Where-Object { $_ -notmatch 'Deprecation|cmake_minimum_required|compatibility with|^\s*$' } | ForEach-Object { Write-Host "    $_" } }
-    else { $build.Lines | Select-Object -Last 1 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray } }
-    foreach ($target in $targets) {
-        $built[$target] = $build.Code -eq 0 -or (Invoke-Native { & ninja -C $buildDir $target }).Code -eq 0
-    }
-}
-
-$results = foreach ($step in $steps) {
-    Write-Step "$($step.Group): $($step.Title)"
+$failed = $false
+foreach ($step in $steps) {
+    Send-Begin 'Windows' $step.Name
+    Show-Line "$($step.Group): $($step.Title)"
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
-    $result = if ($step.Block) { & $step.Block } else { Invoke-TestExe $step.Target $built }
-    $clock.Stop()
-    switch ($result.State) {
-        'PASS' { Write-Host "    PASS ($([math]::Round($clock.Elapsed.TotalSeconds, 1)) s)" -ForegroundColor Green }
-        'FAIL' { Write-Host "    FAIL: $($result.Reason)" -ForegroundColor Red }
-        default { Write-Host "    SKIPPED: $($result.Reason)" -ForegroundColor Yellow }
-    }
-    [pscustomobject]@{ Step = $step; Result = $result; Seconds = $clock.Elapsed.TotalSeconds }
+    try { $result = if ($step.Block) { & $step.Block } else { Invoke-TestExe $step.Target $built } }
+    catch { $result = Result 'FAIL' "the step failed: $($_.Exception.Message)" }
+    Send-End 'Windows' $step.Name $result $clock.Elapsed.TotalSeconds
+    if ($result.State -notin 'PASS', 'SKIPPED') { $failed = $true }
 }
-
-Write-Host ''
-Write-Host '13 Sentinels: Aegis Rim - Test Suite' -ForegroundColor Cyan
-Write-Host ''
-$counts = @{ PASS = 0; FAIL = 0; SKIPPED = 0; PARTIAL = 0 }
-foreach ($name in $wanted) {
-    $mine = @($results | Where-Object { $_.Step.Group -eq $name })
-    $failed = @($mine | Where-Object { $_.Result.State -eq 'FAIL' })
-    $skipped = @($mine | Where-Object { $_.Result.State -eq 'SKIPPED' })
-    $state = if ($failed) { 'FAIL' } elseif ($skipped.Count -eq $mine.Count) { 'SKIPPED' } elseif ($skipped) { 'PARTIAL' } else { 'PASS' }
-    $counts[$state]++
-    $seconds = ($mine | Measure-Object -Property Seconds -Sum).Sum
-    $color = @{ PASS = 'Green'; FAIL = 'Red'; SKIPPED = 'Yellow'; PARTIAL = 'Yellow' }[$state]
-    Write-Host ('{0,-12}{1,-9}{2,6:N1} s' -f $name, $state, $seconds) -ForegroundColor $color
-    foreach ($entry in $failed) { Write-Host "    failed: $($entry.Step.Title): $($entry.Result.Reason)" -ForegroundColor Red }
-    foreach ($entry in $skipped) { Write-Host "    skipped: $($entry.Step.Title): $($entry.Result.Reason)" -ForegroundColor Yellow }
-    foreach ($entry in $mine) { foreach ($note in $entry.Result.Notes) { Write-Host "    note: $note" -ForegroundColor DarkGray } }
-}
-Write-Host ''
-Write-Host "Total: $($wanted.Count) groups"
-Write-Host "Passed: $($counts.PASS)"
-if ($counts.PARTIAL) { Write-Host "Passed with skipped steps: $($counts.PARTIAL)" }
-Write-Host "Failed: $($counts.FAIL)"
-Write-Host "Skipped: $($counts.SKIPPED)"
-$states = @($results | ForEach-Object { $_.Result.State })
-Write-Host "Steps: $(@($states -eq 'PASS').Count) passed, $(@($states -eq 'FAIL').Count) failed, $(@($states -eq 'SKIPPED').Count) skipped"
-Write-Host ("Duration: {0:N1} s" -f ((Get-Date) - $started).TotalSeconds)
-if ($counts.FAIL) { exit 1 }
+if ($failed) { exit 1 }
 exit 0

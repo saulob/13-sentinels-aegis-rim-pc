@@ -287,6 +287,34 @@ std::optional<TextureCache::PendingDownload> TextureCache::RecordImageDownload(I
     return PendingDownload{image.info.guest_address, download_size, download};
 }
 
+bool TextureCache::CaptureImage(const CaptureRequest& request, CapturedImage& captured) {
+    ImageId newest{};
+    {
+        std::scoped_lock lock{mutex};
+        ForEachImageInRegion(request.address, 1, [&](ImageId image_id, Image& image) {
+            if (image.SafeToDownload() &&
+                CanServeCapture(request, image.info.AsCaptureSurface()) &&
+                (!newest || slot_images[newest].alias_generation < image.alias_generation)) {
+                newest = image_id;
+            }
+        });
+    }
+    if (!newest) {
+        return false;
+    }
+    const auto download = RecordImageDownload(newest);
+    if (!download) {
+        return false;
+    }
+    captured.surface = slot_images[newest].info.AsCaptureSurface();
+    captured.linear_pitch = captured.surface.pitch;
+    scheduler.Finish();
+    download->staging.Invalidate();
+    captured.texels.assign(download->staging.mapped, download->staging.mapped + download->size);
+    runtime.GetStagingPool().FreeDeferred(download->staging);
+    return true;
+}
+
 void TextureCache::DownloadImageMemory(ImageId image_id, bool sync) {
     Image& image = slot_images[image_id];
     ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
