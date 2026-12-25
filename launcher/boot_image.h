@@ -16,4 +16,7 @@ inline constexpr std::string_view kContentProfileMagic = "TSRCONT1";
 // Writes the three files into `out` (created when missing). Empty on success, else the reason.
 std::string BuildBootImage(const std::filesystem::path& game, const std::filesystem::path& out);
 
+// Why the boot image could not take in an executable or module, such as a cut-off copy; empty when its segments are there.
+std::string SelfProblem(const std::filesystem::path& file);
+
 } // namespace tsr

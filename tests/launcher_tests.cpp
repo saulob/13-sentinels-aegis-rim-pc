@@ -221,8 +221,8 @@ void TestNoVersionSwitchingUi() {
     CHECK(launcher.find("void SelectBuild(") == std::string::npos);
     const size_t play_page = launcher.find("void PagePlay(");
     CHECK(play_page != std::string::npos);
-    CHECK(launcher.find("Install game...", play_page) != std::string::npos);
-    CHECK(launcher.find("Install update...", play_page) != std::string::npos);
+    CHECK(launcher.find("InstallGameButton(", play_page) != std::string::npos);
+    CHECK(launcher.find("InstallUpdateButton(", play_page) != std::string::npos);
     CHECK(launcher.find("kUpdateHelp", play_page) != std::string::npos);
 }
 

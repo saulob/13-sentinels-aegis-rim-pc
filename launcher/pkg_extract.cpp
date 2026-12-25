@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "crypto.h"
+#include "install_fs.h"
 #include "utf8.h"
 
 namespace tsr {
@@ -725,7 +726,7 @@ PackageResult Package::Extract(const fs::path& out, const std::function<bool(uin
             (!p.IvKey(entry, ivkey) || !DecryptWithIvKey(ivkey, data.data(), data.size()))) {
             return Fail(PackageResult::kUnsupported, "cannot decrypt entry " + std::to_string(entry.id));
         }
-        const fs::path target = out / "sce_sys" / PathFromUtf8(EntryName(entry.id));
+        const fs::path target = installfs::Extended(out / "sce_sys" / PathFromUtf8(EntryName(entry.id)));
         if (!WriteWholeFile(target, data.data(), data.size())) {
             return Fail(PackageResult::kWriteFailed, "cannot write " + Utf8(target));
         }
@@ -735,7 +736,7 @@ PackageResult Package::Extract(const fs::path& out, const std::function<bool(uin
     uint64_t done = 0;
     Bytes chunk;
     for (const Item& item : p.items) {
-        const fs::path target = out / PathFromUtf8(item.path);
+        const fs::path target = installfs::Extended(out / PathFromUtf8(item.path));
         fs::create_directories(item.type == kPfsDir ? target : target.parent_path(), ec);
         if (ec) {
             return Fail(PackageResult::kWriteFailed, "cannot create " + Utf8(target) + ": " + ec.message());

@@ -1,10 +1,13 @@
 #include "package_browser.h"
 
+#include <algorithm>
 #include <iterator>
 #include <string>
 #include <system_error>
 #include <utility>
 
+#include "install_fs.h"
+#include "install_source.h"
 #include "localization/ui_text.h"
 #include "utf8.h"
 
@@ -13,25 +16,43 @@ namespace fs = std::filesystem;
 namespace tsr {
 namespace {
 
-constexpr char kTitle[] = "Select your 13 Sentinels: Aegis Rim package (.pkg)";
+constexpr char kPackageTitle[] = "Select your 13 Sentinels: Aegis Rim package (.pkg)";
 constexpr char kExtension[] = ".pkg";
+
+fs::path HomePlace(const std::vector<Place>& places) {
+    for (const Place& place : places) {
+        if (place.label == "Home") {
+            return place.path;
+        }
+    }
+    return places.empty() ? fs::current_path() : places.front().path;
+}
 
 } // namespace
 
-void PackageBrowser::Open(const fs::path& program_folder) {
+void PackageBrowser::Open(const fs::path& program_folder, InstallSource source, PackageKind kind) {
+    source_ = source;
+    kind_ = kind;
     places_ = StandardPlaces(program_folder);
+    if (source == InstallSource::kFolder) {
+        const std::vector<Place> drives = DrivePlaces();
+        places_.insert(places_.end(), drives.begin(), drives.end());
+    }
     std::error_code ec;
     show_all_ = false;
     active_ = true;
     popup_open_ = false;
-    Go(!folder_.empty() && fs::is_directory(folder_, ec) ? folder_ : StartingFolder(places_, kExtension));
+    Go(!folder_.empty() && fs::is_directory(installfs::Extended(folder_), ec) ? folder_
+       : source == InstallSource::kFolder                ? HomePlace(places_)
+                                                         : StartingFolder(places_, kExtension));
 }
 
 void PackageBrowser::Go(const fs::path& folder) {
     std::error_code ec;
     const fs::path resolved = fs::weakly_canonical(folder, ec);
     folder_ = ec ? folder : resolved;
-    listing_ = ListFolder(folder_, show_all_ ? std::string_view() : std::string_view(kExtension), false);
+    const bool every_file = show_all_ || source_ == InstallSource::kFolder;
+    listing_ = ListFolder(folder_, every_file ? std::string_view() : std::string_view(kExtension), false);
     focus_list_ = true;
 }
 
@@ -39,7 +60,8 @@ std::optional<fs::path> PackageBrowser::Draw(ImFont* font, float font_size, cons
     if (!active_) {
         return std::nullopt;
     }
-    const char* title = Tr(kTitle);
+    const bool folders = source_ == InstallSource::kFolder;
+    const char* title = folders ? InstallSourceTitle(source_, kind_) : Tr(kPackageTitle);
     if (!popup_open_) {
         ImGui::OpenPopup(title);
         popup_open_ = true;
@@ -79,17 +101,31 @@ std::optional<fs::path> PackageBrowser::Draw(ImFont* font, float font_size, cons
         Go(parent);
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::Checkbox(Tr("Show all files"), &show_all_)) {
-        Go(folder_);
+    if (!folders) {
+        ImGui::SameLine();
+        if (ImGui::Checkbox(Tr("Show all files"), &show_all_)) {
+            Go(folder_);
+        }
     }
     ImGui::SameLine();
     ImGui::TextDisabled("%s", Utf8(folder_).c_str());
 
-    const float footer = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
+    const char* hint = Tr(folders ? "Open the folder with eboot.bin, sce_module and sce_sys, then select it. "
+                                    "Controller: D-pad to move, A to open, B to cancel."
+                                  : "Choose the .pkg file. Controller: D-pad to move, A to choose, B to cancel.");
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const auto button_width = [&style](const char* label) {
+        return ImGui::CalcTextSize(label).x + style.FramePadding.x * 2 + style.ItemSpacing.x;
+    };
+    const float hint_width = ImGui::GetContentRegionAvail().x - button_width(Tr("Cancel")) -
+                             (folders ? button_width(Tr("Select this folder")) : 0.0f);
+    const float hint_height = style.FramePadding.y + ImGui::CalcTextSize(hint, nullptr, false, hint_width).y;
+    const float footer = std::max(ImGui::GetFrameHeight(), hint_height) + style.ItemSpacing.y * 2;
     const float places_width = ImGui::GetContentRegionAvail().x * 0.24f;
     fs::path enter;
-    if (ImGui::BeginChild("places", ImVec2(places_width, -footer), ImGuiChildFlags_Borders)) {
+    // Flattened, so that the arrow keys and the D-pad reach the lists and the buttons alike.
+    constexpr ImGuiChildFlags kListFlags = ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened;
+    if (ImGui::BeginChild("places", ImVec2(places_width, -footer), kListFlags)) {
         for (size_t i = 0; i < places_.size(); ++i) {
             ImGui::PushID(static_cast<int>(i));
             if (ImGui::Selectable(Tr(places_[i].label.c_str()), places_[i].path == folder_)) {
@@ -100,11 +136,11 @@ std::optional<fs::path> PackageBrowser::Draw(ImFont* font, float font_size, cons
     }
     ImGui::EndChild();
     ImGui::SameLine();
-    if (ImGui::BeginChild("files", ImVec2(0, -footer), ImGuiChildFlags_Borders)) {
+    if (ImGui::BeginChild("files", ImVec2(0, -footer), kListFlags)) {
         if (!listing_.readable) {
             ImGui::TextDisabled("%s", Tr("This folder cannot be read."));
         } else if (listing_.entries.empty()) {
-            ImGui::TextDisabled("%s", Tr(show_all_ ? "This folder is empty." : "No .pkg files or folders here."));
+            ImGui::TextDisabled("%s", Tr(show_all_ || folders ? "This folder is empty." : "No .pkg files or folders here."));
         }
         const float right_edge = ImGui::GetContentRegionAvail().x;
         if (!parent.empty() && parent != folder_ && ImGui::Selectable(Tr("../  (parent folder)"))) {
@@ -112,6 +148,10 @@ std::optional<fs::path> PackageBrowser::Draw(ImFont* font, float font_size, cons
         }
         for (size_t i = 0; i < listing_.entries.size(); ++i) {
             const FolderEntry& entry = listing_.entries[i];
+            if (folders && !entry.directory) {
+                ImGui::TextDisabled("%s", entry.name.c_str());
+                continue;
+            }
             if (focus_list_) {
                 ImGui::SetKeyboardFocusHere();
                 focus_list_ = false;
@@ -135,15 +175,32 @@ std::optional<fs::path> PackageBrowser::Draw(ImFont* font, float font_size, cons
     }
     ImGui::EndChild();
 
-    if (ImGui::Button(Tr("Cancel"))) {
+    if (ImGui::Button(Tr("Cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+        ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
         keep = false;
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("%s",
-                        Tr("Choose the .pkg file. Controller: D-pad to move, A to choose, B to cancel."));
+    if (folders) {
+        ImGui::BeginDisabled(!listing_.readable);
+        if (focus_list_) {
+            ImGui::SetKeyboardFocusHere();
+        }
+        if (ImGui::Button(Tr("Select this folder"))) {
+            picked = folder_;
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+    }
+    focus_list_ = false;
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("%s", hint);
+    ImGui::PopTextWrapPos();
 
     if (!enter.empty()) {
         Go(enter);
+    }
+    if (!keep) {
+        picked.reset();
     }
     if (picked || !keep) {
         ImGui::CloseCurrentPopup();

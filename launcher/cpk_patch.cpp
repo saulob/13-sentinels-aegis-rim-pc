@@ -712,8 +712,8 @@ bool PatchHolds(const std::filesystem::path& cpk, const BlockPatch& patch) {
     return present == recorded;
 }
 
-// The install hard-links the game's files from the folder it was made from, and writing through such a link would
-// change that folder's archive too: the patch gets a file of its own first.
+// An installed update shares the base game's files as hard links, and writing through one would change both: the patch
+// gets a file of its own first.
 bool Unshare(const std::filesystem::path& file, std::string* error) {
     std::error_code ec;
     const uintmax_t links = std::filesystem::hard_link_count(file, ec);

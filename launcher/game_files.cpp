@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <string_view>
 #include <fstream>
 #include <system_error>
@@ -12,6 +13,8 @@
 
 #include "boot_image.h"
 #include "crypto.h"
+#include "install_fs.h"
+#include "localization/ui_text.h"
 #include "tsr_launcher.h"
 #include "utf8.h"
 
@@ -22,8 +25,9 @@ constexpr std::uintmax_t kMaxSmallFile = 4u << 20;
 
 constexpr const char* kImageFiles[] = {"boot.bin", "content.bin", "image.json"};
 
-bool ReadSmallFile(const std::filesystem::path& path, std::string& out) {
+bool ReadSmallFile(const std::filesystem::path& file, std::string& out) {
     std::error_code ec;
+    const std::filesystem::path path = installfs::Extended(file);
     const std::uintmax_t size = std::filesystem::file_size(path, ec);
     if (ec || size > kMaxSmallFile) {
         return false;
@@ -81,13 +85,14 @@ std::string Printable(const std::string& text) {
     return out;
 }
 
-bool IsRegularNonEmpty(const std::filesystem::path& path) {
+bool IsRegularNonEmpty(const std::filesystem::path& file) {
     std::error_code ec;
+    const std::filesystem::path path = installfs::Extended(file);
     return std::filesystem::is_regular_file(path, ec) && std::filesystem::file_size(path, ec) > 0 && !ec;
 }
 
 bool StartsWith(const std::filesystem::path& path, std::string_view magic) {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(installfs::Extended(path), std::ios::binary);
     std::string head(magic.size(), '\0');
     return in.read(head.data(), static_cast<std::streamsize>(head.size())) && head == magic;
 }
@@ -98,6 +103,12 @@ GameCheck Result(GameFileState state, std::string detail, std::string sha = {}, 
     check.detail = std::move(detail);
     check.eboot_sha256 = std::move(sha);
     check.build = build;
+    return check;
+}
+
+GameCheck MissingFile(const char* name, const GameBuild& build) {
+    GameCheck check = Result(GameFileState::kMissing, std::string("missing ") + name, {}, &build);
+    check.missing = name;
     return check;
 }
 
@@ -132,6 +143,82 @@ std::string ExecutableMismatch(const GameBuild& named, const std::string& sha, s
         }
     }
     return text;
+}
+
+bool IsBaseArchive(const GameBuild& base, std::string_view name) {
+    return (base.regional_archive && name == base.regional_archive) ||
+           std::find(base.extra_files.begin(), base.extra_files.end(), name) != base.extra_files.end();
+}
+
+GameCheck CheckIdentity(const std::filesystem::path& app0, std::span<const GameBuild> builds) {
+    std::error_code ec;
+    if (!std::filesystem::is_directory(installfs::Extended(app0), ec)) {
+        return Result(GameFileState::kMissing, "game folder not found");
+    }
+    std::string sfo;
+    const std::filesystem::path sfo_file = app0 / "sce_sys" / "param.sfo";
+    if (!ReadSmallFile(sfo_file, sfo)) {
+        return Result(std::filesystem::exists(installfs::Extended(sfo_file), ec) ? GameFileState::kReadError
+                                                                                 : GameFileState::kMissing,
+                      "cannot read sce_sys/param.sfo");
+    }
+    return CheckSfoIdentity(sfo, builds);
+}
+
+GameCheck CheckExecutable(const std::filesystem::path& app0, const GameBuild& build, std::span<const GameBuild> builds) {
+    const std::string sha = Sha256Hex(app0 / "eboot.bin");
+    if (sha.empty()) {
+        return Result(GameFileState::kReadError, "cannot read eboot.bin", {}, &build);
+    }
+    if (!IsBuildExecutable(build, sha)) {
+        GameCheck check = Result(GameFileState::kDifferentVersion, ExecutableMismatch(build, sha, builds), sha, &build);
+        for (const GameBuild& other : builds) {
+            // Regions share executables: a build of the same title explains the mix better.
+            if (IsBuildExecutable(other, sha) && (!check.foreign || std::string_view(other.title_id) == build.title_id)) {
+                check.foreign = &other;
+                check.file = "eboot.bin";
+            }
+        }
+        return check;
+    }
+    return Result(GameFileState::kValid, {}, sha, &build);
+}
+
+// Every known executable links against every known module set, so a mix shows only in the fingerprints. The modules an
+// alternate packaging of the executable goes with are not known; they only have to be whole.
+GameCheck CheckModules(const std::filesystem::path& app0, GameCheck check, std::span<const GameBuild> builds) {
+    if (check.state != GameFileState::kValid) {
+        return check;
+    }
+    const GameBuild& build = *check.build;
+    for (size_t i = 0; i < std::size(kBundledModules); ++i) {
+        const std::string name = std::string("sce_module/") + kBundledModules[i];
+        const std::filesystem::path file = installfs::Extended(app0 / name);
+        if (!IsRegularNonEmpty(file)) {
+            continue; // an update that brings none
+        }
+        const std::string sha = Sha256Hex(file);
+        if (i < build.modules.size() && sha == build.modules[i]) {
+            continue;
+        }
+        const GameBuild* other = OtherModuleBuild(build, i, sha, builds);
+        if (other && check.eboot_sha256 == build.eboot_sha256) {
+            GameCheck mixed = Result(GameFileState::kDifferentVersion,
+                                     name + " is the one of " + other->label + ": SHA-256 " + sha + ", eboot.bin and param.sfo are " +
+                                         build.label + ", so the files mix builds (an update that was not applied completely)",
+                                     check.eboot_sha256, &build);
+            mixed.file = name;
+            mixed.foreign = other;
+            return mixed;
+        }
+        if (const std::string problem = sha.empty() ? "cannot be read" : other ? "" : SelfProblem(file); !problem.empty()) {
+            GameCheck damaged = Result(GameFileState::kReadError, name + " is damaged: " + problem, check.eboot_sha256, &build);
+            damaged.file = name;
+            return damaged;
+        }
+        check.detail += (check.detail.empty() ? "" : "; ") + name + " is not the known one of " + build.label + ": SHA-256 " + sha;
+    }
+    return check;
 }
 
 const GameBuild* BuildOfImageReport(const std::string& report, std::span<const GameBuild> builds) {
@@ -241,7 +328,7 @@ std::vector<SfoField> SfoFields(const std::string& sfo) {
 }
 
 std::string Sha256Hex(const std::filesystem::path& file) {
-    std::ifstream in(file, std::ios::binary);
+    std::ifstream in(installfs::Extended(file), std::ios::binary);
     if (!in) {
         return {};
     }
@@ -261,6 +348,13 @@ std::string Sha256Hex(const std::filesystem::path& file) {
         }
     }
     return hex;
+}
+
+std::string MixedFilesText(const GameCheck& check) {
+    if (!check.foreign || !check.build) {
+        return {};
+    }
+    return check.file + Tr(" is from ") + check.foreign->label + Tr(", but param.sfo names ") + check.build->label + ".";
 }
 
 const char* StateName(GameFileState state) {
@@ -296,7 +390,7 @@ const GameBuild* LastPreparedBuild(const GameRoots& roots, std::span<const GameB
             continue;
         }
         std::error_code ec;
-        const auto installed = std::filesystem::last_write_time(app0 / kPreparedMarker, ec);
+        const auto installed = std::filesystem::last_write_time(installfs::Extended(app0 / kPreparedMarker), ec);
         const auto when = ec ? std::filesystem::file_time_type{} : installed;
         if (!titles.empty() && std::string_view(titles.back().build->title_id) == build.title_id) {
             // a later (higher-precedence) build of a title replaces an earlier one; order never goes backward
@@ -333,7 +427,7 @@ std::vector<TextLanguage> InstalledTextLanguages(const std::filesystem::path& ap
     std::vector<TextLanguage> installed;
     std::error_code ec;
     for (const TextLanguage& language : known) {
-        if (std::filesystem::is_regular_file(app0 / language.archive, ec)) {
+        if (std::filesystem::is_regular_file(installfs::Extended(app0 / language.archive), ec)) {
             installed.push_back(language);
         }
     }
@@ -366,7 +460,8 @@ PinnedBuild PinnedBuildOf(const GameRoots& roots, std::string_view key, std::spa
     }
     const GamePaths paths = BuildPaths(roots, *named);
     std::error_code ec;
-    if (PreparationScope(paths.app0) != "full" || !std::filesystem::is_regular_file(paths.image_dir / "boot.bin", ec)) {
+    if (PreparationScope(paths.app0) != "full" ||
+        !std::filesystem::is_regular_file(installfs::Extended(paths.image_dir / "boot.bin"), ec)) {
         pin.error = "Build " + std::string(key) + " is not prepared (" + Utf8(paths.app0) + ")";
         return pin;
     }
@@ -432,17 +527,7 @@ GameCheck CheckPackageIdentity(const std::string& sfo, std::span<const GameBuild
 }
 
 GameCheck CheckGameTree(const std::filesystem::path& app0, std::span<const GameBuild> builds) {
-    std::error_code ec;
-    if (!std::filesystem::is_directory(app0, ec)) {
-        return Result(GameFileState::kMissing, "game folder not found");
-    }
-    std::string sfo;
-    if (!ReadSmallFile(app0 / "sce_sys" / "param.sfo", sfo)) {
-        return Result(std::filesystem::exists(app0 / "sce_sys" / "param.sfo", ec) ? GameFileState::kReadError
-                                                                                  : GameFileState::kMissing,
-                      "cannot read sce_sys/param.sfo");
-    }
-    const GameCheck identity = CheckSfoIdentity(sfo, builds);
+    const GameCheck identity = CheckIdentity(app0, builds);
     if (identity.state != GameFileState::kValid) {
         return identity;
     }
@@ -450,36 +535,66 @@ GameCheck CheckGameTree(const std::filesystem::path& app0, std::span<const GameB
 
     for (const char* name : kSharedGameFiles) {
         if (!IsRegularNonEmpty(app0 / name)) {
-            return Result(GameFileState::kMissing, std::string("missing ") + name, {}, &build);
+            return MissingFile(name, build);
         }
     }
     if (build.regional_archive && !IsRegularNonEmpty(app0 / build.regional_archive)) {
-        return Result(GameFileState::kMissing, std::string("missing ") + build.regional_archive, {}, &build);
+        return MissingFile(build.regional_archive, build);
     }
     for (const char* name : build.extra_files) {
         if (!IsRegularNonEmpty(app0 / name)) {
-            return Result(GameFileState::kMissing, std::string("missing ") + name, {}, &build);
+            return MissingFile(name, build);
         }
     }
+    return CheckModules(app0, CheckExecutable(app0, build, builds), builds);
+}
 
-    const std::string sha = Sha256Hex(app0 / "eboot.bin");
-    if (sha.empty()) {
-        return Result(GameFileState::kReadError, "cannot read eboot.bin", {}, &build);
+bool HoldsUpdateOnly(const std::filesystem::path& app0, const GameBuild& build, std::span<const GameBuild> builds) {
+    const GameBuild* base = BaseBuildOf(build, builds);
+    std::string sfo;
+    if (!base || !ReadSmallFile(app0 / "sce_sys" / "param.sfo", sfo) || SfoString(sfo, "CATEGORY") != "gp") {
+        return false;
     }
-    if (!IsBuildExecutable(build, sha)) {
-        return Result(GameFileState::kDifferentVersion, ExecutableMismatch(build, sha, builds), sha, &build);
+    std::error_code ec;
+    const auto present = [&](const char* name) { return std::filesystem::exists(installfs::Extended(app0 / name), ec); };
+    return !(base->regional_archive && present(base->regional_archive)) &&
+           std::none_of(base->extra_files.begin(), base->extra_files.end(), present);
+}
+
+GameCheck CheckUpdateTree(const std::filesystem::path& app0, std::span<const GameBuild> builds) {
+    const GameCheck identity = CheckIdentity(app0, builds);
+    if (identity.state != GameFileState::kValid) {
+        return identity;
     }
-    return Result(GameFileState::kValid, {}, sha, &build);
+    const GameBuild& build = *identity.build;
+    const GameBuild* base = BaseBuildOf(build, builds);
+    if (!base) {
+        return Result(GameFileState::kDifferentVersion, std::string(build.label) + " is not an update", {}, &build);
+    }
+    if (!IsRegularNonEmpty(app0 / "eboot.bin")) {
+        return MissingFile("eboot.bin", build);
+    }
+    for (const char* name : build.extra_files) {
+        if (!IsBaseArchive(*base, name) && !IsRegularNonEmpty(app0 / name)) {
+            return MissingFile(name, build);
+        }
+    }
+    for (const char* name : kSharedGameFiles) {
+        if (build.update_modules && std::string_view(name).starts_with("sce_module/") && !IsRegularNonEmpty(app0 / name)) {
+            return MissingFile(name, build);
+        }
+    }
+    return CheckModules(app0, CheckExecutable(app0, build, builds), builds);
 }
 
 GameCheck CheckGameFiles(const GamePaths& paths, std::span<const GameBuild> builds) {
     std::error_code ec;
-    if (!std::filesystem::is_directory(paths.app0, ec)) {
+    if (!std::filesystem::is_directory(installfs::Extended(paths.app0), ec)) {
         return Result(GameFileState::kMissing, "game folder not found");
     }
 
     const std::filesystem::path marker_file = paths.app0 / kPreparedMarker;
-    if (!std::filesystem::exists(marker_file, ec)) {
+    if (!std::filesystem::exists(installfs::Extended(marker_file), ec)) {
         return Result(GameFileState::kMissing, "game folder has no preparation marker");
     }
     std::string marker;
@@ -521,7 +636,7 @@ GameCheck CheckGameFiles(const GamePaths& paths, std::span<const GameBuild> buil
     if (BuildOfImageReport(report, builds) != &build) {
         return Result(GameFileState::kDifferentVersion, "the boot image was built from another eboot.bin", sha, &build);
     }
-    return Result(GameFileState::kValid, {}, sha, &build);
+    return tree;
 }
 
 const GameBuild* BuildOfImageDir(const char* image_dir) {

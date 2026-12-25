@@ -1,6 +1,7 @@
-// Installs the game from the player's own fake PKG (or an already extracted game folder): checks it, unpacks or lays
-// it out in staging folders next to the prepared game, builds the boot image, checks the result and only then swaps it
-// in. Settings, saves, logs and the shader cache live elsewhere and are never touched.
+// Installs the game from the player's own fake PKG or an already extracted game folder: checks it, unpacks or copies it
+// into staging folders next to the prepared game, builds the boot image, checks the result and only then swaps it in.
+// Settings, saves, logs and the shader cache live elsewhere and are never touched. An extracted folder is only read: its
+// files are copied, never linked.
 #pragma once
 
 #include <cstdint>
@@ -35,16 +36,29 @@ enum class InstallStatus {
     kExpectedBasePackage,
     kExpectedUpdatePackage,
     kUpdateForOtherTitle,
+    kUnsafeFolder,
+    kUnknownExecutable,
+    kMixedFiles,
+    kBusy,
+    kPathTooLong,
+    kUnexpected,
 };
 
 // What the player asked to install. An update and a base package are refused for each other's action.
 enum class PackageKind { kAny, kBase, kUpdate };
 
+// Where the game comes from; the messages name it.
+enum class InstallSource { kPackage, kFolder };
+
 struct InstallResult {
     InstallStatus status = InstallStatus::kInstalled;
+    InstallSource source = InstallSource::kPackage;
     std::string detail; // for the log, not the UI
-    std::vector<std::string> diagnostics; // kUnsupportedBuild: the block for the log
-    std::string recognition; // a recognized package: its file, build, kind and layer, for the log
+    std::vector<std::string> diagnostics; // an unsupported build or executable: the block for the log
+    std::string recognition; // what a package or folder was recognized as, for the log
+    std::string file;        // the game file the message names, of a folder
+    std::string mixed;       // kMixedFiles: which file is from which build, for the player
+    uint64_t space_needed = 0, space_available = 0; // kNoSpace of a folder, when known
     std::string update_title_id, installed_title_id; // kUpdateForOtherTitle
     uint64_t bytes = 0;
     size_t files = 0, linked = 0;
@@ -60,23 +74,31 @@ struct InstallHooks {
     std::function<bool(uint64_t done, uint64_t total)> progress;
     bool replace_active = false; // install the package even when its build is the active, ready one
     PackageKind expected = PackageKind::kAny;
+    // Tests only: stands in for BuildBootImage, which needs the real executable. Returns the error, empty on success.
+    std::function<std::string(const std::filesystem::path& app0, const std::filesystem::path& image_dir)> build_image;
 };
 
 // The build is the one the source identifies as; it is installed into BuildPaths(roots, build). An update is laid over the
 // installed base build of its title (kUpdateNeedsBase when that is not installed). Install update (expected kUpdate)
 // refuses an update of another title than the active build's (kUpdateForOtherTitle) before anything is written. On any
-// failure or cancellation that build's current installation is left as it was. The source is a .pkg file or a game folder.
-InstallResult InstallGame(const std::filesystem::path& source, const GameRoots& roots, const InstallHooks& hooks = {},
-                          std::span<const GameBuild> builds = SupportedBuilds());
+// failure or cancellation that build's current installation is left as it was. `path` is the .pkg file or the game folder.
+InstallResult InstallGame(InstallSource source, const std::filesystem::path& path, const GameRoots& roots,
+                          const InstallHooks& hooks = {}, std::span<const GameBuild> builds = SupportedBuilds());
 InstallResult InstallFromPackage(const std::filesystem::path& package, const GameRoots& roots,
                                  const InstallHooks& hooks = {}, std::span<const GameBuild> builds = SupportedBuilds());
+// The folder holds a base game, an update alone, or a base game with an update already applied; the last one is complete
+// and suits both actions. A folder with links, special files or an incomplete game is refused.
 InstallResult InstallFromFolder(const std::filesystem::path& source, const GameRoots& roots,
                                 const InstallHooks& hooks = {}, std::span<const GameBuild> builds = SupportedBuilds());
+
+// Completes or undoes the installations that were interrupted, and deletes what they left. True when there was one, so
+// the installed game has to be checked again.
+bool FinishInterruptedInstalls(const GameRoots& roots, std::span<const GameBuild> builds = SupportedBuilds());
 
 // Lays an unpacked update over an installed base game in `staged_app0`, which must not exist yet. The base game is not
 // changed: its files are linked, and the update's files replace the links.
 InstallResult StageUpdate(const std::filesystem::path& base_app0, const std::filesystem::path& update_dir,
-                          const std::filesystem::path& staged_app0);
+                          const std::filesystem::path& staged_app0, const InstallHooks& hooks = {});
 
 // True when this build's own folder is completely and correctly prepared. There is nothing to "activate": the
 // effective active build is always the highest-precedence one LastPreparedBuild finds ready, automatically.
@@ -102,6 +124,11 @@ RemoveResult RemoveInstalledUpdate(const GameRoots& roots, const GameBuild& buil
 // The prepared (ready) updates of one title, newest last.
 std::vector<const GameBuild*> InstalledUpdatesOf(const GameRoots& roots, std::string_view title_id,
                                                  std::span<const GameBuild> builds = SupportedBuilds());
+
+// True when the title's updates can be removed: there are some, and its base is installed to go back to. A folder with
+// the update already applied installs without a base.
+bool CanRemoveUpdatesOf(const GameRoots& roots, std::string_view title_id,
+                        std::span<const GameBuild> builds = SupportedBuilds());
 
 struct RemoveAllResult {
     size_t removed = 0;

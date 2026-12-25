@@ -202,6 +202,7 @@ $steps = @(
     (Step 'SaveData' 'mounts, files, handles, errors, interrupted writes, metadata, user save copy' 'tsr-savedata-tests'),
     (Step 'SaveData' 'save pictures: icon0.png written, replaced, refused and read back pixel by pixel, slots, regions, damaged files, Unicode paths, ROBO13.DAT thumbnails' 'tsr-save-image-tests'),
     (Step 'Packages' 'identities of every region and build, real packages, installs, highest-version precedence, update removal, isolation, voice banks, boot images, prompt art export' 'tsr-game-profile-tests'),
+    (Step 'Packages' 'installing from an extracted folder on made-up games: the nine builds, refusals, links, space, failures, rollback, recovery, untouched originals, and packages as before' 'tsr-folder-install-tests'),
     (Step 'Packages' 'parity gate: every region and build keeps identity, layering, languages, voices, Xbox icons, Exit Game labels and executable features; sites located on the real images without overlap' 'tsr-build-parity-tests'),
     (Step 'Packages' 'Windows and Linux parity: the nine builds'' shared feature contract, platform counterparts, Windows-only options, test lists, release names' 'tsr-platform-parity-tests'),
     (Step 'Packages' 'Xbox prompt art coverage (Python, on the entries the step above exported)' -Block { Invoke-PromptArt } -Name 'prompt-art'),
@@ -209,6 +210,7 @@ $steps = @(
     (Step 'Packages' 'one program (static): launcher, game process, overlay mode and update restart in 13_sentinels_aegis_rim, GUI subsystem, no launcher program built or packaged' -Block { Invoke-Script 'tests\single_executable_tests.ps1' } -Name 'single-executable'),
     (Step 'Packages' 'release inputs:the nine real boot images found in cache\test-images, only the pinned AppImage runtime, one release command' -Block { Invoke-Script 'tests\release_inputs_tests.ps1' } -Name 'release-inputs'),
     (Step 'Launcher' 'tsr.ini persistence, validation, launcher gate, keys, languages, window sizes' 'tsr-launcher-tests'),
+    (Step 'Launcher' 'Install game, Reinstall game and Install update: the PKG or folder choice by mouse, keyboard and controller, cancelling, the folder chooser, layout at 100, 150 and 225% (frames never shown)' 'tsr-install-source-tests'),
     (Step 'Launcher' 'Bug Report: JSON, service address, log choice, privacy filter, report and preview, client against a stand-in transport, My Reports, nothing sent on its own' 'tsr-bug-report-tests'),
     (Step 'Launcher' 'Bug Report service (Node, disposable database): submission, receipts, limits, retention, admin, dashboard, and the launcher''s own request' -Block { Invoke-BugReportService } -Name 'bug-report-service'),
     (Step 'Launcher' 'application icon and launcher palette (static): SVG, ICO, PNGs, resources, relink, license, action and link colors' -Block { Invoke-Script 'tests\app_icon_tests.ps1' } -Name 'app-icon'),
@@ -256,6 +258,7 @@ $steps = @(
 # The test programs that prove an issue's fix; one can belong to several issues.
 $issues = @(
     [pscustomobject]@{ Number = 7; Title = 'black thumbnails in the save menu'; Tests = @('tsr-save-thumbnail-tests', 'tsr-save-image-tests') }
+    [pscustomobject]@{ Number = 12; Title = 'installing from an extracted game folder'; Tests = @('tsr-folder-install-tests', 'tsr-install-source-tests') }
 )
 
 function Build-TestTargets([string[]]$Names) {

@@ -844,6 +844,16 @@ void Build(const std::filesystem::path& game, const std::filesystem::path& out) 
 
 } // namespace
 
+std::string SelfProblem(const std::filesystem::path& file) {
+    try {
+        Module module;
+        ParseSelf(ReadFile(file), module);
+    } catch (const std::exception& error) {
+        return error.what();
+    }
+    return {};
+}
+
 std::string BuildBootImage(const std::filesystem::path& game, const std::filesystem::path& out) {
     try {
         Build(game, out);

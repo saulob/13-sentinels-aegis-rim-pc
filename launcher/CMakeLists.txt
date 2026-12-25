@@ -33,8 +33,9 @@ target_link_libraries(tsr_imgui_sdl PUBLIC SDL3::SDL3)
 # options: no window needed (tests link only this).
 find_package(ZLIB REQUIRED)
 add_library(tsr_launcher_core STATIC boot_image.cpp build_diagnostics.cpp controller_prompts.cpp cpk_patch.cpp language_support.cpp
-    file_browser.cpp game_files.cpp game_install.cpp
-    game_process.cpp game_profile.cpp header_art.cpp http_post.cpp incident_client.cpp incident_report.cpp json_lite.cpp
+    file_browser.cpp folder_dialog.cpp game_files.cpp game_install.cpp
+    game_process.cpp game_profile.cpp header_art.cpp http_post.cpp incident_client.cpp incident_report.cpp install_fs.cpp
+    install_lock.cpp install_source.cpp json_lite.cpp
     log_scrubber.cpp options.cpp page_icons.cpp paths.cpp pkg_extract.cpp report_history.cpp resolution.c settings.cpp
     trophy_content.cpp
     ${PROJECT_SOURCE_DIR}/src/trophies/trophy_data.cpp ${PROJECT_SOURCE_DIR}/src/trophies/trophy_key.cpp
@@ -47,7 +48,7 @@ target_link_libraries(tsr_launcher_core PUBLIC trg_core SDL3::SDL3 tsr_keys tsr_
 # Hashes and ciphers, and the Bug Report's HTTPS: CNG and WinHTTP on Windows, OpenSSL elsewhere.
 if (WIN32)
     target_sources(tsr_launcher_core PRIVATE crypto_win.cpp)
-    target_link_libraries(tsr_launcher_core PRIVATE bcrypt winhttp)
+    target_link_libraries(tsr_launcher_core PRIVATE bcrypt ole32 shell32 uuid winhttp)
 else()
     find_package(OpenSSL REQUIRED COMPONENTS SSL Crypto)
     target_sources(tsr_launcher_core PRIVATE crypto_openssl.cpp)
@@ -83,7 +84,7 @@ foreach(entry 1.00=100 1.02=102 eu-1.00=Europe100 jp-1.00=Japan100 jp-1.03=Japan
 endforeach()
 target_include_directories(tsr_launcher_core PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
 
-add_library(tsr_launcher STATIC host.cpp incident_page.cpp launcher.cpp my_reports_page.cpp package_browser.cpp problem_dialog.cpp
+add_library(tsr_launcher STATIC game_install_ui.cpp host.cpp incident_page.cpp launcher.cpp my_reports_page.cpp package_browser.cpp problem_dialog.cpp
     shift_key.cpp trophy_page.cpp update_config.cpp
     updater/github_release.cpp updater/json.cpp updater/sha256.cpp updater/third_party/miniz/miniz.c
     updater/update_controller.cpp updater/update_job.cpp updater/update_paths.cpp updater/update_platform.cpp
@@ -160,6 +161,26 @@ target_compile_definitions(tsr-launcher-tests PRIVATE TSR_SOURCE_DIR="${PROJECT_
 target_link_libraries(tsr-launcher-tests PRIVATE tsr_launcher_core)
 set_target_properties(tsr-launcher-tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 target_compile_options(tsr-launcher-tests PRIVATE -Wall -Wextra)
+
+# TRG's launcher on Dear ImGui alone: the tests draw real frames without a window, a renderer or the video core.
+set(TSR_TEST_IMGUI ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp)
+set_source_files_properties(${TSR_TEST_IMGUI} PROPERTIES COMPILE_OPTIONS "-w")
+add_library(trg_launcher_headless STATIC EXCLUDE_FROM_ALL ${TRG_DIR}/src/launcher.cpp ${TSR_TEST_IMGUI})
+target_include_directories(trg_launcher_headless PUBLIC ${IMGUI_DIR})
+target_compile_definitions(trg_launcher_headless PRIVATE _CRT_SECURE_NO_WARNINGS)
+target_link_libraries(trg_launcher_headless PUBLIC trg_core $<$<BOOL:${WIN32}>:imm32>)
+set_target_properties(trg_launcher_headless PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+
+# Installing from an extracted folder: the installer on made-up games in temporary folders, and the choice before it.
+add_executable(tsr-folder-install-tests EXCLUDE_FROM_ALL ../tests/folder_install_tests.cpp)
+target_link_libraries(tsr-folder-install-tests PRIVATE tsr_launcher_core)
+add_executable(tsr-install-source-tests EXCLUDE_FROM_ALL ../tests/install_source_tests.cpp game_install_ui.cpp package_browser.cpp)
+target_link_libraries(tsr-install-source-tests PRIVATE tsr_launcher_core trg_launcher_headless)
+foreach(test tsr-folder-install-tests tsr-install-source-tests)
+    target_compile_definitions(${test} PRIVATE TSR_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    set_target_properties(${test} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    target_compile_options(${test} PRIVATE -Wall -Wextra)
+endforeach()
 
 # The installed game's archives are only read: the patch is applied to a copy in the temporary folder.
 add_executable(tsr-game-feature-tests EXCLUDE_FROM_ALL ../tests/game_feature_tests.cpp)

@@ -13,13 +13,13 @@ https://github.com/saulob/13-sentinels-aegis-rim-pc
 NO GAME FILES ARE INCLUDED
 --------------------------
 You need your own legally obtained copy of the game: a decrypted 13 Sentinels:
-Aegis Rim PS4 package (.pkg). This port runs:
+Aegis Rim PS4 package (.pkg), or the folder extracted from one. This port runs:
 
   USA:    Title ID CUSA19610, versions 1.00 (base), 1.01 and 1.02
   Europe: Title ID CUSA19620, versions 1.00 (base) and 1.01
   Japan:  Title ID CUSA10602, versions 1.00 (base), 1.03 and 1.04
   Asia:   Title ID CUSA18093, version 1.00 (base)
-  (each update is installed over the base package of the same region)
+  (each update is installed over the base game of the same region)
 
 The base game plays on its own; an update can be installed later from the
 launcher's Play page and leaves the base installed. The launcher detects the
@@ -45,7 +45,7 @@ REQUIREMENTS
 - A processor with AVX: Intel Core 2nd generation (Sandy Bridge), AMD FX or
   newer. The LZCNT, MOVBE and BMI1 instructions some of these lack are handled
   in software.
-- Your own 13 Sentinels: Aegis Rim package, plus up to 5 GB of free disk space
+- Your own copy of 13 Sentinels: Aegis Rim, plus up to 5 GB of free disk space
   next to the AppImage for the installed game (up to 1.3 GB more for an update)
 - Optional: zenity or kdialog for the desktop's file chooser, curl for port
   updates
@@ -59,12 +59,13 @@ INSTALL
      chmod +x 13SentinelsAegisRimPC-v@VERSION@-x86_64.AppImage
      ./13SentinelsAegisRimPC-v@VERSION@-x86_64.AppImage
    The launcher opens.
-3. On the Play page, click "Install game..." and select your base game .pkg
-   file. The launcher checks the package and unpacks it into the "game" folder
-   next to the AppImage. The .pkg file is only read.
-4. Optional: click "Install update..." and select an update .pkg of the same
-   region. The base stays installed; the newest installed update starts.
-   "Remove Update..." removes the installed updates and returns to the base.
+3. On the Play page, click "Install game...", choose "From PKG file..." or
+   "From extracted folder...", and select your base game. The launcher checks it
+   and installs it into the "game" folder next to the AppImage.
+4. Optional: click "Install update...", choose either source and select an
+   update of the same region. The base stays installed; the newest installed
+   update starts. "Remove Update..." removes the installed updates and returns
+   to the base.
 5. Press PLAY.
 
 The file chooser is the desktop's own (zenity or kdialog) when one is
@@ -75,6 +76,27 @@ Without FUSE (a container, some restricted desktops) the AppImage unpacks
 itself into a private folder under /tmp, runs from there and removes it when
 the game ends; your data still stays next to the AppImage file.
 APPIMAGE_EXTRACT_AND_RUN=1 forces that.
+
+
+INSTALLING FROM AN EXTRACTED FOLDER
+-----------------------------------
+"From extracted folder..." takes the folder that holds eboot.bin, whatever its
+name is:
+
+  eboot.bin
+  sce_sys/param.sfo
+  sce_module/   libc.prx, libSceFios2.prx, libSceNpToolkit2.prx
+  sce_discmap.plt and the game's .CPK files
+
+- "Install game..." takes a complete base game, or a base game with an update's
+  files already copied over it. That update must be complete: a folder that
+  mixes files of different versions is refused, naming the file.
+- "Install update..." takes such a complete folder, or the files of an update
+  alone. An update alone needs the base game of the same region installed first.
+- The supported versions are the ones listed above, for packages and folders
+  alike.
+- The files are copied and your folder is never changed. It can be moved or
+  deleted once the installation is complete, and so can the .pkg file.
 
 
 PORT UPDATES

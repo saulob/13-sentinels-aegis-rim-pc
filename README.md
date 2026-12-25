@@ -22,8 +22,9 @@
 > Europe, Japan and Asia builds have been verified to install, boot, start the game and pass the port's focused
 > compatibility checks, but they have not been fully played from start to finish. Region-specific issues may still exist.
 
-> **No game files are included.** You need your own legally obtained copy of the game as a decrypted (fake) PKG. This
-> project is not affiliated with Vanillaware, Atlus or Sony Interactive Entertainment.
+> **No game files are included.** You need your own legally obtained copy of the game as a decrypted (fake) PKG,
+> or as the folder extracted from one. This project is not affiliated with Vanillaware, Atlus or Sony Interactive
+> Entertainment.
 
 ## Supported versions
 
@@ -48,11 +49,11 @@ are the American ones (1.00 differs only in a build date string), so they share 
 
 1. Windows: run `13_sentinels_aegis_rim.exe`; the launcher opens. Linux: put the AppImage in a folder you can write to,
    `chmod +x 13SentinelsAegisRimPC-v0.1.0-x86_64.AppImage` and start it; the launcher opens.
-2. **Play → Install game...** and select your region's base package. It is unpacked into `game\` next to the program
-   (Linux: next to the AppImage) (3.5 to 5 GB).
-3. Optional: **Play → Install update...** and select an update of the same region (USA 1.01 or 1.02, Europe 1.01,
-   Japan 1.03 or 1.04; no earlier update is needed). Each update gets a folder of its own made of hard links to the base
-   plus the update's files, so the base stays installed exactly as it was (0.5 to 1.3 GB more each).
+2. **Play → Install game...**, then **From PKG file...** or **From extracted folder...**, and select your region's base
+   game. It is installed into `game\` next to the program (Linux: next to the AppImage) (3.5 to 5 GB).
+3. Optional: **Play → Install update...**, from either source, with an update of the same region (USA 1.01 or 1.02,
+   Europe 1.01, Japan 1.03 or 1.04; no earlier update is needed). Each update gets a folder of its own made of hard links
+   to the installed base plus the update's files, so the base stays installed exactly as it was (0.5 to 1.3 GB more each).
 4. Installed builds are detected automatically. The launcher starts the newest installed update of the region; with
    several regions installed, the region installed last (installing another region's base package again switches back
    to it). Every region and version has a folder of its own; there is no version to choose. **Remove update** returns the
@@ -63,6 +64,29 @@ The installer stages everything next to the active installation, verifies it (id
 boot image) and only then swaps it in, with a backup that is put back if the swap fails. An interrupted or cancelled
 install leaves the installed game as it was. The packages are only read. An update package selected in Install game,
 or a base package in Install update, is refused before anything is unpacked.
+
+### Installing from an extracted folder
+
+Select the folder that holds `eboot.bin`; its name does not matter:
+
+```
+<folder>\
+  eboot.bin
+  sce_sys\param.sfo
+  sce_module\            libc.prx, libSceFios2.prx, libSceNpToolkit2.prx
+  sce_discmap.plt, *.CPK  the game's archives
+```
+
+- The builds are the ones in the table above, recognized by the same `param.sfo` values and executable hashes.
+- **Install game...** takes a complete base game, or a base game with an update's files already copied over it.
+  Copy the whole update, `sce_module` included when it has one.
+- **Install update...** takes the files of an update alone, laid over the installed base of the same region, or a complete
+  folder with the update applied.
+- Every file is copied, never moved or linked, so the full size has to be free even on the same drive. The folder is only
+  read, and can be moved or deleted once the installation is complete.
+- A folder with missing or damaged files, with an `eboot.bin` that is not one of the listed ones, or that mixes files of
+  different versions is refused with the reason and the file. So is one that contains symbolic links or junctions, or that
+  overlaps the port's `game` folder.
 
 ## Launcher
 
@@ -131,7 +155,7 @@ Windows 10 1903+ with [MSYS2](https://www.msys2.org/) CLANG64:
 .\tools\setup.ps1              # checks the toolchain and lists missing packages
 .\tools\build.ps1              # fetches the pinned dependencies (gpu\deps.txt) and builds
 .\tools\test.ps1               # focused headless tests
-.\tools\test.ps1 -Issue 7      # only the tests of a GitHub issue, on Windows and Linux (WSL2)
+.\tools\test.ps1 -Issue 12     # only the tests of a GitHub issue, on Windows and Linux (WSL2)
 ```
 
 The output is `build\cmake\clang64\bin\13_sentinels_aegis_rim.exe` (launcher and game in one program) and the update

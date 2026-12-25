@@ -35,10 +35,13 @@
 #include "language_support.h"
 #include "game_files.h"
 #include "game_install.h"
+#include "folder_dialog.h"
+#include "game_install_ui.h"
 #include "game_process.h"
 #include "header_art.h"
 #include "host.h"
 #include "incident_page.h"
+#include "install_source.h"
 #include "launcher_quit.h"
 #include "localization/ui_text.h"
 #include "options.h"
@@ -72,8 +75,6 @@ const ImVec4 kActionEdge = ImVec4(kTealRed / 255.0f, kTealGreen / 255.0f, kTealB
 const ImVec4 kActionLink = ImVec4(kLightCyanRed / 255.0f, kLightCyanGreen / 255.0f, kLightCyanBlue / 255.0f, 1.0f);
 constexpr double kPlayFeedbackSeconds = 0.4;
 constexpr char kPortTitle[] = "13 Sentinels: Aegis Rim PC Port";
-constexpr char kInstallTitle[] = "Select your 13 Sentinels: Aegis Rim base game package";
-constexpr char kInstallUpdateTitle[] = "Select your 13 Sentinels: Aegis Rim update package";
 const std::string kPortUrl = std::string("https://") + kPortRepository;
 
 ImGuiKey ImGuiKeyOf(int scancode) {
@@ -91,10 +92,11 @@ int ScancodeOf(ImGuiKey key) {
     return 0;
 }
 std::string GameFilesHelp() {
-    return Tr("Select your own legally obtained package (.pkg). Supported: ") + SupportedBuildsText() +
+    return Tr("Select your own legally obtained package (.pkg), or a folder it was already extracted to. Supported: ") +
+           SupportedBuildsText() +
            Tr(". The base game is required and plays on its own; the update is optional and can be added later. The game is "
-              "unpacked into the game folder next to the program (up to 5 GB). No game files are included. Reinstalling "
-              "keeps your saves and settings.");
+              "unpacked or copied into the game folder next to the program (up to 5 GB); your package or folder is not "
+              "changed. No game files are included. Reinstalling keeps your saves and settings.");
 }
 #ifdef _WIN32
 constexpr char kShowLauncherHelp[] = "Off starts the game directly. Hold Shift while starting to bring it back.";
@@ -254,8 +256,8 @@ const char* StatusTitle(GameFileState state) {
 std::string StatusDetail(GameFileState state) {
     switch (state) {
     case GameFileState::kValid: return "";
-    case GameFileState::kMissing: return Tr("Install the game from your own .pkg file.");
-    case GameFileState::kDifferentVersion: return Tr("Install a supported build from your own .pkg file.");
+    case GameFileState::kMissing: return Tr("Install the game from your own .pkg file or extracted folder.");
+    case GameFileState::kDifferentVersion: return Tr("Install a supported build from your own .pkg file or extracted folder.");
     case GameFileState::kReadError: return Tr("Check that the game folder can be read, then install again.");
     }
     return "";
@@ -444,7 +446,7 @@ private:
             }
         }
         if (const std::optional<std::filesystem::path> picked = browser_.Draw(fonts_.regular, fonts_.size, LauncherTheme())) {
-            StartInstall(Utf8(*picked), browsing_for_);
+            StartInstall(Utf8(*picked), {browser_.source(), browser_.kind()});
         }
         if (play_.starting()) {
             DrawStartingMessage();
@@ -541,7 +543,7 @@ private:
             Log("settings saved, starting the game");
             break;
         case PlayRequest::kFilesNotReady:
-            launcher_->SetStatus(std::string(StatusTitle(files_)) + Tr(". Install the game files first."), 6.0);
+            launcher_->SetStatus(std::string(FilesTitle()) + Tr(". Install the game files first."), 6.0);
             break;
         case PlayRequest::kBusy:
             launcher_->SetStatus(prompts_.running() ? "Wait for the game file changes to finish."
@@ -571,6 +573,7 @@ private:
         const GameCheck check = CheckAndLog(paths_);
         files_ = check.state;
         build_ = check.build;
+        mixed_files_ = MixedFilesText(check);
         eboot_sha256_ = check.eboot_sha256;
         languages_ = LanguagesOf(paths_.app0, build_);
         installed_builds_ = PreparedBuilds(RootsOf(paths_));
@@ -711,11 +714,16 @@ private:
         return {};
     }
 
+    const char* FilesTitle() const {
+        return mixed_files_.empty() ? StatusTitle(files_) : Tr("The installed game mixes different versions");
+    }
+
     void PagePlay(trg::Ui& ui) {
         const bool ready = files_ == GameFileState::kValid;
-        const std::string title = ready && build_ ? std::string(StatusTitle(files_)) + " \xC2\xB7 " + build_->label
-                                                  : StatusTitle(files_);
-        const std::string detail = ready && build_ ? BuildMetadataText(*build_) : StatusDetail(files_);
+        const std::string title = ready && build_ ? std::string(StatusTitle(files_)) + " \xC2\xB7 " + build_->label : FilesTitle();
+        const std::string detail = ready && build_          ? BuildMetadataText(*build_)
+                                   : mixed_files_.empty() ? StatusDetail(files_)
+                                                          : mixed_files_ + Tr(" Install the game again.");
         ui.StatusCard(ready ? trg::Status::kReady : trg::Status::kAttention, title.c_str(), detail.c_str());
         if (!install_failure_.empty()) {
             ui.Spacer(4);
@@ -727,22 +735,18 @@ private:
         }
         ui.Row("Game files");
         if (!ui.TaskProgress(install_)) {
-            const bool clicked = ready ? ImGui::Button(Tr("Reinstall game..."), ImVec2(-FLT_MIN, 0))
-                                       : ui.AccentButton("Install game...");
-            if (clicked) {
-                BrowseAndInstall(PackageKind::kBase);
+            if (const auto request = InstallGameButton(ui, ready, [this] { return InstallAllowed(); })) {
+                BrowseAndInstall(*request);
             }
         }
         ui.EndRows();
         ui.Help(GameFilesHelp().c_str());
         if (ready) {
             ui.Row("Update", kUpdateHelp);
-            ImGui::BeginDisabled(install_.running());
-            if (ImGui::Button(Tr("Install update..."), ImVec2(-FLT_MIN, 0))) {
-                BrowseAndInstall(PackageKind::kUpdate);
+            if (const auto request = InstallUpdateButton(install_.running(), [this] { return InstallAllowed(); })) {
+                BrowseAndInstall(*request);
             }
-            ImGui::EndDisabled();
-            if (build_ && !InstalledUpdatesOf(RootsOf(paths_), build_->title_id).empty()) {
+            if (build_ && CanRemoveUpdatesOf(RootsOf(paths_), build_->title_id)) {
                 const std::string question = std::string(Tr("Remove installed updates?")) + "\n\n" +
                                              Tr("This removes installed game updates for ") + build_->title_id +
                                              Tr(" and returns the game to version 1.00") + "\n" +
@@ -763,11 +767,7 @@ private:
 #ifdef _WIN32
         return false;
 #else
-        const std::string_view preference = FileChooserPreference();
-        if (preference != "") {
-            return preference == "builtin";
-        }
-        return std::system("command -v zenity >/dev/null 2>&1 || command -v kdialog >/dev/null 2>&1") != 0;
+        return UseOwnChooser(FileChooserPreference(), DesktopHasChooser);
 #endif
     }
 
@@ -794,18 +794,44 @@ private:
                              removed.ok() ? 6.0 : 8.0);
     }
 
-    void BrowseAndInstall(PackageKind kind) {
-        if (install_.running() || prompts_.running() || browser_.active() || BuildPinned()) {
+    bool InstallAllowed() {
+        const char* reason = InstallBlockedReason({install_.running(), prompts_.running(), browser_.active(), BuildPinned()});
+        if (reason) {
+            launcher_->SetStatus(reason, 6.0);
+        }
+        return !reason;
+    }
+
+    void BrowseAndInstall(const InstallRequest& request) {
+        if (!InstallAllowed()) {
             return;
         }
+        const auto [source, kind] = request;
+        Log("%s source selected: %s", kind == PackageKind::kUpdate ? "update" : "game",
+            source == InstallSource::kPackage ? "PKG file" : "extracted folder");
+        const auto open_browser = [&] { browser_.Open(paths_.app0.parent_path().parent_path().parent_path(), source, kind); };
         if (UseBuiltInChooser()) {
-            browsing_for_ = kind;
-            browser_.Open(paths_.app0.parent_path().parent_path().parent_path());
+            open_browser();
             return;
         }
-        StartInstall(trg::BrowseForFile(Tr(kind == PackageKind::kUpdate ? kInstallUpdateTitle : kInstallTitle),
-                                        {{Tr("PS4 packages (*.pkg)"), "*.pkg"}}),
-                     kind);
+        std::string problem;
+        SourceChoosers choosers;
+        choosers.file = [](const std::string& title, const std::vector<trg::FileFilter>& filters) {
+            return trg::BrowseForFile(title, filters);
+        };
+        choosers.folder = [&problem](const std::string& title) {
+            FolderChoice choice = BrowseForGameFolder(title);
+            problem = std::move(choice.problem);
+            return choice.folder;
+        };
+        const std::string picked = ChooseInstallSource(source, kind, choosers);
+        if (!problem.empty()) {
+            Log("folder window: %s", problem.c_str());
+            launcher_->SetStatus(Tr("The folder window could not give that folder. Choose it here instead."), 8.0);
+            open_browser();
+            return;
+        }
+        StartInstall(picked, request);
     }
 
     // A run pinned with TSR_GAME_BUILD keeps its build.
@@ -814,36 +840,20 @@ private:
         if (!pinned || !*pinned) {
             return false;
         }
-        Log("game build pinned by %s=%s: package selection is off", kPinnedBuildVariable, pinned);
+        Log("game build pinned by %s=%s: installing is off", kPinnedBuildVariable, pinned);
         return true;
     }
 
-    void StartInstall(const std::string& picked, PackageKind kind) {
+    void StartInstall(const std::string& picked, const InstallRequest& request) {
         if (picked.empty() || BuildPinned()) {
             return;
         }
         install_failure_.clear();
         install_failure_text_.clear();
         outcome_ = std::make_shared<InstallResult>();
-        const bool started = install_.Start(
-            "Checking the package...",
-            [outcome = outcome_, source = PathFromUtf8(picked), roots = RootsOf(paths_),
-             replace = files_ == GameFileState::kValid, kind](trg::Task& task) {
-                InstallHooks hooks;
-                hooks.replace_active = replace;
-                hooks.expected = kind;
-                hooks.phase = [&task](const char* text) {
-                    task.SetLabel(text);
-                    task.Progress(0, 0);
-                };
-                hooks.progress = [&task](uint64_t done, uint64_t total) {
-                    task.Progress(static_cast<long long>(done), static_cast<long long>(total));
-                    return !task.cancelled();
-                };
-                *outcome = InstallGame(source, roots, hooks);
-                return outcome->ok() ? std::string() : std::string(DescribeInstall(*outcome).title);
-            });
-        if (started) {
+        InstallHooks hooks;
+        hooks.replace_active = files_ == GameFileState::kValid;
+        if (StartInstallTask(install_, request, PathFromUtf8(picked), RootsOf(paths_), std::move(hooks), outcome_)) {
             Log("installing the game from %s", picked.c_str());
         }
     }
@@ -887,6 +897,10 @@ private:
             launcher_->SetStatus(status, 6.0);
             RefreshPrompts();
             return;
+        }
+        if (outcome->status == InstallStatus::kWriteFailed || outcome->status == InstallStatus::kUnexpected) {
+            paths_ = ActiveBuildPaths(RootsOf(paths_));
+            Recheck();
         }
         if (outcome->status == InstallStatus::kCancelled) {
             Log("game install cancelled");
@@ -1400,6 +1414,7 @@ private:
     GamePaths paths_;
     GameFileState files_;
     const GameBuild* build_ = nullptr;
+    std::string mixed_files_; // which installed file is from another build
     std::string eboot_sha256_; // as read: an alternate packaging of a build has its own
     LanguageSupport languages_;
     LauncherHost host_;
@@ -1435,7 +1450,6 @@ private:
     std::string unsupported_logged_; // the prompt asset lines last logged, so a refresh repeats nothing
     trg::Task refresh_;
     PackageBrowser browser_;
-    PackageKind browsing_for_ = PackageKind::kBase;
     std::vector<const GameBuild*> installed_builds_;
     std::string install_failure_;
     std::string install_failure_text_;
@@ -1496,7 +1510,11 @@ TsrLauncherResult PlayOrExplain(const TsrLauncherConfig& config, const LauncherS
 
 extern "C" TsrLauncherResult tsr_launcher_run(const TsrLauncherConfig* config) {
     using namespace tsr;
-    const GamePaths paths{PathFromUtf8(config->app0 ? config->app0 : ""), PathFromUtf8(config->image_dir ? config->image_dir : "")};
+    GamePaths paths{PathFromUtf8(config->app0 ? config->app0 : ""), PathFromUtf8(config->image_dir ? config->image_dir : "")};
+    if (FinishInterruptedInstalls(RootsOf(paths))) {
+        paths = ActiveBuildPaths(RootsOf(paths));
+        Log("an interrupted installation was put in order");
+    }
     LauncherSettings settings(SettingsPath(*config));
     const GameCheck check = CheckAndLog(paths);
     const bool ready = check.state == GameFileState::kValid;

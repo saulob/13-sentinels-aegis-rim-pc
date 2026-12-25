@@ -14,7 +14,11 @@ chmod +x 13SentinelsAegisRimPC-v0.1.0-x86_64.AppImage
 
 It needs x86-64, glibc 2.31 or newer, and a Vulkan 1.3 loader and driver (Ubuntu 20.04's own `libvulkan1` 1.2.131 is
 too old: the launcher still opens and Play explains the problem). On the **Play** page, **Install game...** installs a
-supported base `.pkg`, **Install update...** an update of the same region; see `packaging/README-linux.txt`.
+[supported](../README.md#supported-versions) base game and **Install update...** an update of the same region, each
+**From PKG file...** or **From extracted folder...**: the folder with `eboot.bin`, `sce_sys/param.sfo`, `sce_module/` and
+the `.CPK` archives. It holds a base game, an update alone, or a base game with an update's files already copied over it.
+Its files are copied, so it can be moved or deleted once the installation is complete
+([README](../README.md#installing-from-an-extracted-folder)). See also `packaging/README-linux.txt`.
 
 | Data | Where |
 | --- | --- |
@@ -45,7 +49,7 @@ pins change.
 | Command | Result |
 | --- | --- |
 | `tools/build.sh` | fetches `gpu/deps.txt`, builds FFmpeg once, builds `build/cmake/linux/bin/13_sentinels_aegis_rim` |
-| `tools/build.sh --test` | also builds and runs the 25 headless Linux tests (`TSR_TEST_IMAGES`: the real boot images of the nine builds) |
+| `tools/build.sh --test` | also builds and runs the 27 headless Linux tests (`TSR_TEST_IMAGES`: the real boot images of the nine builds) |
 | `tools/test-linux.sh TEST...` | brings a Linux mirror of the checkout up to date and builds and runs only those tests there |
 | `tools/package-linux.sh` | `dist/13SentinelsAegisRimPC-v<version>-x86_64.AppImage` and `.sha256`; debug symbols in `dist/<name>-symbols/` |
 | `tools/package-linux.sh --self-test` | runs every release check on fixtures that must pass and fixtures that must fail |
@@ -194,7 +198,7 @@ contracts to be identical.
 
 | Feature | Linux |
 | --- | --- |
-| Nine builds (USA 1.00/1.01/1.02, Europe 1.00/1.01, Japan 1.00/1.03/1.04, Asia 1.00), Install Game, Install Update, Remove Update, cross-CUSA update refusal, active build choice | same code and tables |
+| Nine builds (USA 1.00/1.01/1.02, Europe 1.00/1.01, Japan 1.00/1.03/1.04, Asia 1.00), Install Game and Install Update from a `.pkg` or an extracted folder, Remove Update, cross-CUSA update refusal, active build choice | same code and tables |
 | Skip Intro, Exit Game, render resolutions (480p to 4K) and the PS4 Pro path, 60 FPS, LZCNT rewrite, BMI1 and MOVBE emulation, GPU command snapshots | same code and site tables |
 | Xbox and PlayStation prompts, controllers (SDL3), text languages, voice behaviour | same code and patches |
 | Saves per TITLE_ID, prologue demo transfer, trophies | same code; files under `user/` |
@@ -204,7 +208,7 @@ contracts to be identical.
 | Hashes and ciphers (PKG, trophies) | `launcher/crypto_openssl.cpp` instead of CNG, identical results |
 | Guest memory, faults, threads, fibers | `memfd` and `mmap` below 1 TiB, `SIGSEGV`, `arch_prctl` (the same as Dragon's Crown Pro PC) |
 | Logs | `runtime_log_posix.c`: `logs/13_sentinels_aegis_rim_NNN.log`, echoed to the terminal |
-| File chooser for Install | `zenity` or `kdialog`, else the launcher's own chooser (`TSR_FILE_CHOOSER=builtin` or `native`) |
+| File and folder chooser for Install | `zenity` or `kdialog`, else the launcher's own chooser, usable with a controller (`TSR_FILE_CHOOSER=builtin` or `native`) |
 | Open folder | `xdg-open` |
 | Shift at start | read from the X server; on Wayland use `--launcher` or the desktop entry's **Show launcher** |
 | Port updates | the AppImage file (`$APPIMAGE`, never its mount, an extracted copy or `/tmp/.mount_*`) is replaced after its SHA-256 is checked, keeps its mode, is restarted from the same path, and is put back if the new one cannot start; downloads use `curl` |

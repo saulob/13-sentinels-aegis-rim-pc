@@ -1,11 +1,22 @@
 #include "file_browser.h"
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <system_error>
 
+#include "install_fs.h"
 #include "utf8.h"
 
 namespace fs = std::filesystem;
@@ -33,7 +44,7 @@ fs::path HomeFolder() {
 
 void AddIfFolder(std::vector<Place>& places, std::string label, const fs::path& path) {
     std::error_code ec;
-    if (path.empty() || !fs::is_directory(path, ec)) {
+    if (path.empty() || !fs::is_directory(installfs::Extended(path), ec)) {
         return;
     }
     for (const Place& place : places) {
@@ -67,7 +78,7 @@ FolderListing ListFolder(const fs::path& folder, std::string_view extension, boo
     FolderListing listing;
     listing.folder = folder;
     std::error_code ec;
-    fs::directory_iterator it(folder, ec), end;
+    fs::directory_iterator it(installfs::Extended(folder), ec), end;
     if (ec) {
         return listing;
     }
@@ -123,6 +134,22 @@ std::vector<Place> StandardPlaces(const fs::path& program_folder) {
     AddChildren(places, "/media");
     AddChildren(places, "/mnt");
     AddIfFolder(places, "Computer", "/");
+#endif
+    return places;
+}
+
+std::vector<Place> DrivePlaces() {
+    std::vector<Place> places;
+#ifdef _WIN32
+    const DWORD drives = GetLogicalDrives();
+    for (int i = 0; i < 26; ++i) {
+        const std::string label = std::string(1, static_cast<char>('A' + i)) + ":";
+        const fs::path root = label + "\\";
+        // Not opened here: an unreachable network drive would block the window.
+        if (drives >> i & 1 && GetDriveTypeW(root.c_str()) != DRIVE_CDROM) {
+            places.push_back({label, root});
+        }
+    }
 #endif
     return places;
 }

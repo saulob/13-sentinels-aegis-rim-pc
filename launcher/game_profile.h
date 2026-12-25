@@ -57,10 +57,20 @@ struct GameBuild {
     const char* code_build = "";
     // Other packagings of the same finished game whose eboot.bin differs only in its SDK version fields.
     std::span<const char* const> alternate_eboots = {};
+    bool update_modules = false; // the update's package replaces the base's sce_module
+    // SHA-256 of the sce_module files that go with eboot_sha256, in kBundledModules order; builds share them.
+    std::span<const char* const> modules = {};
 };
 
 // The executable is one of the build's: its own eboot.bin or an alternate packaging of it.
 bool IsBuildExecutable(const GameBuild& build, std::string_view sha256);
+
+// The build other than `build` that runs with this file as its kBundledModules[module]: its base before another build of
+// the title, that before another region. nullptr when it is `build`'s own or no known one.
+const GameBuild* OtherModuleBuild(const GameBuild& build, size_t module, std::string_view sha256, std::span<const GameBuild> builds);
+
+// The labels of the supported builds that run with this file, empty for an unknown one.
+std::string BuildsWithModule(size_t module, std::string_view sha256);
 
 // The supported builds: the base first, then its updates.
 std::span<const GameBuild> SupportedBuilds();

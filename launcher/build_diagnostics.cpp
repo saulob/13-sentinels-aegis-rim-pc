@@ -5,11 +5,13 @@
 #include <cstdarg>
 #include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <string_view>
 #include <system_error>
 
 #include "crypto.h"
 #include "game_files.h"
+#include "install_fs.h"
 #include "utf8.h"
 
 namespace tsr {
@@ -27,7 +29,7 @@ constexpr size_t kMaxListedFiles = 60;
 // The other releases of the game, so that a package of one is told apart from an unrelated game.
 class FolderSource final : public GameSource {
 public:
-    explicit FolderSource(fs::path root) : root_(std::move(root)) {}
+    explicit FolderSource(const fs::path& root) : root_(installfs::Extended(root)) {}
 
     std::string Kind() const override { return "game folder"; }
 
@@ -76,7 +78,7 @@ public:
         return true;
     }
 
-    fs::path LocalPath(const std::string& path) const { return root_ / PathFromUtf8(path); }
+    fs::path LocalPath(const std::string& path) const { return installfs::Extended(root_ / PathFromUtf8(path)); }
 
 private:
     fs::path root_;
@@ -225,10 +227,12 @@ void DescribeExecutables(Lines& out, const GameSource& source, const std::string
     } else {
         out.Add("eboot.bin: missing or unreadable");
     }
-    for (const char* name : kBundledModules) {
-        const std::string path = std::string("sce_module/") + name;
+    for (size_t i = 0; i < std::size(kBundledModules); ++i) {
+        const std::string path = std::string("sce_module/") + kBundledModules[i];
         if (source.Read(path, kMaxModule, bytes)) {
-            out.Add("%s: %zu bytes, SHA-256 %s", path.c_str(), bytes.size(), Shown(Sha256Of(bytes)).c_str());
+            const std::string sha = Sha256Of(bytes), builds = BuildsWithModule(i, sha);
+            out.Add("%s: %zu bytes, SHA-256 %s", path.c_str(), bytes.size(), Shown(sha).c_str());
+            out.Add("  %s", builds.empty() ? "matches no supported build" : ("the one of " + builds).c_str());
         } else {
             out.Add("%s: missing or unreadable", path.c_str());
         }

@@ -35,6 +35,9 @@ struct Place {
 // drives such as the Steam Deck's SD card.
 std::vector<Place> StandardPlaces(const std::filesystem::path& program_folder);
 
+// The drives of a Windows computer; empty elsewhere, where the places above reach every folder.
+std::vector<Place> DrivePlaces();
+
 // The first of the places that holds a file with `extension`, else the first place, else the current folder.
 std::filesystem::path StartingFolder(const std::vector<Place>& places, std::string_view extension);
 

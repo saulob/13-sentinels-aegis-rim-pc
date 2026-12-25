@@ -233,7 +233,7 @@ constexpr Counterpart kCounterparts[] = {
     {"hashes and ciphers", "launcher/crypto_win.cpp", "BCrypt", "launcher/crypto_openssl.cpp", "EVP_"},
     {"Bug Report HTTPS", "launcher/http_post.cpp", "WinHttpSendRequest", "launcher/http_post.cpp", "SSL_connect"},
     {"portable data folder", "launcher/paths.cpp", "GetModuleFileNameW", "launcher/paths.cpp", "getenv(\"APPIMAGE\")"},
-    {"file chooser", "third_party/trg-launcher/src/platform.cpp", "GetOpenFileNameW", "launcher/launcher.cpp", "zenity"},
+    {"file chooser", "third_party/trg-launcher/src/platform.cpp", "GetOpenFileNameW", "launcher/install_source.cpp", "zenity"},
     {"open folder", "third_party/trg-launcher/src/platform.cpp", "ShellExecute", "third_party/trg-launcher/src/platform.cpp", "xdg-open"},
     {"Shift at start", "launcher/shift_key.cpp", "trg::ShiftHeld()", "launcher/shift_key.cpp", "XQueryKeymap"},
     {"update download", "third_party/trg-launcher/src/download.cpp", "WinHttpOpen", "third_party/trg-launcher/src/download.cpp", "\"curl\""},

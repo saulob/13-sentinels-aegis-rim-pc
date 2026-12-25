@@ -35,6 +35,21 @@ builds of their own; every feature site (render size, Skip Intro, Exit Game, LZC
 structure and checked against the real code. Their imports all bind; the Japanese 1.03/1.04 and Asian games also call
 `sceSaveDataTransferringMount` (the prologue demo's save), which the runtime answers.
 
+## Bundled modules
+
+SHA-256 of `libc.prx`, `libSceFios2.prx` and `libSceNpToolkit2.prx`; the profile keeps them next to each `eboot.bin`.
+
+| Builds | Modules |
+|---|---|
+| CUSA19610 1.00 and 1.01, CUSA19620 1.00 and 1.01, CUSA10602 1.03 | `848c8fca…fdeb`, `5c0b66d6…bdc6`, `0a27321f…15d5` |
+| CUSA19610 1.02, CUSA10602 1.04 | `5d8cf05d…7d5d`, `e92d2142…dce5`, `5935e116…5590` |
+| CUSA10602 1.00 | `63d9c111…fbb5`, `f5dc7e27…1272`, `4149f55f…4f0a` |
+| CUSA18093 1.00 | `1134dd79…c5ea`, `ad2ab8c6…12a9`, `91183ec4…e2b5` |
+
+USA 1.01 and Europe 1.01 ship no modules and run with the base game's. Every executable's imports bind against every set,
+so a mix can only be recognized by these hashes; the installer refuses one. The modules of Europe 1.01's older-firmware
+packaging (`123730cd…6b28`) are not known: with that executable only damaged modules are refused.
+
 ## Executable
 
 Both eboots are plaintext PS4 SELF, x86-64 ELF type `0xfe10` with the usual layout: code at 0, SCE_RELRO at `0xc00000`,
