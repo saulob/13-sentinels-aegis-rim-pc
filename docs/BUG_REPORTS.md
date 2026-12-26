@@ -18,9 +18,33 @@ project's service.
    `user\bug_reports.json` and is sent only to ask about that one report.
 4. **My Reports** lists the reports sent from this PC. Their status, the fixed version and the developer's reply are
    fetched only when the player presses **Refresh**; **What was sent** reads the stored report back the same way.
+5. The developer can ask the player to test something. The report then asks "Did this fix the issue?", and one answer is
+   sent back (below).
 
 If the service cannot be reached, for example offline or blocked by a firewall, the page says so and keeps the text. **Save report** writes the same filtered report to `logs\reports\` for attaching to a GitHub issue. The game is
 fully playable without any of this.
+
+## Replies and test requests
+
+After a Refresh, a report with a new message from the developer shows **New reply**, and one whose status alone changed
+shows **Updated**. A dot beside Bug Report in the sidebar marks both, and a notice at the top of the page leads to them,
+unread replies first. Opening a report marks that report as read, and no other.
+
+| Status | Means |
+|---|---|
+| New | received |
+| Investigating | the developer is looking into it |
+| Awaiting player test | the developer asks you to try something and answer |
+| Fixed | fixed, usually with the version |
+| Cannot reproduce, Duplicate, Not a bug, Closed | nothing more is expected from you |
+
+A report that is Awaiting player test offers **Yes, fixed** and **No, still happening**. Pressing one sends it, and each
+request takes one answer, which cannot be changed. If the developer changes the request, it can be answered again. After No, **Send a new report** goes to the form with the newest logs; it keeps text already typed
+and sends nothing by itself.
+
+If the connection drops while an answer is sent, the page says that it was not confirmed. Answering again is safe: the
+service keeps the first answer, and the page then shows that one. **No longer available** marks a report the developer has
+deleted; its last known status stays on this PC until it is removed from the list.
 
 ## What is sent
 
@@ -40,6 +64,9 @@ Exactly the fields of the preview, and nothing else:
 With the report of a refused installation the same fields hold: the selected game instead of the installed one, no
 renderer, GPU, driver or resolution, the name of the log that also has the block, and the report itself as log_text, from
 its start. No log is read for it.
+
+An answer to a test request holds the report's ticket and receipt, which request it answers, fixed or not fixed, the
+launcher version and the game build. Nothing else.
 
 Not sent: saves, game files, screenshots, settings files, crash dumps, other logs. No report is sent for a crash by
 itself, and no log is sent without the player's confirmation.
@@ -111,8 +138,8 @@ every private value**, which is why the page shows the preview and says so.
 - The launcher never listens, binds or opens a port, does not touch Windows Firewall, does not ask for administrator
   rights, and does not use UPnP, STUN or hole punching. An ordinary firewall allows outgoing HTTPS already; if a security
   program blocks it, the page says so and names port 443.
-- Connections happen only from three buttons: Send report (after confirming), Refresh and What was sent. Nothing happens
-  at startup, when the page opens, or in the background. `tests/bug_report_tests.cpp` checks this in the source.
+- Connections happen only from these buttons: Send report (after confirming), Yes, fixed or No, still happening, Refresh,
+  and What was sent. Nothing happens at startup, when the page opens, or in the background.
 - Timeouts: 8 s to connect, 15 s to send, 20 s to receive, 30 s in all.
 - The game process has no network code: its PS4 network and HTTP calls answer "not connected".
 
@@ -128,7 +155,8 @@ keeps the text and offers **Save report**; Play and the game are unaffected.
 `tools\test.ps1 -Group Launcher` builds and runs `tsr-bug-report-tests` (no window, no network: a stand-in transport and
 synthetic logs) and then the Worker's tests with Node's own runner on an in-memory database. The launcher test leaves the
 request its client builds, and the Worker test checks that the service accepts it. `tools\test.ps1 -Issue 3,5` runs the
-tests of the unsupported version reports, on Windows and Linux.
+tests of the unsupported version reports, on Windows and Linux. `tools\test.ps1 -Group BugReportAdmin` runs those of the
+service, the dashboard, replies and test requests ([BUG_REPORT_ADMIN.md](BUG_REPORT_ADMIN.md#tests)).
 
 ## Minimal production test
 
@@ -138,3 +166,7 @@ tests of the unsupported version reports, on Windows and Linux.
    versions, OS, renderer, GPU and the sanitized log are there.
 4. Set the status to **Investigating**, write a message to the player, press Save status.
 5. In the launcher, My Reports, press **Refresh**: the status reads Investigating and "Message from developer" shows the text.
+6. Set **Awaiting player test** with a message; in the launcher, Refresh and answer. After Refresh in the dashboard the
+   report shows the answer, and its status is unchanged.
+
+Everything else about the dashboard is in [BUG_REPORT_ADMIN.md](BUG_REPORT_ADMIN.md).

@@ -1,0 +1,58 @@
+{
+  "first_revision": 1700000121000,
+  "second_revision": 1700000421000,
+  "answers": {
+    "investigating": {
+      "status": 200,
+      "body": "{\"reports\":[{\"ticket\":\"13S-ABCDEF\",\"status\":\"investigating\",\"status_updated_at\":1700000000001,\"player_message\":\"Looking into it.\"}]}"
+    },
+    "investigating_0_1_0": {
+      "status": 200,
+      "body": "{\"reports\":[{\"ticket\":\"13S-ABCDEF\",\"status\":\"investigating\",\"status_updated_at\":1700000000001,\"player_message\":\"Looking into it.\"}]}"
+    },
+    "awaiting": {
+      "status": 200,
+      "body": "{\"reports\":[{\"ticket\":\"13S-ABCDEF\",\"status\":\"investigating\",\"current_status\":\"awaiting_player_test\",\"test_feedback\":\"pending\",\"status_updated_at\":1700000121000,\"player_message\":\"Install 0.2.0, load the save\\nand tell me — did it freeze? 日本\"}]}"
+    },
+    "saved": {
+      "status": 200,
+      "body": "{\"ticket\":\"13S-ABCDEF\",\"revision\":1700000121000,\"test_feedback\":\"not_fixed\",\"test_feedback_at\":1700000181000}"
+    },
+    "saved_again": {
+      "status": 200,
+      "body": "{\"ticket\":\"13S-ABCDEF\",\"revision\":1700000121000,\"test_feedback\":\"not_fixed\",\"test_feedback_at\":1700000181000}"
+    },
+    "already_answered": {
+      "status": 409,
+      "body": "{\"error\":\"already_answered\",\"ticket\":\"13S-ABCDEF\",\"revision\":1700000121000,\"test_feedback\":\"not_fixed\",\"test_feedback_at\":1700000181000}"
+    },
+    "awaiting_answered": {
+      "status": 200,
+      "body": "{\"reports\":[{\"ticket\":\"13S-ABCDEF\",\"status\":\"investigating\",\"current_status\":\"awaiting_player_test\",\"test_feedback\":\"not_fixed\",\"test_feedback_at\":1700000181000,\"status_updated_at\":1700000121000,\"player_message\":\"Install 0.2.0, load the save\\nand tell me — did it freeze? 日本\"}]}"
+    },
+    "stale": {
+      "status": 409,
+      "body": "{\"error\":\"stale_request\"}"
+    },
+    "awaiting_again": {
+      "status": 200,
+      "body": "{\"reports\":[{\"ticket\":\"13S-ABCDEF\",\"status\":\"investigating\",\"current_status\":\"awaiting_player_test\",\"test_feedback\":\"pending\",\"status_updated_at\":1700000421000,\"player_message\":\"Please try 0.2.1.\"}]}"
+    },
+    "unsupported_0_1_0": {
+      "status": 404,
+      "body": "{\"error\":\"not_found\"}"
+    },
+    "fixed": {
+      "status": 200,
+      "body": "{\"reports\":[{\"ticket\":\"13S-ABCDEF\",\"status\":\"fixed\",\"status_updated_at\":1700000601000,\"fixed_version\":\"0.2.1\",\"player_message\":\"Fixed.\"}]}"
+    },
+    "gone": {
+      "status": 404,
+      "body": "{\"error\":\"not_found\",\"detail\":\"report\"}"
+    },
+    "removed": {
+      "status": 200,
+      "body": "{\"reports\":[]}"
+    }
+  }
+}

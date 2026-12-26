@@ -66,6 +66,8 @@ linux_tests=(
     tsr-ultrawide-ui-tests
     tsr-mods-ui-tests
     tsr-bug-report-tests
+    tsr-bug-report-feedback-tests
+    tsr-bug-report-ui-tests
     tsr-window-tests
     tsr-sdl-compat-tests
     tsr-update-tests

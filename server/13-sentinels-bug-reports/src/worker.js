@@ -39,6 +39,10 @@ export class BugReportDesk extends DurableObject {
     return this.service.read(claim, address);
   }
 
+  feedback(claim, answer, address) {
+    return this.service.feedback(claim, answer, address);
+  }
+
   list() {
     return this.service.list();
   }
@@ -49,6 +53,10 @@ export class BugReportDesk extends DurableObject {
 
   setStatus(ticket, change) {
     return this.service.setStatus(ticket, change);
+  }
+
+  remove(ticket) {
+    return this.service.remove(ticket);
   }
 }
 

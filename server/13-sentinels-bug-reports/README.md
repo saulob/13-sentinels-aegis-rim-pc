@@ -4,7 +4,7 @@ A Cloudflare Worker with one SQLite-backed Durable Object. Players' launchers fi
 them, in the private dashboard at `/admin`. It is independent of every other project's service: its own Worker, its own
 Durable Object and database, its own secret, no player identities.
 
-Nothing in the repository's tooling deploys it. The steps below are run by hand.
+Nothing deploys it automatically. The steps below are run by hand.
 
 ## What it is
 
@@ -14,8 +14,9 @@ Nothing in the repository's tooling deploys it. The steps below are run by hand.
 | `/v1/reports` | POST | launcher | file a report; answers `201 {ticket, receipt, submitted_at}` |
 | `/v1/reports/status` | POST | launcher | up to 30 `{ticket, receipt}` claims; answers the status of those that match |
 | `/v1/reports/read` | POST | launcher | `{ticket, receipt}`; answers the stored report to its owner |
+| `/v1/reports/feedback` | POST | launcher | the owner's answer to the open test request (below) |
 | `/admin` | GET | you | the dashboard page (static; holds no data) |
-| `/admin/api/reports[/<ticket>[/log\|/status]]` | GET, POST | you | list, read, download the log, set the status; Bearer token |
+| `/admin/api/reports[/<ticket>[/log\|/status]]` | GET, POST, DELETE | you | list, read, download the log, set the status, delete; Bearer token |
 
 Requests are JSON over HTTPS (`Content-Type: application/json`). A request that carries an `Origin` header (a web page)
 is refused, there are no CORS headers, bodies are cut at 192 KiB while read, and fields are validated before the
@@ -26,12 +27,35 @@ Limits: 3 reports per hour and 10 per day per connection address (IPv6 by /64), 
 (`src/limits.js`) and an optional edge limit (`REPORT_LIMITER`, 20 requests a minute per address). The newest 500 reports
 are kept 180 days, their statuses 365 days. A report is the fields in `src/reports.js` (`READERS`), nothing else.
 
-Statuses: Open (`new`), Investigating, Fixed (with a version), Cannot reproduce, Duplicate, Not a bug, Closed, and an
-optional message to the player of up to 500 characters.
+Statuses: New, Investigating, Awaiting player test, Fixed (with a version), Cannot reproduce, Duplicate, Not a bug, Closed,
+and an optional message to the player of up to 500 characters. How to use the dashboard, and the update order, are in
+[docs/BUG_REPORT_ADMIN.md](../../docs/BUG_REPORT_ADMIN.md).
 
-The service keeps four tables: `reports`, `report_tracking` (ticket, a salted hash of the receipt, the status),
-`report_quota` (a salted hash of the address and a time, deleted after a day) and `meta` (the salt). No raw address, no
-receipt, no token and no identity is stored or logged.
+### Test requests
+
+`awaiting_player_test` is a test request. Launcher 0.1.0 forgets a report whose status it does not know, so the public
+answer keeps `status: "investigating"` and adds `current_status: "awaiting_player_test"` and
+`test_feedback: "pending" | "fixed" | "not_fixed"`. The request's revision is its `status_updated_at`, which grows with
+every saved change.
+
+`POST /v1/reports/feedback` takes exactly `{ticket, receipt, revision, result, launcher_version, game_build}`, with
+`result` `fixed` or `not_fixed`, in at most 1 KiB:
+
+| Answer | When |
+|---|---|
+| `200 {ticket, revision, test_feedback, test_feedback_at}` | stored now, or the same answer was already stored: sending it again is safe |
+| `409 already_answered`, with the stored answer | another answer was stored first; it stays |
+| `409 stale_request` | the report is not awaiting a test, or that request was changed |
+| `404 not_found`, `detail: "report"` | no such report, or not its receipt |
+
+An answer never changes the status. Answers have limits of their own: 10 at once and then one every 30 seconds per address.
+
+### Tables
+
+`reports`, `report_tracking` (ticket, a salted hash of the receipt, the status), `report_quota` (a salted hash of the
+address and a time, deleted after a day) and `meta` (the salt) are those of 0.1.0. `report_tracking` also has five columns
+for the player's last answer (`feedback...`), added in one transaction at the first request with defaults, so the 0.1.0
+Worker still runs on the same database. No raw address, no receipt, no token and no identity is stored or logged.
 
 ## Tests (headless, no network, nothing deployed)
 
@@ -40,7 +64,11 @@ cd server\13-sentinels-bug-reports
 node --test "test/*.test.js"          # Node 22 or newer; an in-memory database
 ```
 
-## Deploy (manual; nothing in this repository deploys)
+`tools\test.ps1 -Group BugReportAdmin` runs them with the launcher's half. `test/fixtures/player_answers.json` holds the
+service's own answers for the launcher's tests; after a deliberate change of the protocol write it again with
+`TSR_WRITE_ANSWERS=1` and run both halves.
+
+## Deploy (manual)
 
 Production address: `https://13-sentinels-bug-reports.saulobenigno.workers.dev`. The launcher already points at it (`kBugReportServiceUrl` in
 `launcher/game_profile.h`). SQLite-backed Durable Objects are offered on Cloudflare's free and paid Workers plans; check
@@ -55,12 +83,16 @@ $bytes = New-Object byte[] 32; [System.Security.Cryptography.RandomNumberGenerat
 ($bytes | ForEach-Object { $_.ToString('x2') }) -join ''
 
 npx wrangler secret put TSR_BUG_REPORT_ADMIN_TOKEN    # paste the token when asked
-npx wrangler deploy
+..\..\tools\worker.ps1
 curl.exe https://13-sentinels-bug-reports.saulobenigno.workers.dev/health
 start https://13-sentinels-bug-reports.saulobenigno.workers.dev/admin
 ```
 
-If `secret put` says the Worker does not exist yet, run `npx wrangler deploy` first and then `secret put`; until the secret
+From the repository root, `.\tools\worker.ps1` deploys the Worker and `.\tools\worker.ps1 -DryRun` runs
+`wrangler deploy --dry-run`, which uploads nothing. The script uses the installed Wrangler or `npx --no-install wrangler`;
+it installs nothing, does not log in and sets no secret.
+
+If `secret put` says the Worker does not exist yet, run `.\tools\worker.ps1` first and then `secret put`; until the secret
 exists `/admin` answers `503 not_configured`. The token needs 24 or more characters.
 
 `wrangler.toml` creates the Durable Object class `BugReportDesk` (migration `v1`, SQLite) and the rate-limit binding
@@ -89,7 +121,9 @@ Validate with a real submission: see the last section of `docs/BUG_REPORTS.md`.
 | `src/service.js` | the service: random values, limits, the transaction that files a report |
 | `src/reports.js` | the request fields, tickets, receipts, statuses, the SQL tables, retention |
 | `src/limits.js` | the in-memory rate limiter and address grouping |
-| `src/admin.js`, `src/admin_page.js` | the dashboard's API and its static page |
+| `src/admin.js` | the dashboard's API |
+| `src/admin_page.js` | its static page |
 | `src/sha256.js` | a synchronous SHA-256 |
 | `local/host.js` | the Node host (node:sqlite) the tests use |
 | `test/` | the tests; `test/fixtures/request.json` is the canonical request |
+| `test/legacy-0.1.0/` | the service as released with launcher 0.1.0, for the compatibility tests; never edited |

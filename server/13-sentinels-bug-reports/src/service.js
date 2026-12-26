@@ -6,19 +6,22 @@ import { toHex } from './sha256.js';
 
 export const SERVICE = '13-sentinels-bug-reports';
 export const PROTOCOL = 1;
-export const WORKER_BUILD = '2026-11-08-bug-reports';
+export const WORKER_BUILD = '2026-12-26-bug-report-admin-parity';
 
 // host: { sql: { all, get, run, transaction? }, now(), randomBytes(n), log(text) }
 export class ReportService {
   constructor(host) {
     this.host = host;
-    this.desk = new ReportDesk(host.sql, this.salt());
+    this.atomically = host.sql.transaction ?? ((work) => work());
+    this.desk = this.atomically(() => new ReportDesk(host.sql, this.salt()));
     this.guards = {
       submitAll: new RateLimiter(PROTECTION.submitAll),
       submitAddress: new RateLimiter(PROTECTION.submitAddress),
       lookupAll: new RateLimiter(PROTECTION.lookupAll),
       statusAddress: new RateLimiter(PROTECTION.statusAddress),
       readAddress: new RateLimiter(PROTECTION.readAddress),
+      feedbackAll: new RateLimiter(PROTECTION.feedbackAll),
+      feedbackAddress: new RateLimiter(PROTECTION.feedbackAddress),
     };
   }
 
@@ -50,8 +53,7 @@ export class ReportService {
   submit(report, address) {
     if (this.limited([['submitAll', 'all'], ['submitAddress', address]])) return { code: 'limit' };
     const now = this.host.now();
-    const atomically = this.host.sql.transaction ?? ((work) => work());
-    const filed = atomically(() => {
+    const filed = this.atomically(() => {
       const refusal = this.desk.refusal(address, now);
       if (refusal) return { code: refusal };
       const ticket = this.newTicket();
@@ -77,6 +79,15 @@ export class ReportService {
     return report ? { code: 'ok', report } : { code: 'not_found' };
   }
 
+  feedback(claim, answer, address) {
+    if (this.limited([['feedbackAll', 'all'], ['feedbackAddress', address]])) return { code: 'limit' };
+    const now = this.host.now();
+    return this.atomically(() => {
+      this.desk.purge(now);
+      return this.desk.answer(claim, answer, now);
+    });
+  }
+
   list() {
     return this.desk.list(this.host.now());
   }
@@ -88,6 +99,10 @@ export class ReportService {
   }
 
   setStatus(ticket, change) {
-    return this.desk.setStatus(ticket, change, this.host.now());
+    return this.atomically(() => this.desk.setStatus(ticket, change, this.host.now()));
+  }
+
+  remove(ticket) {
+    return this.atomically(() => this.desk.remove(ticket));
   }
 }

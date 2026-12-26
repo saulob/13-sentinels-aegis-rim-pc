@@ -60,11 +60,12 @@ Set-Alias wsl.exe $env:FAKE_WSL -Scope Script
 '@)
     Write-Text (Join-Path $tree 'build\cmake\clang64\build.ninja') ''
     Write-Text (Join-Path $tree 'build\cmake\clang64\CMakeCache.txt') "CMAKE_BUILD_TYPE:STRING=RelWithDebInfo`n"
-    foreach ($target in 'tsr-save-thumbnail-tests', 'tsr-save-image-tests', 'tsr-savedata-tests') { Copy-Item -LiteralPath (Join-Path $system 'hostname.exe') (Join-Path $tree "build\cmake\clang64\bin\$target.exe") }
+    foreach ($target in 'tsr-save-thumbnail-tests', 'tsr-save-image-tests', 'tsr-savedata-tests', 'tsr-bug-report-tests', 'tsr-bug-report-feedback-tests', 'tsr-bug-report-ui-tests') { Copy-Item -LiteralPath (Join-Path $system 'hostname.exe') (Join-Path $tree "build\cmake\clang64\bin\$target.exe") }
     Write-Script (Join-Path $tree 'tests\ubuntubuild_tests.ps1') @'
 foreach ($part in $env:FAKE_PARTS -split ',') { $name, $state = $part -split '='; if ($state -eq 'FAIL') { "  [$name] the expected thing" }; "$(if ($state) { $state } else { 'PASS' }) ${name}: 5 checks" }
 if ($env:FAKE_PARTS -match 'FAIL') { exit 1 }
 '@
+    Write-Script (Join-Path $tree 'tests\worker_script_tests.ps1') "Write-Host 'worker script tests passed (21 checks)'`r`n"
     return $tree
 }
 function Get-RunFile([string]$Tree, [string]$File, [string]$Run = 'run_001') { Join-Path $Tree "build\logs\validation\$Run\$File" }
@@ -306,6 +307,10 @@ exit /b 0
 '@ -replace "`r?`n", "`r`n") + "`r`n")
     $passed = "`n==> Mirroring the sources`n`n==> Toolchain clang version 20, RelWithDebInfo`n[1/2] a`n[2/2] b`n==> Test tsr-save-thumbnail-tests`nsave thumbnails: 566 checks, 0 failed`nTEST-RESULT tsr-save-thumbnail-tests PASS 2 `n" +
         "==> Test tsr-save-image-tests`nskipped: a note`nsave pictures: 167 checks, 0 failed`nTEST-RESULT tsr-save-image-tests PASS 1 `n"
+    $node = Join-Path $work 'node'
+    New-Item -ItemType Directory -Path $node | Out-Null
+    [IO.File]::WriteAllText((Join-Path $node 'node.cmd'), "@echo off`r`nif not `"%FAKE_NODE%`"==`"`" echo not ok 4 - %FAKE_NODE%`r`necho # tests 131`r`nif not `"%FAKE_NODE%`"==`"`" exit /b 1`r`nexit /b 0`r`n")
+    $reports = "`n==> Toolchain clang version 20, RelWithDebInfo`n" + -join @('tsr-bug-report-tests', 'tsr-bug-report-feedback-tests', 'tsr-bug-report-ui-tests' | ForEach-Object { "==> Test $_`nreports: 90 checks, 0 failed`nTEST-RESULT $_ PASS 1 `n" })
     $newer = Get-Command pwsh.exe -ErrorAction SilentlyContinue | Select-Object -First 1
     $cases = [ordered]@{
         both = @{ Options = '-Issue 7' }
@@ -321,6 +326,10 @@ exit /b 0
         failed = @{ Options = '-Group UbuntuBuild'; FAKE_PARTS = $every.Replace('cache', 'cache=FAIL') }
         verbose = @{ Options = '-Issue 7 -Platform Linux -Verbose' }
         list = @{ Options = '-Issue 7 -List' }
+        reports = @{ Options = '-Group BugReportAdmin'; Output = $reports; Node = "$node;$env:PATH" }
+        reportsFail = @{ Options = '-Group BugReportAdmin -Platform Windows'; FAKE_NODE = 'a migration that lost a report'; Node = "$node;$env:PATH" }
+        noNode = @{ Options = '-Group BugReportAdmin -Platform Windows'; Node = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0" }
+        reportsMixed = @{ Options = '-Group BugReportAdmin,SaveData -Platform Linux' }
         paths = @{ Options = '-Issue 7 -Platform Linux'; Output = $passed.Replace('167 checks', '0 checks'); Paths = "# this computer`r`nTSR_TEST_MOD_PACKAGE = C:\some where\a b.pkg`r`n" }
     }
     if (-not $newer) { $cases.Remove('newer'); [Console]::WriteLine('note: PowerShell 7 is not installed; only Windows PowerShell was tested') }
@@ -330,8 +339,12 @@ exit /b 0
         $case.Tree = New-Tree $name
         $output = Join-Path $case.Tree 'linux.txt'
         Write-Text $output $(if ($case.ContainsKey('Output')) { $case.Output } else { $passed })
-        $case.Values = @{ FAKE_WSL = $wsl; FAKE_OUTPUT = $output; FAKE_DISTRO = 'UbuntuBuild'; FAKE_LINUX_EXIT = '0'; FAKE_BROKEN = ''; FAKE_CONFIG = ''; FAKE_PARTS = $every; TSR_TEST_IMAGES = ''; TSR_TEST_MOD_PACKAGE = ''; TSR_TEST_GAMES = ''; TSR_PROGRESS = ''; TSR_PROGRESS_WIDTH = '' }
+        $case.Values = @{ FAKE_WSL = $wsl; FAKE_OUTPUT = $output; FAKE_DISTRO = 'UbuntuBuild'; FAKE_LINUX_EXIT = '0'; FAKE_BROKEN = ''; FAKE_CONFIG = ''; FAKE_PARTS = $every; FAKE_NODE = ''; TSR_TEST_IMAGES = ''; TSR_TEST_MOD_PACKAGE = ''; TSR_TEST_GAMES = ''; TSR_PROGRESS = ''; TSR_PROGRESS_WIDTH = '' }
         foreach ($key in @($case.Keys | Where-Object { $_ -like 'FAKE_*' })) { $case.Values[$key] = $case[$key] }
+        if ($case.ContainsKey('Node')) {
+            $case.Values.PATH = $case.Node
+            New-Item -ItemType Directory -Path (Join-Path $case.Tree 'server\13-sentinels-bug-reports') -Force | Out-Null
+        }
         if ($case.ContainsKey('Paths')) {
             New-Item -ItemType Directory -Path (Join-Path $case.Tree 'cache') | Out-Null
             Write-Text (Join-Path $case.Tree 'cache\test-paths.txt') $case.Paths
@@ -376,6 +389,14 @@ exit /b 0
     Check ($end.failed.Code -eq 1 -and $end.failed.Out -match 'FAIL  Windows \| ubuntubuild-cache: .*the expected thing') "a failed part names what failed: $($end.failed.Out)"
     Check ($end.verbose.Code -eq 0 -and $end.verbose.Out.Contains('==> Mirroring the sources') -and $end.verbose.Out.Contains('167 checks')) '-Verbose shows the whole output'
     Check ($end.list.Code -eq 0 -and $end.list.Out -match '1 issue\(s\), 4 test\(s\)' -and $end.list.Out -notmatch 'Log: ' -and -not (Test-Path -LiteralPath (Join-Path $cases.list.Tree 'build\logs'))) '-List makes no run'
+
+    Check ($end.reports.Code -eq 0 -and $end.reports.Out -match '\| BugReportAdmin\r' -and $end.reports.Out -match '(?m)^Windows    PASS    5/5\r$' -and $end.reports.Out -match '(?m)^Linux      PARTIAL 3/5\r$') "BugReportAdmin runs on both platforms: $($end.reports.Out)"
+    $log = Read-RunFile $cases.reports.Tree 'validation.log'
+    Check ($end.reports.Out -match 'SKIPPED  Linux \| 2 suites: runs on Windows only' -and $log -match 'RESULT Linux \| worker-script: SKIPPED' -and $log -match 'RESULT Linux \| bug-report-admin-service: SKIPPED' -and
+        $log.Contains('131 checks') -and $log.Contains('21 checks')) 'the service''s and worker.ps1''s tests run on Windows and are said to be left out on Linux'
+    Check ($end.reportsFail.Code -eq 1 -and $end.reportsFail.Out -match 'FAIL  Windows \| bug-report-admin-service: .*a migration that lost a report' -and $end.reportsFail.Out -match 'FAIL 4/5') "a failed service test is named and the others still run: $($end.reportsFail.Out)"
+    Check ($end.noNode.Code -eq 3 -and $end.noNode.Out -match 'SKIPPED  Windows \| bug-report-admin-service: Node\.js 22 or newer not found' -and $end.noNode.Out -match 'PARTIAL 4/5') "without Node.js the run is PARTIAL: $($end.noNode.Out)"
+    Check ($end.reportsMixed.Code -eq 1 -and $end.reportsMixed.Out -match '-Platform needs') 'with other groups -Platform is refused'
 
     $log = Read-RunFile $cases.paths.Tree 'validation.log'
     Check ($log.Contains('"TSR_TEST_MOD_PACKAGE=/wsl/tree"') -and (Read-RunFile $cases.both.Tree 'validation.log').Contains('"TSR_TEST_MOD_PACKAGE="')) 'the paths of cache\test-paths.txt reach the tests, and only there'

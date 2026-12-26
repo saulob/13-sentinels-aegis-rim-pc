@@ -10,6 +10,7 @@ namespace {
 constexpr char kReportsPath[] = "/v1/reports";
 constexpr char kStatusPath[] = "/v1/reports/status";
 constexpr char kReadPath[] = "/v1/reports/read";
+constexpr char kFeedbackPath[] = "/v1/reports/feedback";
 
 void Say(const ServiceConfig& config, const std::string& line) {
     if (config.log) config.log(line);
@@ -24,6 +25,12 @@ std::string TrimmedAscii(std::string_view text) {
 
 std::string ClaimJson(const TrackedReport& report) {
     return "{\"ticket\":" + json::Quote(report.ticket) + ",\"receipt\":" + json::Quote(report.receipt) + "}";
+}
+
+// A status the 0.1.0 launcher does not know comes as one it does, with the real one in current_status.
+std::string StatusOf(const json::Value& entry) {
+    const std::string current = entry.StringOr("current_status");
+    return ReportStatusText(current) ? current : entry.StringOr("status");
 }
 
 struct Answer {
@@ -171,10 +178,11 @@ StatusCheck FetchReportStatuses(const ServiceConfig& config, const std::vector<T
         return check;
     }
     check.reached = true;
+    for (size_t i = 0; i < std::min(reports.size(), kMostTrackedReports); ++i) check.asked.push_back(reports[i].ticket);
     for (const json::Value& entry : list->array) {
         if (!entry.IsObject() || !IsTicket(entry.StringOr("ticket"))) continue;
-        check.statuses.push_back({entry.StringOr("ticket"), entry.StringOr("status"), entry.NumberOr("status_updated_at"),
-                                  entry.StringOr("fixed_version"), entry.StringOr("player_message")});
+        check.statuses.push_back({entry.StringOr("ticket"), StatusOf(entry), entry.NumberOr("status_updated_at"),
+                                  entry.StringOr("fixed_version"), entry.StringOr("player_message"), entry.StringOr("test_feedback")});
     }
     return check;
 }
@@ -198,6 +206,38 @@ SentReportRead FetchSentReport(const ServiceConfig& config, const TrackedReport&
     read.reached = true;
     read.package = SentReportOf(*stored);
     return read;
+}
+
+FeedbackAnswer SendTestFeedback(const ServiceConfig& config, const TrackedReport& report, std::string_view result,
+                                const ReportFacts& facts) {
+    std::string body = ClaimJson(report);
+    body.back() = ',';
+    body += "\"revision\":" + std::to_string(report.status_updated_at) + ",\"result\":" + json::Quote(result) +
+            ",\"launcher_version\":" + json::Quote(facts.launcher_version) + ",\"game_build\":" + json::Quote(facts.game_build) + "}";
+    const Answer answer = Ask(config, kFeedbackPath, body, "answer");
+    const auto text = [&](const char* key) { return answer.body ? answer.body->StringOr(key) : std::string(); };
+    if (answer.status == 0) return {FeedbackOutcome::kUnreachable, {}};
+    const std::string stored = text("test_feedback");
+    const bool same_request = answer.body && answer.body->NumberOr("revision") == report.status_updated_at;
+    if (Ok(answer)) return stored == result && same_request ? FeedbackAnswer{FeedbackOutcome::kSaved, stored} : FeedbackAnswer{};
+    if (answer.error_code == "already_answered" && same_request) return {FeedbackOutcome::kAlreadyAnswered, stored};
+    if (answer.error_code == "stale_request") return {FeedbackOutcome::kStale, {}};
+    // A service from before test requests answers any unknown path without a detail.
+    if (answer.status == 404) return {text("detail") == "report" ? FeedbackOutcome::kGone : FeedbackOutcome::kUnsupported, {}};
+    return {};
+}
+
+const char* FeedbackNote(FeedbackOutcome outcome) {
+    switch (outcome) {
+    case FeedbackOutcome::kSaved:
+    case FeedbackOutcome::kGone: return nullptr;
+    case FeedbackOutcome::kStale: return "The developer changed this request. Press Refresh, read the latest instructions and answer again.";
+    case FeedbackOutcome::kAlreadyAnswered: return "This request was already answered. The answer the developer received is shown.";
+    case FeedbackOutcome::kUnsupported: return "The online service cannot take answers yet. Try again later.";
+    case FeedbackOutcome::kUnreachable: return "Could not reach the online service. Your answer was not confirmed; try again.";
+    case FeedbackOutcome::kFailed: break;
+    }
+    return "Your answer could not be sent. Try again later.";
 }
 
 TrackedReport TrackedReportOf(const IncidentPackage& package, const ReportReceipt& receipt) {

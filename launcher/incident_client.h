@@ -58,6 +58,7 @@ struct StatusCheck {
     bool reached = false;
     ReportOutcome failure = ReportOutcome::kSent; // what stopped it, when `reached` is false
     std::vector<ReportStatusUpdate> statuses;
+    std::vector<std::string> asked;
 };
 // The receipts are the only proof sent; at most kMostTrackedReports are asked about.
 StatusCheck FetchReportStatuses(const ServiceConfig& config, const std::vector<TrackedReport>& reports);
@@ -68,6 +69,20 @@ struct SentReportRead {
     std::optional<IncidentPackage> package; // empty when the service no longer has the report
 };
 SentReportRead FetchSentReport(const ServiceConfig& config, const TrackedReport& report);
+
+enum class FeedbackOutcome { kSaved, kStale, kAlreadyAnswered, kGone, kUnsupported, kUnreachable, kFailed };
+
+struct FeedbackAnswer {
+    FeedbackOutcome outcome = FeedbackOutcome::kFailed;
+    std::string stored; // what the service holds for the request, once it holds an answer
+};
+
+// The player's answer (kTestFixed or kTestNotFixed) to the report's open test request. Sending the same answer again is
+// safe: the service keeps the first one.
+FeedbackAnswer SendTestFeedback(const ServiceConfig& config, const TrackedReport& report, std::string_view result,
+                                const ReportFacts& facts);
+// What the player is told about an answer that was not simply taken. English, for Tr; nullptr when there is nothing to say.
+const char* FeedbackNote(FeedbackOutcome outcome);
 
 // What My Reports keeps of a sent report.
 TrackedReport TrackedReportOf(const IncidentPackage& package, const ReportReceipt& receipt);

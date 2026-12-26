@@ -6,6 +6,8 @@ export const PROTECTION = {
   lookupAll: { burst: 200, perSecond: 2 },
   statusAddress: { burst: 20, perSecond: 1 / 15 },
   readAddress: { burst: 10, perSecond: 1 / 30 },
+  feedbackAll: { burst: 100, perSecond: 1 },
+  feedbackAddress: { burst: 10, perSecond: 1 / 30 },
   adminFailures: { burst: 10, perSecond: 1 / 30 },
   trackedKeys: 4096,
 };

@@ -732,7 +732,7 @@ private:
             return {name, "Your trophies on this PC.", [this](trg::Ui& ui) { PageTrophies(ui); }, nullptr, nullptr};
         case PageId::kBugReport:
             return {name, "Describe a problem and send a report with one game log.", [this](trg::Ui& ui) { PageBugReport(ui); },
-                    nullptr, nullptr};
+                    [this] { return incident_page_->HasReportUpdates(); }, nullptr};
         case PageId::kAbout:
             return {name, "This port, and where your files and settings live.", [this](trg::Ui& ui) { PageAbout(ui); },
                     nullptr, nullptr};

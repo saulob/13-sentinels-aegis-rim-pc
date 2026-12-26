@@ -20,6 +20,10 @@
   -Issue runs only the test programs of the named GitHub issues, on Windows and in UbuntuBuild (WSL). The exit code is 0
   when everything passed on both, 1 when a test failed and 3 when a platform or a test could not run.
 
+  -Group BugReportAdmin alone does the same for the bug report service, its dashboard, My Reports and tools\worker.ps1.
+  The service's own tests (Node.js) and the script's run on Windows only; the Linux half lists them as SKIPPED. Together
+  with other groups, or in a run of all of them, only its Windows half runs.
+
   The terminal shows one progress area and a short result; its last line is the path of the run's validation.log, which
   holds everything (build\logs\validation\run_NNN).
 .PARAMETER Group
@@ -28,7 +32,7 @@
 .PARAMETER Issue
   One or more issue numbers, instead of groups.
 .PARAMETER Platform
-  With -Issue: Windows, Linux or All (the default).
+  With -Issue or -Group BugReportAdmin: Windows, Linux or All (the default).
 .PARAMETER List
   Lists the groups and their steps and exits; with -Group or -Issue only those. Nothing is built or run.
 .PARAMETER TimeoutSeconds
@@ -40,6 +44,7 @@
   .\tools\test.ps1 -Group SaveData
   .\tools\test.ps1 -Group Runtime,Audio
   .\tools\test.ps1 -Group UbuntuBuild -List
+  .\tools\test.ps1 -Group BugReportAdmin
   .\tools\test.ps1 -Issue 1
   .\tools\test.ps1 -Issue 7
   .\tools\test.ps1 -Issue 7 -Platform Linux
@@ -72,7 +77,7 @@ try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch {
 trap { [Console]::WriteLine("error: $($_.Exception.Message) ($(Split-Path "$($_.InvocationInfo.ScriptName)" -Leaf):$($_.InvocationInfo.ScriptLineNumber))"); exit 1 }
 $root = $script:RepoRoot
 $buildDir = Join-Path $root 'build\cmake\clang64'
-$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner')
+$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner')
 # powershell -File passes "-Group A,B" as one string.
 $Group = @($Group | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($name in $Group) {
@@ -83,7 +88,8 @@ $byIssue = $PSBoundParameters.ContainsKey('Issue')
 $Issue = @($Issue | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().TrimStart('#') } | Where-Object { $_ } | Select-Object -Unique)
 if ($byIssue -and -not $Issue.Count) { Stop-Tool '-Issue needs an issue number.' }
 if ($byIssue -and $PSBoundParameters.ContainsKey('Group')) { Stop-Tool '-Issue and -Group cannot be used together.' }
-if (-not $byIssue -and $PSBoundParameters.ContainsKey('Platform')) { Stop-Tool '-Platform needs -Issue.' }
+$onBothPlatforms = -not $byIssue -and "$Group" -eq 'BugReportAdmin'
+if (-not $byIssue -and -not $onBothPlatforms -and $PSBoundParameters.ContainsKey('Platform')) { Stop-Tool '-Platform needs -Issue or -Group BugReportAdmin.' }
 
 # Name is the short one shown while the step runs; a test program's is its target.
 function Step([string]$GroupName, [string]$Title, [string]$Target = '', [scriptblock]$Block = $null, [string]$Name = '') {
@@ -161,18 +167,28 @@ function Invoke-ExitGameLayout {
     return Result 'PASS' '' $notes
 }
 
-function Invoke-BugReportService {
+# On a database in memory; nothing reaches the network.
+function Invoke-ServiceTests([string[]]$Files) {
     $node = Get-Command node -ErrorAction SilentlyContinue
     if (-not $node) { return Result 'SKIPPED' 'Node.js 22 or newer not found' }
+    Push-Location (Join-Path $root 'server\13-sentinels-bug-reports')
+    try { $run = Invoke-Native { & $node.Source '--test' '--test-reporter=tap' @Files } } finally { Pop-Location }
+    $checks = $run.Lines | Where-Object { $_ -match '^# tests (\d+)' } | ForEach-Object { $_ -replace '\D', '' } | Select-Object -Last 1
+    if ($run.Code -eq 0) { return Result 'PASS' '' @() $checks 0 }
+    $failures = @($run.Lines | Where-Object { $_ -match '^\s*not ok \d+ - ' } | Select-Object -First 3 | ForEach-Object { $_.Trim() })
+    return Result 'FAIL' (@("node --test exited with $($run.Code)") + $failures -join '; ') @() $checks $run.Code
+}
+
+function Invoke-BugReportService {
+    if (-not (Get-Command node -ErrorAction SilentlyContinue)) { return Result 'SKIPPED' 'Node.js 22 or newer not found' }
     $request = Join-Path $buildDir 'bin\bug-report-request.json'
     if (-not (Test-Path -LiteralPath $request)) { return Result 'FAIL' 'the launcher test did not leave its request (bin\bug-report-request.json)' }
-    $folder = Join-Path $root 'server\13-sentinels-bug-reports'
     $env:TSR_CPP_REQUEST = $request
-    Push-Location $folder
-    try { $run = Invoke-Native { & $node.Source '--test' '--test-reporter=tap' 'test/*.test.js' } } finally { Pop-Location; Remove-Item Env:\TSR_CPP_REQUEST -ErrorAction SilentlyContinue }
-    $checks = $run.Lines | Where-Object { $_ -match '^# tests (\d+)' } | ForEach-Object { $_ -replace '\D', '' } | Select-Object -Last 1
-    if ($run.Code -ne 0) { return Result 'FAIL' "node --test exited with $($run.Code)" @() $checks $run.Code }
-    return Result 'PASS' '' @() $checks 0
+    try { Invoke-ServiceTests 'test/*.test.js' } finally { Remove-Item Env:\TSR_CPP_REQUEST -ErrorAction SilentlyContinue }
+}
+
+function Invoke-BugReportAdminService {
+    Invoke-ServiceTests @('migration', 'admin', 'api', 'reports', 'feedback', 'player_answers', 'dashboard', 'admin_nav' | ForEach-Object { "test/$_.test.js" })
 }
 
 function Invoke-Script([string]$Relative) {
@@ -233,6 +249,10 @@ $steps = @(
     (Step 'Launcher' 'Mods page and Text Language: install, enable, disable, remove, cancel, refusals, by mouse, keyboard and controller, layout at 100, 150 and 225% (frames never shown)' 'tsr-mods-ui-tests'),
     (Step 'Launcher' 'Bug Report: JSON, service address, log choice, privacy filter, report and preview, client against a stand-in transport, My Reports, nothing sent on its own' 'tsr-bug-report-tests'),
     (Step 'Launcher' 'Bug Report service (Node, disposable database): submission, receipts, limits, retention, admin, dashboard, and the launcher''s own request' -Block { Invoke-BugReportService } -Name 'bug-report-service'),
+    (Step 'BugReportAdmin' 'tools\worker.ps1 (stand-in wrangler and npx): configuration checks, deploy and -DryRun arguments, folder, exit codes; no real Wrangler, network or Worker' -Block { Invoke-Script 'tests\worker_script_tests.ps1' } -Name 'worker-script'),
+    (Step 'BugReportAdmin' 'Bug Report service and dashboard (Node, disposable database): submission, privacy, limits, migration from 0.1.0, test requests, answers, deleting, filters and navigation' -Block { Invoke-BugReportAdminService } -Name 'bug-report-admin-service'),
+    (Step 'BugReportAdmin' 'My Reports: the service''s recorded answers, test requests, lost replies, restarts, and launcher 0.1.0 on the same file and service' 'tsr-bug-report-feedback-tests'),
+    (Step 'BugReportAdmin' 'My Reports in the launcher by mouse, keyboard and controller: replies, updates, answering, a new report, trouble with the service, nothing sent on its own, layout at 100, 150 and 225% (frames never shown)' 'tsr-bug-report-ui-tests'),
     (Step 'Launcher' 'application icon and launcher palette (static): SVG, ICO, PNGs, resources, relink, license, action and link colors' -Block { Invoke-Script 'tests\app_icon_tests.ps1' } -Name 'app-icon'),
     (Step 'Launcher' 'windowed-mode size and centring' 'tsr-window-tests'),
     (Step 'Launcher' 'SDL gamepad defaults' 'tsr-sdl-compat-tests'),
@@ -294,6 +314,9 @@ $issues = @(
     [pscustomobject]@{ Number = 12; Title = 'installing from an extracted game folder'; Tests = @('tsr-folder-install-tests', 'tsr-install-source-tests') }
 )
 
+# Run on Windows and Linux as an issue's tests are.
+$bugReportAdmin = [pscustomobject]@{ Number = 'BugReportAdmin'; Title = 'bug report service, dashboard and My Reports'; Tests = @('worker-script', 'bug-report-admin-service', 'tsr-bug-report-tests', 'tsr-bug-report-feedback-tests', 'tsr-bug-report-ui-tests') }
+
 function Build-TestTargets([string[]]$Names) {
     Send-Stage 'Windows' 'Compiling'
     if (Get-Command clang -ErrorAction SilentlyContinue) { Send-Info 'Windows toolchain' "$((Invoke-Native { & clang --version }).Lines | Select-Object -First 1)" }
@@ -320,9 +343,9 @@ function Invoke-TestExe([string]$Target, [hashtable]$Built) {
     return Get-RunResult (Invoke-Program $exe '' $TimeoutSeconds) $TimeoutSeconds
 }
 
-if ($byIssue) {
+if ($byIssue -or $onBothPlatforms) {
     . (Join-Path $PSScriptRoot '_issue_tests.ps1')
-    $chosen = @(Select-Issues $issues $Issue)
+    $chosen = @(if ($byIssue) { Select-Issues $issues $Issue } else { $bugReportAdmin })
     $plan = @(Get-IssuePlan $chosen $steps @(if ($Platform -eq 'All') { 'Windows', 'Linux' } else { $Platform }))
     if ($List) { Show-IssuePlan $chosen $plan; exit 0 }
     exit (Invoke-IssueTests $plan $TimeoutSeconds)

@@ -1,7 +1,7 @@
 // The public report API, plain HTTPS and JSON. The launcher opens one short request when the player sends a report or
 // asks about one; nothing else reaches the service. No Cloudflare import, so Node runs it in the tests.
 import { ipGroup } from './limits.js';
-import { REPORT, readClaims, readReadClaim, readReport } from './reports.js';
+import { REPORT, readClaims, readFeedback, readReadClaim, readReport } from './reports.js';
 import { PROTOCOL, SERVICE, WORKER_BUILD } from './service.js';
 
 export const API_HEADERS = {
@@ -13,11 +13,14 @@ export const API_HEADERS = {
 
 const RETRY_AFTER_SECONDS = '60';
 const MAX_LOOKUP_BODY_BYTES = 8 * 1024;
+const MAX_FEEDBACK_BODY_BYTES = 1024;
 
 const STATUS_OF_CODE = {
   ok: 200,
   bad_request: 400,
   not_found: 404,
+  stale_request: 409,
+  already_answered: 409,
   too_large: 413,
   unsupported_media_type: 415,
   hourly_limit: 429,
@@ -80,18 +83,28 @@ const ROUTES = {
   '/v1/reports': { maxBytes: REPORT.bodyBytes, kind: 'submit' },
   '/v1/reports/status': { maxBytes: MAX_LOOKUP_BODY_BYTES, kind: 'status' },
   '/v1/reports/read': { maxBytes: MAX_LOOKUP_BODY_BYTES, kind: 'read' },
+  '/v1/reports/feedback': { maxBytes: MAX_FEEDBACK_BODY_BYTES, kind: 'feedback' },
 };
 
-async function edgeAllows(limiter, address) {
+// Feedback has an edge budget of its own, so answering never uses up the one for reports.
+async function edgeAllows(limiter, address, kind) {
   if (!limiter) return true;
   try {
-    return (await limiter.limit({ key: `report:${address}` })).success !== false;
+    return (await limiter.limit({ key: `${kind === 'feedback' ? kind : 'report'}:${address}` })).success !== false;
   } catch {
     return true;
   }
 }
 
-// desk: { submit(report, address), statuses(claims, address), read(claim, address) } as promises.
+// An unknown path is a 404 without a detail; the launcher tells an earlier service from a missing report by it.
+function feedbackReply({ code, ...state }) {
+  if (code === 'ok') return reply(state);
+  if (code === 'already_answered') return reply({ error: code, ...state }, STATUS_OF_CODE[code]);
+  return code === 'not_found' ? failure(code, 'report') : failure(code);
+}
+
+// desk: { submit(report, address), statuses(claims, address), read(claim, address), feedback(claim, answer, address) } as
+// promises.
 export async function handlePublic(request, env, desk, log = () => {}) {
   const url = new URL(request.url);
   if (url.pathname === '/' || url.pathname === '/health') {
@@ -104,7 +117,7 @@ export async function handlePublic(request, env, desk, log = () => {}) {
   if (request.headers.has('Origin')) return failure('origin_not_allowed');
   if (!isJson(request)) return failure('unsupported_media_type');
   const address = clientAddress(request);
-  if (!(await edgeAllows(env.REPORT_LIMITER, address))) return failure('limit');
+  if (!(await edgeAllows(env.REPORT_LIMITER, address, route.kind))) return failure('limit');
   const body = await readBounded(request, route.maxBytes);
   if (body.code) return failure(body.code, body.detail);
   let parsed;
@@ -126,6 +139,11 @@ export async function handlePublic(request, env, desk, log = () => {}) {
       if (!claims) return failure('bad_request', 'reports');
       const answer = await desk.statuses(claims, address);
       return answer.code === 'ok' ? reply({ reports: answer.reports }) : failure(answer.code);
+    }
+    if (route.kind === 'feedback') {
+      const { claim, answer, code, detail } = readFeedback(parsed);
+      if (!claim) return failure(code, detail);
+      return feedbackReply(await desk.feedback(claim, answer, address));
     }
     const claim = readReadClaim(parsed);
     if (!claim) return failure('bad_request', 'receipt');

@@ -1,4 +1,4 @@
-# tools\test.ps1 -Issue: the test programs of the chosen issues, each once per platform, on Windows and in UbuntuBuild.
+# tools\test.ps1 -Issue and -Group BugReportAdmin: the chosen tests, each once per platform, on Windows and in UbuntuBuild.
 # Dot-sourced by tools\test.ps1, whose build and result functions it uses.
 
 function Select-Issues([object[]]$Known, [string[]]$Numbers) {
@@ -9,15 +9,16 @@ function Select-Issues([object[]]$Known, [string[]]$Numbers) {
     }
 }
 
-# One entry for each program and platform, naming every chosen issue it belongs to.
+# One entry for each test and platform, naming every chosen issue it belongs to. A test with a Block is a script of the
+# Windows half, not a program.
 function Get-IssuePlan([object[]]$Issues, [object[]]$Steps, [string[]]$Platforms) {
     $targets = @($Issues | ForEach-Object { $_.Tests } | Select-Object -Unique)
     foreach ($platform in $Platforms) {
         foreach ($target in $targets) {
-            $step = @($Steps | Where-Object { $_.Target -eq $target })
+            $step = @($Steps | Where-Object { $_.Name -eq $target })
             if (-not $step.Count) { Stop-Tool "$target is named by an issue but is not a step of this script." }
             [pscustomobject]@{
-                Platform = $platform; Target = $target; Title = $step[0].Title; State = ''
+                Platform = $platform; Target = $target; Title = $step[0].Title; Block = $step[0].Block; State = ''
                 Issues = @($Issues | Where-Object { $_.Tests -contains $target } | ForEach-Object { $_.Number })
             }
         }
@@ -25,12 +26,13 @@ function Get-IssuePlan([object[]]$Issues, [object[]]$Steps, [string[]]$Platforms
 }
 
 function Show-IssuePlan([object[]]$Issues, [object[]]$Plan) {
-    foreach ($issue in $Issues) { Write-Host "Issue $($issue.Number): $($issue.Title)" -ForegroundColor Cyan }
+    $numbered = @($Issues | Where-Object { $_.Number -is [int] }).Count -gt 0
+    foreach ($issue in $Issues) { Write-Host "$(if ($numbered) { 'Issue ' })$($issue.Number): $($issue.Title)" -ForegroundColor Cyan }
     foreach ($platform in @($Plan | ForEach-Object { $_.Platform } | Select-Object -Unique)) {
         Write-Host $platform -ForegroundColor Cyan
-        foreach ($entry in $Plan | Where-Object { $_.Platform -eq $platform }) { Write-Host "  $($entry.Title) [$($entry.Target)] (issue $($entry.Issues -join ', '))" }
+        foreach ($entry in $Plan | Where-Object { $_.Platform -eq $platform }) { Write-Host "  $($entry.Title) [$($entry.Target)]$(if ($numbered) { " (issue $($entry.Issues -join ', '))" })" }
     }
-    Write-Host "$($Issues.Count) issue(s), $($Plan.Count) test(s)"
+    Write-Host "$($Issues.Count) $(if ($numbered) { 'issue' } else { 'group' })(s), $($Plan.Count) test(s)"
 }
 
 function Complete-Entry($Entry, $Result, [double]$Seconds = 0) {
@@ -45,8 +47,16 @@ function Skip-Platform([object[]]$Entries, [string]$Reason) {
 }
 
 function Invoke-WindowsIssueTests([object[]]$Entries) {
-    Send-Begin 'Windows' 'build'
     $clock = [Diagnostics.Stopwatch]::StartNew()
+    foreach ($entry in $Entries | Where-Object { $_.Block }) {
+        Send-Begin 'Windows' $entry.Target
+        $clock.Restart()
+        try { $result = & $entry.Block } catch { $result = Result 'FAIL' "the step failed: $($_.Exception.Message)" }
+        Complete-Entry $entry $result $clock.Elapsed.TotalSeconds
+    }
+    $Entries = @($Entries | Where-Object { -not $_.Block })
+    Send-Begin 'Windows' 'build'
+    $clock.Restart()
     $toolchain = Get-ToolchainStatus 'clang64'
     if (-not $toolchain.Ready) { return Skip-Platform $Entries "the toolchain is incomplete ($($toolchain.Missing -join ', ')); see tools\setup.ps1" }
     if (-not (Test-Path -LiteralPath (Join-Path $buildDir 'build.ninja'))) { return Skip-Platform $Entries 'run tools\build.ps1 once first: the tests reuse its build folder' }
@@ -97,6 +107,8 @@ function ConvertFrom-LinuxResult([string]$State, [string]$Why, [string[]]$Lines)
 }
 
 function Invoke-LinuxIssueTests([object[]]$Entries, [int]$Seconds) {
+    foreach ($entry in $Entries | Where-Object { $_.Block }) { Complete-Entry $entry (Result 'SKIPPED' 'runs on Windows only; what it checks does not differ between platforms') }
+    $Entries = @($Entries | Where-Object { -not $_.Block })
     Send-Begin 'Linux' 'build'
     Send-Stage 'Linux' 'Starting UbuntuBuild'
     $wsl = Get-WslProgram
@@ -142,10 +154,11 @@ function Invoke-LinuxIssueTests([object[]]$Entries, [int]$Seconds) {
     foreach ($entry in $lost) { Complete-Entry $entry (Result $(if ($run.TimedOut) { 'TIMEOUT' } else { 'FAIL' }) $reason @() $null $run.Code) }
 }
 
-# 0: everything passed on every requested platform. 1: a test failed. 3: a platform or a test could not run.
+# 0: everything passed on every requested platform. 1: a test failed. 3: a platform or a test could not run; a Block never
+# runs on Linux, which is no such failure.
 function Get-IssueExitCode([object[]]$Plan) {
     if (@($Plan | Where-Object { $_.State -notin 'PASS', 'SKIPPED' }).Count) { return 1 }
-    if (@($Plan | Where-Object { $_.State -eq 'SKIPPED' }).Count) { return 3 }
+    if (@($Plan | Where-Object { $_.State -eq 'SKIPPED' -and -not ($_.Block -and $_.Platform -eq 'Linux') }).Count) { return 3 }
     return 0
 }
 

@@ -261,7 +261,8 @@ see [Ultrawide and aspect ratios](#ultrawide-and-aspect-ratios).
 **Bug reports** are sent only when you press Send report and confirm. The page builds a privacy-filtered report from one
 chosen log, or from the technical report of an installation that was just refused, shows exactly what would be sent, and
 then makes one outgoing HTTPS request to the developer's report service; My Reports shows each report's status and the
-developer's reply when you press Refresh. Nothing is sent at startup or in the background, there is no telemetry and no
+developer's reply when you press Refresh, and marks what is new. When the developer asks you to try a fix, you can answer
+there with one click. Nothing is sent at startup or in the background, there is no telemetry and no
 player identity, and the game is fully playable offline. When the service cannot be reached, the page says so and offers
 to save the same report to `logs\reports\` for a GitHub issue. See [docs/BUG_REPORTS.md](docs/BUG_REPORTS.md); the
 service is in [server/13-sentinels-bug-reports](server/13-sentinels-bug-reports/README.md).

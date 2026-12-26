@@ -23,9 +23,11 @@ export function makeEnv(options = {}) {
     submit: async (...args) => service.submit(...args),
     statuses: async (...args) => service.statuses(...args),
     read: async (...args) => service.read(...args),
+    feedback: async (...args) => service.feedback(...args),
     list: async () => service.list(),
     get: async (ticket) => service.get(ticket),
     setStatus: async (ticket, change) => service.setStatus(ticket, change),
+    remove: async (ticket) => service.remove(ticket),
   };
   return {
     service, store, desk, clock, logs,

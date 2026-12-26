@@ -137,6 +137,7 @@ std::string EnvironmentValue(const char* name) {
 
 IncidentPage::IncidentPage(Places places)
     : places_(std::move(places)), my_reports_(places_.user_dir / kReportHistoryFile) {
+    service_.post = places_.post;
     service_.endpoint = ResolveEndpoint(kBugReportServiceUrl, EnvironmentValue(kBugReportUrlVariable));
     Log(service_.endpoint.configured() ? "Bug report: service " + service_.endpoint.url : "Bug report: no service configured");
 }
@@ -158,9 +159,10 @@ void IncidentPage::Draw(trg::Ui& ui, const ReportFacts& facts) {
         const bool reply = my_reports_.HasNewReply();
         if (ui.ButtonRow(reply ? "A report has a new reply" : "A report has an update",
                          reply ? "The developer replied to one of your reports." : "Its status changed since you last looked.", "Show")) {
-            my_reports_.BringIntoView();
+            my_reports_.ShowUpdate();
         }
     }
+    if (std::exchange(bring_form_into_view_, false)) ImGui::SetScrollHereY(0.0f);
     ui.Heading("1. Report the problem");
     DrawDescription(ui, sending);
     ui.Heading(attempt_ ? "2. Choose the installation report or one game log" : "2. Choose one game log");
@@ -171,8 +173,19 @@ void IncidentPage::Draw(trg::Ui& ui, const ReportFacts& facts) {
     ui.Heading("4. Send");
     DrawSend(ui, facts, sending);
     ui.EndRows();
-    my_reports_.Draw(ui, service_);
+    my_reports_.Draw(ui, service_, facts);
     ui.EndRows();
+    if (my_reports_.TakeNewReportRequest()) StartNewReport();
+}
+
+// From a report that is still happening: the form with the newest log. What was typed stays, and nothing is sent.
+void IncidentPage::StartNewReport() {
+    bring_form_into_view_ = true;
+    if (delivery_) return;
+    FindLogs();
+    if (!logs_.empty()) attempt_selected_ = false;
+    ForgetPreview();
+    result_.reset();
 }
 
 void IncidentPage::FindLogs() {

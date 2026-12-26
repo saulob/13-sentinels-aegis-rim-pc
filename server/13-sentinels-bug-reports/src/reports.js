@@ -22,7 +22,9 @@ export const REPORT = {
   statusKeptDays: 365,
 };
 
-export const REPORT_STATUSES = ['new', 'investigating', 'fixed', 'cannot_reproduce', 'duplicate', 'not_a_bug', 'closed'];
+export const AWAITING_TEST = 'awaiting_player_test';
+export const REPORT_STATUSES = ['new', 'investigating', AWAITING_TEST, 'fixed', 'cannot_reproduce', 'duplicate', 'not_a_bug', 'closed'];
+export const TEST_RESULTS = ['fixed', 'not_fixed'];
 
 const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -31,6 +33,7 @@ const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/;
 const TICKET = /^13S-[A-HJ-NP-Z2-9]{6}$/;
 const RECEIPT = /^[0-9a-f]{64}$/;
 const STATUS_FIELDS = new Set(['status', 'fixed_version', 'player_message']);
+const FEEDBACK_FIELDS = ['ticket', 'receipt', 'revision', 'result', 'launcher_version', 'game_build'];
 const TICKET_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 // 13S-XXXXXX from six random bytes; the alphabet has 32 letters, so each byte maps without bias.
@@ -148,6 +151,30 @@ export function readClaims(body) {
   return claims.includes(null) ? null : claims;
 }
 
+// A player's answer to a test request: { claim, answer }, or { code, detail } naming the field that was refused.
+export function readFeedback(body) {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return { code: 'bad_request', detail: 'body' };
+  if (Object.keys(body).some((key) => !FEEDBACK_FIELDS.includes(key))) return { code: 'bad_request', detail: 'fields' };
+  const claim = readClaim(body);
+  if (!claim) return { code: 'bad_request', detail: 'receipt' };
+  if (!Number.isSafeInteger(body.revision) || body.revision <= 0) return { code: 'bad_request', detail: 'revision' };
+  if (!TEST_RESULTS.includes(body.result)) return { code: 'bad_request', detail: 'result' };
+  try {
+    return {
+      claim,
+      answer: {
+        revision: body.revision,
+        result: body.result,
+        launcher_version: READERS.launcher_version(body),
+        game_build: text(body, 'game_build', REPORT.metadataChars, { optional: true }),
+      },
+    };
+  } catch (error) {
+    if (error instanceof Refusal) return { code: error.code, detail: error.message };
+    throw error;
+  }
+}
+
 // An admin's change: { change } or { detail }. A fixed version exists only on a Fixed report, so a stale one never shows.
 export function readStatusChange(body) {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) return { detail: 'body' };
@@ -160,16 +187,59 @@ export function readStatusChange(body) {
   return { change: { status, fixed_version: status === 'fixed' ? version : '', player_message: message.trim() } };
 }
 
+const answered = (row) => TEST_RESULTS.includes(row.feedback);
+
+// '' while no test request is open. An answer belongs to the request time it was given for, so a newer request reads as
+// pending while the older answer stays stored. FEEDBACK_SQL is the same rule.
+const feedbackOf = (row) => {
+  if (row.status !== AWAITING_TEST) return '';
+  return row.feedback_revision === row.status_ms && answered(row) ? row.feedback : 'pending';
+};
+
+const FEEDBACK_SQL = `CASE WHEN t.status = '${AWAITING_TEST}' THEN
+  CASE WHEN t.feedback_revision = t.status_ms AND t.feedback IN ('fixed', 'not_fixed') THEN t.feedback ELSE 'pending' END
+  ELSE '' END`;
+
 const LIST_COLUMNS = `reports.ticket AS ticket, ms, launcher_version, game_build, game_version, operating_system, renderer, gpu,
   driver, render_resolution, log_file, log_clipped, substr(description, 1, ${REPORT.previewChars}) AS preview,
-  COALESCE(t.status, 'new') AS status, COALESCE(t.status_ms, ms) AS status_updated_at`;
+  COALESCE(t.status, 'new') AS status, COALESCE(t.status_ms, ms) AS status_updated_at, ${FEEDBACK_SQL} AS player_feedback`;
+
+// The last stored answer, for the dashboard; it may belong to an earlier request.
+const lastFeedbackOf = (row) => (answered(row) ? {
+  player_feedback_last: {
+    result: row.feedback,
+    revision: row.feedback_revision,
+    current: row.status === AWAITING_TEST && row.feedback_revision === row.status_ms,
+    at: row.feedback_ms,
+    launcher_version: row.feedback_launcher_version,
+    game_build: row.feedback_game_build,
+  },
+} : {});
+
+// What the player's launcher learns of an open test request.
+const testState = (row) => {
+  if (row.status !== AWAITING_TEST) return {};
+  const feedback = feedbackOf(row);
+  return { test_feedback: feedback, ...(feedback === 'pending' ? {} : { test_feedback_at: row.feedback_ms }) };
+};
 
 const statusOf = (row) => ({
   status: row.status,
   status_updated_at: row.status_ms,
   fixed_version: row.fixed_version,
   player_message: row.player_message,
+  player_feedback: feedbackOf(row),
+  ...lastFeedbackOf(row),
 });
+
+// Added after 0.1.0; a row from before reads as never answered, and the 0.1.0 Worker never names these columns.
+const FEEDBACK_COLUMNS = [
+  ['feedback', `TEXT NOT NULL DEFAULT ''`],
+  ['feedback_revision', 'INTEGER NOT NULL DEFAULT 0'],
+  ['feedback_ms', 'INTEGER NOT NULL DEFAULT 0'],
+  ['feedback_launcher_version', `TEXT NOT NULL DEFAULT ''`],
+  ['feedback_game_build', `TEXT NOT NULL DEFAULT ''`],
+];
 
 // The report store. `sql` is { all, get, run } over a SQLite database.
 export class ReportDesk {
@@ -185,6 +255,10 @@ export class ReportDesk {
     sql.run(`CREATE TABLE IF NOT EXISTS report_tracking (ticket TEXT PRIMARY KEY, receipt_hash TEXT NOT NULL,
       submitted_ms INTEGER NOT NULL, status TEXT NOT NULL, status_ms INTEGER NOT NULL, fixed_version TEXT NOT NULL,
       player_message TEXT NOT NULL)`);
+    const have = new Set(sql.all('PRAGMA table_info(report_tracking)').map((column) => column.name));
+    for (const [column, type] of FEEDBACK_COLUMNS) {
+      if (!have.has(column)) sql.run(`ALTER TABLE report_tracking ADD COLUMN ${column} ${type}`);
+    }
   }
 
   key(kind, value) {
@@ -241,15 +315,30 @@ export class ReportDesk {
     return row && digestsMatch(row.receipt_hash, hash) ? row : null;
   }
 
-  // What the launcher may know of the claimed reports; a claim that fails is left out.
+  // What the launcher may know of the claimed reports; a claim that fails is left out. Launcher 0.1.0 discards a status it
+  // does not know, so a test request reaches it as investigating and newer ones read current_status.
   statuses(claims) {
     return claims.map((claim) => this.claimed(claim)).filter(Boolean).map((row) => ({
       ticket: row.ticket,
-      status: row.status,
+      ...(row.status === AWAITING_TEST ? { status: 'investigating', current_status: AWAITING_TEST, ...testState(row) } : { status: row.status }),
       status_updated_at: row.status_ms,
       ...(row.fixed_version ? { fixed_version: row.fixed_version } : {}),
       ...(row.player_message ? { player_message: row.player_message } : {}),
     }));
+  }
+
+  // The first answer to a request is final: the same one again changes nothing, another is refused.
+  answer(claim, { revision, result, launcher_version: version, game_build: build }, now) {
+    const row = this.claimed(claim);
+    if (!row) return { code: 'not_found' };
+    if (row.status !== AWAITING_TEST || row.status_ms !== revision) return { code: 'stale_request' };
+    const given = feedbackOf(row);
+    if (given === 'pending') {
+      this.sql.run(`UPDATE report_tracking SET feedback = ?, feedback_revision = ?, feedback_ms = ?, feedback_launcher_version = ?,
+        feedback_game_build = ? WHERE ticket = ?`, result, revision, now, version, build, row.ticket);
+    }
+    const state = testState(this.sql.get('SELECT * FROM report_tracking WHERE ticket = ?', row.ticket));
+    return { code: given === 'pending' || given === result ? 'ok' : 'already_answered', ticket: row.ticket, revision, ...state };
   }
 
   // The stored report for its owner, or null once its log is gone.
@@ -265,20 +354,30 @@ export class ReportDesk {
     const row = this.sql.get('SELECT * FROM report_tracking WHERE ticket = ?', ticket);
     if (row) return statusOf(row);
     const stored = this.sql.get('SELECT ms FROM reports WHERE ticket = ?', ticket);
-    return stored ? { status: 'new', status_updated_at: stored.ms, fixed_version: '', player_message: '' } : null;
+    return stored ? { status: 'new', status_updated_at: stored.ms, fixed_version: '', player_message: '', player_feedback: '' } : null;
   }
 
-  // The status after the change, or null for an unknown report. A save that changes nothing keeps its time.
+  // The status after the change, or null for an unknown report. A save that changes nothing keeps its time. The time of a
+  // change is a test request's revision, so it always moves forward.
   setStatus(ticket, change, now) {
     const current = this.status(ticket);
     if (!current) return null;
     if (Object.keys(change).every((field) => current[field] === change[field])) return current;
+    const at = Math.max(now, current.status_updated_at + 1);
     const submitted = this.sql.get('SELECT ms FROM reports WHERE ticket = ?', ticket)?.ms ?? current.status_updated_at;
     this.sql.run(`INSERT INTO report_tracking (ticket, receipt_hash, submitted_ms, status, status_ms, fixed_version, player_message)
       VALUES (?, '', ?, ?, ?, ?, ?) ON CONFLICT(ticket) DO UPDATE SET status = excluded.status, status_ms = excluded.status_ms,
-      fixed_version = excluded.fixed_version, player_message = excluded.player_message`, ticket, submitted, change.status, now,
+      fixed_version = excluded.fixed_version, player_message = excluded.player_message`, ticket, submitted, change.status, at,
     change.fixed_version, change.player_message);
     return this.status(ticket);
+  }
+
+  // The report and the status its player sees, inside the caller's transaction. False for an unknown one.
+  remove(ticket) {
+    if (!this.taken(ticket)) return false;
+    this.sql.run('DELETE FROM reports WHERE ticket = ?', ticket);
+    this.sql.run('DELETE FROM report_tracking WHERE ticket = ?', ticket);
+    return true;
   }
 
   taken(ticket) {

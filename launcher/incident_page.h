@@ -26,11 +26,17 @@ public:
         std::filesystem::path user_dir;
         std::vector<std::filesystem::path> install_folders;
         std::function<void(const std::string&)> log; // called on the UI thread only
+        PostJson post = PostJsonOverHttps;
     };
 
     explicit IncidentPage(Places places);
 
     void Draw(trg::Ui& ui, const ReportFacts& facts);
+    // A reply or status the player has not looked at, as last known here; asks nobody.
+    bool HasReportUpdates() {
+        my_reports_.Collect();
+        return my_reports_.HasUpdates();
+    }
 
     // Offers the report of a refused installation and selects it; null takes back the one before. Returns the report as it
     // stands, which is what the page previews until the player changes the description.
@@ -45,6 +51,7 @@ private:
     };
 
     void FindLogs();
+    void StartNewReport();
     void ForgetPreview();
     void SetDescription(const std::string& text);
     bool HasSource() const { return attempt_selected_ || !logs_.empty(); }
@@ -88,6 +95,7 @@ private:
     std::filesystem::path saved_report_;
     bool save_failed_ = false;
     bool bring_result_into_view_ = false;
+    bool bring_form_into_view_ = false;
     MyReports my_reports_;
 };
 

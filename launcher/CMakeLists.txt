@@ -184,6 +184,12 @@ add_executable(tsr-build-diagnosis-tests EXCLUDE_FROM_ALL ../tests/build_diagnos
     my_reports_page.cpp)
 target_link_libraries(tsr-build-diagnosis-tests PRIVATE tsr_launcher_core trg_launcher_headless)
 target_include_directories(tsr-build-diagnosis-tests PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
+# The developer's replies and test requests: with launcher 0.1.0 beside this one, and My Reports in the real launcher frame.
+add_executable(tsr-bug-report-feedback-tests EXCLUDE_FROM_ALL ../tests/bug_report_feedback_tests.cpp
+    ../tests/legacy_report_history/legacy_report_history.cpp)
+target_link_libraries(tsr-bug-report-feedback-tests PRIVATE tsr_launcher_core)
+add_executable(tsr-bug-report-ui-tests EXCLUDE_FROM_ALL ../tests/bug_report_ui_tests.cpp incident_page.cpp my_reports_page.cpp)
+target_link_libraries(tsr-bug-report-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
 # The Japanese Menu Buttons row in the real launcher frame.
 add_executable(tsr-menu-buttons-ui-tests EXCLUDE_FROM_ALL ../tests/menu_buttons_ui_tests.cpp menu_buttons_row.cpp)
 target_link_libraries(tsr-menu-buttons-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
@@ -211,7 +217,8 @@ endforeach()
 add_executable(tsr-mods-ui-tests EXCLUDE_FROM_ALL ../tests/mods_ui_tests.cpp mods_page.cpp text_language_row.cpp game_install_ui.cpp
     package_browser.cpp)
 target_link_libraries(tsr-mods-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
-foreach(test tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnosis-tests tsr-menu-buttons-ui-tests
+foreach(test tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnosis-tests tsr-bug-report-feedback-tests tsr-bug-report-ui-tests
+        tsr-menu-buttons-ui-tests
         tsr-cheats-ui-tests tsr-ultrawide-ui-tests tsr-mods-tests tsr-mod-install-tests tsr-russian-translation-tests tsr-localization-tests tsr-mods-ui-tests)
     target_compile_definitions(${test} PRIVATE TSR_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     set_target_properties(${test} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)

@@ -6,7 +6,7 @@ import { isTicket, logDownloadName, readStatusChange } from './reports.js';
 import { sha256Hex } from './sha256.js';
 
 const MIN_TOKEN_CHARS = 24;
-const MAX_STATUS_BODY_BYTES = 2048;
+const MAX_STATUS_BODY_BYTES = 2560;
 const REPORTS_PATH = '/admin/api/reports';
 
 const SECURITY_HEADERS = {
@@ -58,6 +58,11 @@ function adminApi(pathname) {
   return null;
 }
 
+const allowedMethods = (api) => {
+  if (api?.name === 'report_status') return ['POST'];
+  return api?.name === 'report' ? ['GET', 'DELETE'] : ['GET'];
+};
+
 async function saveStatus(request, ticket, source) {
   const length = Number(request.headers.get('Content-Length') ?? 0);
   if (length > MAX_STATUS_BODY_BYTES) return json({ error: 'too_large' }, 413);
@@ -88,12 +93,12 @@ export function resetAdminLimits() {
   failedSignIns.buckets.clear();
 }
 
-// source: { list(), get(ticket), setStatus(ticket, change) } as promises, used only after the token matched.
+// source: { list(), get(ticket), setStatus(ticket, change), remove(ticket) } as promises, used only after the token matched.
 export async function handleAdmin(request, env, source, log = () => {}, now = Date.now()) {
   const url = new URL(request.url);
   const api = adminApi(url.pathname);
-  const method = api?.name === 'report_status' ? 'POST' : 'GET';
-  if (request.method !== method) return json({ error: 'method_not_allowed' }, 405, { Allow: method });
+  const methods = allowedMethods(api);
+  if (!methods.includes(request.method)) return json({ error: 'method_not_allowed' }, 405, { Allow: methods.join(', ') });
   const asset = ASSETS[url.pathname];
   if (asset) return reply(asset[0], 200, asset[1]);
   if (!api) return json({ error: 'not_found' }, 404);
@@ -111,6 +116,9 @@ export async function handleAdmin(request, env, source, log = () => {}, now = Da
   try {
     if (api.name === 'reports') return json(await source.list());
     if (api.name === 'report_status') return await saveStatus(request, api.ticket, source);
+    if (request.method === 'DELETE') {
+      return (await source.remove(api.ticket)) ? json({ deleted: api.ticket }) : json({ error: 'not_found' }, 404);
+    }
     const report = await source.get(api.ticket);
     if (!report) return json({ error: 'not_found' }, 404);
     if (api.name === 'report') return json(report);

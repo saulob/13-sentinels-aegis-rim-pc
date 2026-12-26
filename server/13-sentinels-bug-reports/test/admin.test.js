@@ -189,3 +189,35 @@ test('the worker routes /admin before the public API and wires the one secret na
   assert.ok(!/TSR_BUG_REPORT_ADMIN_TOKEN\s*=\s*['"`]/.test(worker + admin_source));
   assert.ok(!/ssf2t|dcp-lobby|SSF2T_DASHBOARD_TOKEN/i.test(readFileSync(join(SRC, 'worker.js'), 'utf8') + admin_source));
 });
+
+test('Delete removes one report and the status its player sees, and nothing about another', async () => {
+  const env = makeEnv();
+  resetAdminLimits();
+  const gone = (await submit(env, {}, { ip: '203.0.113.20' })).body;
+  const kept = (await submit(env, {}, { ip: '203.0.113.21' })).body;
+  const quota = env.rows('report_quota');
+  const before = env.service.get(kept.ticket);
+  const path = `/admin/api/reports/${gone.ticket}`;
+  assert.equal((await admin(env, path, { method: 'DELETE', token: 'wrong-token-wrong-token-1234' })).status, 401);
+  const deleted = await admin(env, path, { method: 'DELETE' });
+  assert.deepEqual([deleted.status, await deleted.json()], [200, { deleted: gone.ticket }]);
+  assert.ok(!env.everything().includes(gone.ticket));
+  assert.deepEqual(env.service.get(kept.ticket), before);
+  assert.deepEqual(env.rows('report_quota'), quota, 'deleting never gives the player new reports to send');
+  assert.equal((await admin(env, path, { method: 'DELETE' })).status, 404);
+  assert.equal((await admin(env, '/admin/api/reports/nope', { method: 'DELETE' })).status, 400);
+  assert.equal((await admin(env, '/admin/api/reports', { method: 'DELETE' })).status, 405);
+});
+
+test('a message of four-byte characters fits, and the list holds no description, log or receipt', async () => {
+  const env = makeEnv();
+  resetAdminLimits();
+  const filed = (await submit(env, { description: `${'long text '.repeat(40)}the end` })).body;
+  const message = '\u{1F600}'.repeat(500);
+  const saved = await admin(env, `/admin/api/reports/${filed.ticket}/status`, { method: 'POST', body: { status: 'investigating', fixed_version: '', player_message: message } });
+  assert.equal((await saved.json()).player_message, message);
+  const list = await (await admin(env, '/admin/api/reports')).text();
+  assert.ok(!list.includes('the end') && !list.includes('Renderer: selected') && !/receipt|log_text/.test(list));
+  const one = await (await admin(env, `/admin/api/reports/${filed.ticket}`)).text();
+  assert.ok(!one.includes('receipt') && !one.includes(filed.receipt) && !one.includes(TOKEN));
+});
