@@ -17,6 +17,8 @@
 #include "tsr_dialog_input.h"
 #include "tsr_options_input.h"
 #include "localization/ui_text.h"
+#include "tsr_graphics.h"
+#include "tsr_picture.h"
 #include "tsr_settings.h"
 #include "tsr_overlay_box.h"
 #include "imgui.h"
@@ -83,6 +85,7 @@ std::vector<TsrPng::Image> choice_pictures;
 std::vector<ImTextureData*> choice_textures, choice_retired;
 std::atomic<bool> choice_retiring{false};
 float base_scale = 1.0f;
+std::atomic<bool> outside_covered{false};
 
 // Present rate for the FPS counter.
 std::chrono::steady_clock::time_point last_present{};
@@ -100,6 +103,27 @@ std::string OverlayText() {
     std::snprintf(text, sizeof(text), "%.0f FPS  %.1f ms", frame_ms_avg > 0.0f ? 1000.0f / frame_ms_avg : 0.0f,
                   frame_ms_avg);
     return text;
+}
+
+// Everything else of the overlay is drawn over it. The game's own fades are under it.
+void CoverOutside(u32 width, u32 height) {
+    const auto& s = TsrSettings::Get();
+    const int image_width = s.image_width, image_height = s.image_height;
+    if (!outside_covered || image_width <= 0 || image_height <= 0) {
+        return;
+    }
+    const TsrPicture::Area shown = s.presentation == TsrGraphics::Stretch
+                                       ? TsrPicture::Area{0, 0, int(width), int(height)}
+                                       : TsrPicture::Fit(image_width, image_height, int(width), int(height));
+    const TsrPicture::Outside outside = TsrPicture::OutsideOriginal(shown, float(image_width) / float(image_height));
+    if (!outside.any) {
+        return;
+    }
+    for (const TsrPicture::Area& area : outside.areas) {
+        ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(float(area.x), float(area.y)),
+                                                      ImVec2(float(area.x + area.width), float(area.y + area.height)),
+                                                      IM_COL32_BLACK);
+    }
 }
 
 struct OverlayPanel {
@@ -501,6 +525,10 @@ void SetLoading(bool active, u32 done, u32 total) {
     loading = active;
 }
 
+void SetOutsideCovered(bool covered) {
+    outside_covered = covered;
+}
+
 void ShowNotice(const std::string& text) {
     std::scoped_lock lock{imgui_mutex};
     SetNotice(text);
@@ -509,7 +537,7 @@ void ShowNotice(const std::string& text) {
 bool Visible() {
     const auto& s = TsrSettings::Get();
     return initialized && (loading || background_total || TsrOptionsInput::Open() || text_entry_active || choice_active ||
-                           choice_retiring || s.show_fps || NoticeShown());
+                           choice_retiring || s.show_fps || outside_covered || NoticeShown());
 }
 
 void SetDisplayScale(float scale) {
@@ -590,6 +618,7 @@ void BuildFrame(u32 width, u32 height, void (*new_frame)()) {
     UpdateChoiceTextures();
     new_frame();
     ImGui::NewFrame();
+    CoverOutside(width, height);
     if (loading) {
         LoadingScreen();
     }

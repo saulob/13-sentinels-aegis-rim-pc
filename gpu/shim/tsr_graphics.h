@@ -49,6 +49,12 @@ inline std::string_view ParseRenderResolution(std::string_view text) {
     return index < 0 ? NativeResolutionKey : RenderResolutionKeys[std::size_t(index)];
 }
 
+/// display_aspect as the launcher stores it (launcher/aspect.c); anything else is the original picture.
+inline constexpr std::array<std::string_view, 7> DisplayAspectKeys = {"16:9", "auto", "16:10", "21:9", "32:9", "4:3", "5:4"};
+inline std::string_view ParseDisplayAspect(std::string_view text) {
+    return DisplayAspectKeys[std::size_t(IndexOf(DisplayAspectKeys, text, 0))];
+}
+
 /// The usable device names among `names`, in enumeration order (an unusable device has an empty name).
 inline std::vector<std::string> GpuChoices(const std::vector<std::string>& names) {
     std::vector<std::string> choices;

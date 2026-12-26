@@ -42,6 +42,10 @@ bool CanServeCapture(const CaptureRequest& request, const CaptureSurface& surfac
 /// The guest memory contents of the image; empty when it does not fit its own guest size.
 std::vector<u8> TileCapturedImage(const CapturedImage& image);
 
+/// A 16:9 surface that holds a picture of another shape: its original 16:9 part fills the surface instead, as it does in
+/// the captures of the original game. Other surfaces stay as they are.
+void KeepOriginalFraming(CapturedImage& image, u32 picture_width, u32 picture_height);
+
 /// Whether no texel of a 32-bit image has any color, alpha aside.
 bool IsBlack(const CapturedImage& image);
 

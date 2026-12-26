@@ -26,6 +26,9 @@ What 13 Sentinels adds does not depend on the renderer:
   ordinary texture path of whichever renderer runs.
 - The Dragon's Crown Pro workarounds that exist only in its Vulkan path (AMD water fix, narrow water reader skip,
   ultrawide side mask) are not part of this port, so the OpenGL path is missing nothing the Vulkan path has here.
+- Ultrawide and taller pictures ([ULTRAWIDE.md](ULTRAWIDE.md)) are made in the game's own code. Every renderer places them with
+  `gpu/shim/tsr_picture.h`, and the overlay draws the black sides. No render target is larger than 4096 on a side, the size
+  OpenGL ES 3 (Direct3D 11) promises.
 
 ## Limitations carried over
 

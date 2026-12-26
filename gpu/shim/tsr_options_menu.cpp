@@ -577,6 +577,10 @@ void Draw(const TsrOptions::PageList& pages, int page_index, float em, float sca
 
 } // namespace
 
+void SettingsLoaded() {
+    Model().Restarted();
+}
+
 void Reset() {
     state = {};
     max_chips_dismiss();

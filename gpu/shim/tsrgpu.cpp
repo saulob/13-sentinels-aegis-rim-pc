@@ -16,6 +16,7 @@
 #include "common/polyfill_thread.h"
 #include "tsr_copy_pool.h"
 #include "tsr_latency_trace.h"
+#include "tsr_options_ui.h"
 #include "tsr_overlay.h"
 #include "tsr_renderer.h"
 #include "tsr_png.h"
@@ -218,9 +219,11 @@ static void SelectRenderer() {
 }
 
 static_assert(TSR_GPU_FEATURE_RENDER_RESOLUTION == TsrSettings::RenderResolution);
+static_assert(TSR_GPU_FEATURE_WIDE_VIEW == TsrSettings::WideView);
 
 extern "C" int tsrgpu_init(const TsrGpuConfig* config) {
     TsrSettings::Load(config->settings_file);
+    TsrOptionsUi::SettingsLoaded();
     TsrSettings::Get().features = config->features;
     TsrSettings::Get().circle_confirms = config->circle_confirms != 0;
     SelectRenderer();
@@ -362,6 +365,24 @@ extern "C" int tsrgpu_request_close(void) {
     return 1;
 }
 
+extern "C" void tsrgpu_display_size(int* display_width, int* display_height, int* window_width, int* window_height) {
+    const auto& settings = TsrSettings::Get();
+    *display_width = settings.display_width;
+    *display_height = settings.display_height;
+    *window_width = settings.opened_width;
+    *window_height = settings.opened_height;
+}
+
+static std::atomic<u64> picture_size{0};
+
+extern "C" void tsrgpu_set_picture_size(uint32_t width, uint32_t height) {
+    picture_size = u64(width) << 32 | height;
+}
+
+extern "C" void tsrgpu_cover_outside(int covered) {
+    TsrOverlay::SetOutsideCovered(covered != 0);
+}
+
 extern "C" int tsrgpu_read_back_surface(const TsrGpuSurface* surface) {
     auto* const rasterizer = Core::Memory::Instance()->GetRasterizer();
     if (!surface || !rasterizer || !liverpool) return 0;
@@ -376,6 +397,9 @@ extern "C" int tsrgpu_read_back_surface(const TsrGpuSurface* surface) {
     VideoCore::CapturedImage captured;
     bool found = false;
     liverpool->SendCommand<true>([&] { found = rasterizer->CaptureImage(request, captured); });
+    if (const u64 picture = picture_size; found && picture) {
+        VideoCore::KeepOriginalFraming(captured, u32(picture >> 32), u32(picture));
+    }
     const char* failure = nullptr;
     if (!found) {
         failure = "no rendered image with this layout";

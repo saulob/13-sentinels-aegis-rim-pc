@@ -154,6 +154,37 @@ played through with it yet. Please report what looks wrong.
 - Mods stay on when the launcher is turned off.
 
 
+ULTRAWIDE AND OTHER ASPECT RATIOS (EXPERIMENTAL)
+------------------------------------------------
+The game shows its original 16:9 picture until you choose otherwise.
+
+- 21:9 and 32:9 displays (2560x1080, 3440x1440, 3840x1600, 5120x2160,
+  3840x1080, 5120x1440): on the Display page set "Aspect Ratio" to
+  "Automatic (Match Display)", and on the Graphics page turn on
+  "True Ultrawide". The scenes show more to the left and right.
+- 16:10, 4:3 and 5:4 displays (Steam Deck, 1280x1024): the
+  same, with "True Aspect Ratio". The scenes show more above and below.
+- Start the game in Borderless Fullscreen to fill the display. The Options menu
+  in the game (F1, or L3 + R3) has the same settings; changes there apply the
+  next time the game starts.
+
+- Aspect Ratio alone shows no more of the game: the scenes stay 16:9 with black
+  bars until True Ultrawide or True Aspect Ratio is on.
+- Nothing is stretched, zoomed or cropped. "Stretch" (Presentation) is something
+  else: it pulls the picture over the window and shows nothing more.
+- Render resolution is the size the game draws at, the window or display size is
+  what it is shown at. On 3440x1440, Native draws 2580x1080 and 1440p draws
+  3440x1440. At 1800p and 4K an ultrawide picture is drawn a little smaller, in
+  proportion, to fit the game's memory.
+- Menus and text keep their proportions in the middle. Videos, illustrations and
+  full-screen menus stay 16:9 with black sides. Save thumbnails stay 16:9.
+- The game was made for 16:9: things waiting just outside the original picture
+  may be seen at the sides.
+- Back to the original: "Aspect Ratio" on "16:9 Original", or both options off.
+It has been checked against the code of every supported version, but not yet
+played on such a display. Please report what looks wrong.
+
+
 CHEATS
 ------
 All cheats are off until you turn them on.

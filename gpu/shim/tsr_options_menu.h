@@ -69,9 +69,10 @@ constexpr const char* PageName(Page page) {
 constexpr const char* PageNote(Page page) {
     switch (page) {
     case Page::Display:
-        return "Window size, Monitor and Graphics card are launcher-only: change them before pressing Play.";
+        return "Window size, Monitor and Graphics card are launcher-only: change them before pressing Play. Aspect Ratio "
+               "applies after a restart.";
     case Page::Graphics:
-        return "Renderer, render resolution and texture filtering apply after a restart.";
+        return "Renderer, render resolution, True Ultrawide, True Aspect Ratio and texture filtering apply after a restart.";
     case Page::Gameplay:
         return "Language is launcher-only.";
     case Page::Cheats:
@@ -112,6 +113,10 @@ inline constexpr char kRendererHelp[] =
 #endif
 inline constexpr Choice kRenderResolutions[] = {{"480p", "480p"},   {"720p", "720p"},   {"native", "Native (1080p)"},
                                                 {"1440p", "1440p"}, {"1800p", "1800p"}, {"4K", "4K"}};
+inline constexpr Choice kDisplayAspects[] = {{"16:9", "16:9 Original"},        {"auto", "Automatic (Match Display)"},
+                                             {"16:10", "16:10"},               {"21:9", "21:9 Ultrawide"},
+                                             {"32:9", "32:9 Super Ultrawide"}, {"4:3", "4:3"},
+                                             {"5:4", "5:4"}};
 inline constexpr Choice kUpscaling[] = {{"0", "Off"}, {"1", "FSR 1"}};
 inline constexpr Choice kAntiAliasing[] = {{"0", "Off"}, {"1", "SMAA"}};
 inline constexpr Choice kDisplayModes[] = {{"windowed", "Windowed"}, {"borderless", "Borderless Fullscreen"}};
@@ -127,9 +132,12 @@ inline constexpr Choice kStrengths[] = {
 
 enum class Id {
     DisplayMode,
+    AspectRatio,
     VSync,
     Renderer,
     RenderResolution,
+    TrueUltrawide,
+    TrueAspectRatio,
     Presentation,
     Upscaling,
     Sharpening,
@@ -155,6 +163,9 @@ struct Setting {
 inline constexpr Setting kSettings[] = {
     {Id::DisplayMode, Page::Display, "display_mode", "Display mode",
      "Borderless Fullscreen fills the monitor. F11 also switches it.", Apply::Live, kDisplayModes},
+    {Id::AspectRatio, Page::Display, "display_aspect", "Aspect Ratio",
+     "The shape True Ultrawide and True Aspect Ratio show the game in. Automatic uses the display's own.", Apply::Restart,
+     kDisplayAspects, TsrSettings::WideView},
     {Id::VSync, Page::Display, "vsync", "VSync",
      "On prevents tearing. Off allows it, for the lowest latency and G-Sync/FreeSync.", Apply::Live, kOffOn},
     {Id::Renderer, Page::Graphics, "renderer", "Renderer", kRendererHelp, Apply::Restart, kRenderers},
@@ -162,6 +173,12 @@ inline constexpr Setting kSettings[] = {
      "The size of the game's own render targets, scaled to the window. Above 1080p the game uses its PS4 Pro path; "
      "1440p and above need a powerful graphics card.",
      Apply::Restart, kRenderResolutions, TsrSettings::RenderResolution},
+    {Id::TrueUltrawide, Page::Graphics, "true_ultrawide", "True Ultrawide",
+     "Shows more of the scenes to the left and right when Aspect Ratio is wider than 16:9. Experimental.", Apply::Restart,
+     kOffOn, TsrSettings::WideView},
+    {Id::TrueAspectRatio, Page::Graphics, "true_aspect_ratio", "True Aspect Ratio",
+     "Shows more of the scenes above and below when Aspect Ratio is taller than 16:9. Experimental.", Apply::Restart,
+     kOffOn, TsrSettings::WideView},
     {Id::Presentation, Page::Graphics, "presentation", "Presentation",
      "How the picture fits a window or display with a different aspect ratio.", Apply::Live, kPresentations},
     {Id::Upscaling, Page::Graphics, "fsr1", "Upscaling",
@@ -212,10 +229,13 @@ inline std::string Current(const TsrSettings::Values& v, Id id) {
     case Id::DisplayMode:
         return std::string(TsrGraphics::DisplayModeKeys[size_t(std::clamp(v.display_mode.load(), 0,
                                                                           int(TsrGraphics::DisplayModeCount) - 1))]);
+    case Id::AspectRatio: return std::string(TsrGraphics::ParseDisplayAspect(v.display_aspect));
     case Id::VSync: return flag(v.vsync);
     case Id::Renderer:
         return std::string(TsrRenderer::ChoiceKeys[size_t(std::clamp(v.renderer.load(), 0, int(TsrRenderer::ChoiceCount) - 1))]);
     case Id::RenderResolution: return std::string(TsrGraphics::ParseRenderResolution(v.render_resolution));
+    case Id::TrueUltrawide: return flag(v.true_ultrawide);
+    case Id::TrueAspectRatio: return flag(v.true_aspect_ratio);
     case Id::Presentation:
         return std::string(TsrGraphics::PresentationKeys[size_t(std::clamp(v.presentation.load(), 0,
                                                                            int(TsrGraphics::PresentationCount) - 1))]);
@@ -250,8 +270,11 @@ inline void ApplyLive(TsrSettings::Values& v, Id id, std::string_view value) {
     case Id::FrameRateInTitle: v.show_fps_title = on; break;
     case Id::ResolutionInTitle: v.show_resolution_title = on; break;
     case Id::FrameCounter: v.show_fps = on; break;
+    case Id::AspectRatio:
     case Id::Renderer:
     case Id::RenderResolution:
+    case Id::TrueUltrawide:
+    case Id::TrueAspectRatio:
     case Id::TextureFiltering: break;
     }
 }
@@ -273,6 +296,9 @@ public:
     }
 
     bool Pending(Id id) const { return !pending_[size_t(id)].empty(); }
+
+    /// The game has started with what was saved.
+    void Restarted() { pending_ = {}; }
 
     bool RestartPending() const {
         for (const std::string& pending : pending_) {

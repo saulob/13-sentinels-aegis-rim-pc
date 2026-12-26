@@ -16,6 +16,7 @@
 
 #include "game_profile.h"
 #include "settings.h"
+#include "tsr_aspect.h"
 #include "tsr_launcher.h"
 #include "tsr_options_menu.h"
 #include "tsr_resolution.h"
@@ -304,7 +305,25 @@ void TestLoaderFallback() {
     CHECK(loader.find("apply_pro_scale") == std::string::npos);
     CHECK(loader.find("TSR_DEBUG_PRO_SCALE") == std::string::npos);
     CHECK(loader.find("allocate(round_page(size) + hook_bytes);") != std::string::npos);
-    CHECK(loader.find("aspect") == std::string::npos);
+    // Another picture shape comes first and only when it is asked for; every way out of it leads to the lines above.
+    const size_t wide = loader.find("if (start_wide_view(&view_choice,known_build ? &game_build : NULL,");
+    CHECK(wide != std::string::npos && wide < apply);
+    CHECK(loader.find("} else if (render_resolution!=&tsr_resolutions[0]) {", wide) < apply);
+    CHECK(loader.find("wide_view_remove(image);") < wide && loader.find("aspect_ratio =") == std::string::npos);
+}
+
+// Without a choice the render target is the one it always was, on every display.
+void TestOriginalPicture() {
+    const TsrSize displays[] = {{0, 0}, {1280, 720}, {1366, 768}, {1920, 1080}, {3840, 2160}, {3440, 1440}, {5120, 1440}, {1280, 800}, {1280, 1024}};
+    for (const TsrResolution& resolution : tsr_resolutions) {
+        for (const TsrSize display : displays) {
+            for (const TsrViewChoice& choice : {TsrViewChoice{TSR_ASPECT_ORIGINAL, 0, 0}, {TSR_ASPECT_ORIGINAL, 1, 1}, {TSR_ASPECT_AUTOMATIC, 0, 0}}) {
+                const TsrView view = tsr_view_select(&choice, &resolution, display, display);
+                CHECK(view.kind == TSR_ASPECT_NONE && view.target.width == resolution.width && view.target.height == resolution.height);
+                CHECK(view.pro_memory == resolution.pro_memory && !view.reduced);
+            }
+        }
+    }
 }
 
 void TestSettings() {
@@ -335,7 +354,7 @@ void TestSettings() {
         const fs::path image_dir = fs::path(TSR_SOURCE_DIR) / "build" / "image" / build.folder;
         CHECK(tsr_render_resolution(file.string().c_str(), image_dir.string().c_str()) == tsr_resolution_index("1800p"));
     }
-    // A file saved by a build that offered Aspect Ratio keeps its lines and every other setting.
+    // A file saved by a build that offered a stretched Aspect Ratio keeps its lines and every other setting, and turns nothing on.
     const fs::path old_file = scratch / "old.ini";
     {
         std::ofstream out(old_file);
@@ -345,9 +364,14 @@ void TestSettings() {
     LauncherSettings old_settings(old_file);
     CHECK(old_settings.Get(kRenderResolutionKey, kNativeResolution) == "1440p");
     CHECK(old_settings.Get(kDisplayModeKey, "windowed") == "borderless");
+    CHECK(old_settings.Get(kDisplayAspectKey, kOriginalAspect) == kOriginalAspect);
+    CHECK(!old_settings.GetBool(kTrueUltrawideKey, false) && !old_settings.GetBool(kTrueAspectRatioKey, false));
     CHECK(old_settings.Save());
     CHECK(tsr_render_resolution(old_file.string().c_str(), nullptr) == tsr_resolution_index("1440p"));
-    CHECK(ReadText(old_file).find("render_resolution = 1440p") != std::string::npos);
+    TsrViewChoice old_choice{-1, -1, -1};
+    tsr_view_choice(old_file.string().c_str(), &old_choice);
+    CHECK(old_choice.aspect == TSR_ASPECT_ORIGINAL && !old_choice.true_ultrawide && !old_choice.true_aspect_ratio);
+    CHECK(ReadText(old_file).find("render_resolution = 1440p") != std::string::npos && ReadText(old_file).find("\naspect_ratio = 21:9") != std::string::npos);
     CHECK(LauncherSettings(old_file).Get(kRenderResolutionKey, kNativeResolution) == "1440p");
     fs::remove_all(scratch, ec);
 }
@@ -359,10 +383,15 @@ void TestMenusAgree() {
     CHECK(resolution.feature == TsrSettings::RenderResolution);
     CHECK(resolution.choices.size() == TSR_RESOLUTION_COUNT);
     for (const Setting& setting : kSettings) {
-        CHECK(std::string(setting.key) != "aspect_ratio");
-        CHECK(std::string(setting.label).find("Aspect") == std::string::npos);
-        CHECK(std::string(setting.help).find("Ultrawide") == std::string::npos);
+        CHECK(std::string(setting.key) != "aspect_ratio"); // the setting that only stretched the picture
     }
+    const Setting& aspect = SettingOf(Id::AspectRatio);
+    CHECK(aspect.choices.size() == TSR_ASPECT_COUNT && aspect.choices[0].value == kOriginalAspect);
+    for (const Id id : {Id::AspectRatio, Id::TrueUltrawide, Id::TrueAspectRatio}) {
+        CHECK(SettingOf(id).apply == Apply::Restart && SettingOf(id).feature == TsrSettings::WideView);
+    }
+    CHECK(std::string_view(aspect.key) == kDisplayAspectKey && std::string_view(SettingOf(Id::TrueUltrawide).key) == kTrueUltrawideKey &&
+          std::string_view(SettingOf(Id::TrueAspectRatio).key) == kTrueAspectRatioKey);
     for (const Choice& choice : resolution.choices) {
         CHECK(tsr_resolution_index(std::string(choice.value).c_str()) != 0 || choice.value == "native");
     }
@@ -374,9 +403,7 @@ void TestMenusAgree() {
     CHECK(launcher.find("kRestricted") == std::string::npos);
     const size_t graphics = launcher.find("void PageGraphics(");
     CHECK(launcher.find("ui.Combo(\"Render resolution\"", graphics) < launcher.find("ui.Toggle(\"Anti-aliasing\"", graphics));
-    for (const char* gone : {"Aspect Ratio", "AspectRatio", "kAspect", "aspect_ratio", "Ultrawide"}) {
-        CHECK(launcher.find(gone) == std::string::npos);
-    }
+    CHECK(launcher.find("\"aspect_ratio\"") == std::string::npos);
     CHECK(launcher.find("ui.Combo(\"Texture filtering\"", graphics) != std::string::npos);
     CHECK(launcher.find("ui.Combo(\"Renderer\"") < graphics);
 }
@@ -468,6 +495,7 @@ int main() {
     TestRealImages();
     TestRefusals();
     TestLoaderFallback();
+    TestOriginalPicture();
     TestDownsampleFilter();
     TestSettings();
     TestMenusAgree();

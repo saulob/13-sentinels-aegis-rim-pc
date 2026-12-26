@@ -20,12 +20,19 @@ typedef struct {
 /* The game window's title in every region, never the localized param.sfo TITLE. */
 #define TSR_WINDOW_TITLE "13 Sentinels: Aegis Rim"
 #define TSR_GPU_FEATURE_RENDER_RESOLUTION (1u << 0)
+#define TSR_GPU_FEATURE_WIDE_VIEW (1u << 1)
 /* 1 when a video core is linked in, 0 for the stub. */
 int tsrgpu_available(void);
 /* Registers kernel event queues (needed with or without graphics). */
 void tsrgpu_register_kernel(void);
 /* Creates window, renderer and GPU command processor; 0 on success. */
 int tsrgpu_init(const TsrGpuConfig *config);
+/* The display the window opened on and the window's own size, which is 0 when it covers the display. After tsrgpu_init. */
+void tsrgpu_display_size(int *display_width, int *display_height, int *window_width, int *window_height);
+/* The size of the game's main picture when it is not a 16:9 one: tsrgpu_read_back_surface keeps its original part. */
+void tsrgpu_set_picture_size(uint32_t width, uint32_t height);
+/* Covers what that picture shows outside the original 16:9 one with black, until told otherwise. Any thread. */
+void tsrgpu_cover_outside(int covered);
 /* Function for an imported NID ("NID#lib"), or 0 when the video core does not provide it. */
 uintptr_t tsrgpu_resolve(const char *scoped_nid);
 /* Called first by the loader's fault handler: 1 when a GPU page-tracking fault was handled. */

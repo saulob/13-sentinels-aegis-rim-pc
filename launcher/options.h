@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "tsr_aspect.h"
 #include "tsr_displays.h"
 #include "tsr_keys.h"
 #include "tsr_resolution.h"
@@ -18,10 +19,19 @@ struct WindowSize {
 };
 
 // In pixels. The game's own picture is 1920 x 1080.
-inline constexpr int kWindowHeights[] = {720, 900, 1080, 1440, 2160};
+inline constexpr int kWindowHeights[] = {720, 900, 1080, 1440, 1800, 2160};
 inline constexpr WindowSize kGamePictureSize{1920, 1080};
 
 std::vector<WindowSize> WindowSizes();
+// The same for a shape of tsr_aspects (tsr_aspect.h); Automatic takes the display's own.
+std::vector<WindowSize> WindowSizes(int aspect, const Display* display);
+
+// The size a window gets when the shape changes: about as high as it was, among those that fit the display.
+WindowSize WindowSizeFor(int aspect, const Display* display, WindowSize current);
+
+// The size the settings name, and the picture's shape for it (TsrAspectKind). A borderless window covers the display.
+WindowSize SavedWindowSize(const trg::SettingsStore& settings);
+TsrAspectKind PictureKind(const trg::SettingsStore& settings, const Display* display);
 
 enum class PageId { kPlay, kDisplay, kGraphics, kGameplay, kCheats, kControls, kMods, kTrophies, kBugReport, kAbout };
 

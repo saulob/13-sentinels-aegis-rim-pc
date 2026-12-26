@@ -29,6 +29,7 @@
 #include "tsr_resolution.h"
 #include "tsr_title.h"
 #include "tsrgpu.h"
+#include "wide_view.h"
 
 namespace fs = std::filesystem;
 using namespace tsr;
@@ -222,6 +223,8 @@ void CheckExecutableFeatures(const Contract& c, const GameBuild& build) {
     uint32_t site = 0;
     CHECK(skip_intro_locate(blank.data(), blank.size(), c.code_key, &site) == SKIP_INTRO_MISMATCH);
     CHECK(exit_game_locate(blank.data(), blank.size(), c.code_key, nullptr, nullptr) == EXIT_GAME_SITE_MISMATCH);
+    WideSiteFound wide[WIDE_SITE_COUNT];
+    CHECK(wide_view_locate(blank.data(), blank.size(), c.code_key, wide, nullptr, 0) == WIDE_VIEW_MISMATCH);
     const LzcntBuild* lzcnt = nullptr;
     for (const LzcntBuild& known : lzcnt_builds) {
         if (known.image.size == c.image_size && known.image.entry == c.image_entry) {
@@ -342,6 +345,13 @@ void TestRealImages() {
         uint32_t capture = 0;
         CHECK(capture_readback_locate(image.bytes.data(), image.size, code.c_str(), &capture, nullptr, 0) == CAPTURE_READBACK_FOUND);
         ranges.push_back({"Capture readback", {capture, capture + 6}});
+        WideSiteFound wide[WIDE_SITE_COUNT];
+        CHECK(wide_view_locate(image.bytes.data(), image.size, code.c_str(), wide, nullptr, 0) == WIDE_VIEW_FOUND);
+        for (const WideSiteFound& site : wide) {
+            if (site.offset) {
+                ranges.push_back({"True Ultrawide", {site.offset, site.offset + site.length}});
+            }
+        }
         for (const TsrResolutionSite& site : build.resolution_sites) {
             ranges.push_back({"Render resolution", {site.offset, site.offset + site.opcode_length + 4}});
         }
@@ -378,7 +388,7 @@ void TestRealImages() {
     }
     current = "";
     if (verified == SupportedBuilds().size()) {
-        std::printf("real boot images: every build's Skip Intro, Exit Game, capture readback, render size and LZCNT sites located, no overlap\n");
+        std::printf("real boot images: every build's Skip Intro, Exit Game, capture readback, True Ultrawide, render size and LZCNT sites located, no overlap\n");
     }
 }
 

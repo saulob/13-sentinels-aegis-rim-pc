@@ -1,4 +1,5 @@
 // Focused tests of the windowed-mode fit: share of the usable area, one common factor, centring.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 
@@ -24,12 +25,13 @@ const tsr::WindowBorders kBars{31, 1, 1, 1};
 
 void TestSizes() {
     const Area areas[] = {{0, 0, 1920, 1040}, {0, 0, 2560, 1400}, {0, 0, 3840, 2100}};
-    const int sources[][2] = {{1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
+    const int sources[][2] = {{1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160}, {2560, 1080}, {3440, 1440}, {3840, 1600},
+                              {5120, 1440}, {1920, 1200}, {1280, 960}, {1280, 1024}};
     for (const Area& a : areas) {
         for (const auto& s : sources) {
             const tsr::WindowFit f = tsr::FitWindowToArea(s[0], s[1], kBars, a.x, a.y, a.w, a.h);
             CHECK(f.width + 2 <= a.w * 0.8 + 1 && f.height + 32 <= a.h * 0.8 + 1);
-            CHECK(std::abs(f.width * 9 - f.height * 16) <= 16); // 16:9 kept within rounding
+            CHECK(std::abs(f.width * s[1] - f.height * s[0]) <= std::max(s[0], s[1])); // the shape kept within rounding
             CHECK(f.width <= s[0] && f.height <= s[1]);
             CHECK(f.x - 1 >= a.x && f.y - 31 >= a.y);
             CHECK(f.x + f.width + 1 <= a.x + a.w && f.y + f.height + 1 <= a.y + a.h);

@@ -10,6 +10,7 @@
 #include "core/libraries/videoout/buffer.h"
 #include "tsr_graphics.h"
 #include "tsr_overlay.h"
+#include "tsr_picture.h"
 #include "tsr_renderer.h"
 #include "tsr_settings.h"
 #include "sdl_window.h"
@@ -166,15 +167,8 @@ bool DisplayIsSrgb(PixelFormat format) {
 }
 
 SDL_Rect FitInside(u32 picture_width, u32 picture_height, int window_width, int window_height) {
-    const float picture_aspect = float(picture_width) / float(picture_height);
-    const float window_aspect = float(window_width) / float(window_height);
-    int width = window_width, height = window_height;
-    if (picture_aspect > window_aspect) {
-        height = int(float(window_width) / picture_aspect);
-    } else {
-        width = int(float(window_height) * picture_aspect);
-    }
-    return {(window_width - width) / 2, (window_height - height) / 2, width, height};
+    const TsrPicture::Area area = TsrPicture::Fit(int(picture_width), int(picture_height), window_width, window_height);
+    return {area.x, area.y, area.width, area.height};
 }
 
 Capabilities QueryGlesCapabilities() {

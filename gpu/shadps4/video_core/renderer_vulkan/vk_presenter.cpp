@@ -13,6 +13,7 @@
 #include "video_core/renderdoc.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
 #include "tsr_overlay.h"
+#include "tsr_picture.h"
 #include "tsr_settings.h"
 #include "tsr_graphics.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
@@ -798,9 +799,9 @@ void Presenter::SetExpectedGameSize(s32 width, s32 height) {
 
     u32 frame_width = u32(width), frame_height = u32(height);
     if (ratio > image_ratio) {
-        frame_width = static_cast<u32>(height * image_ratio);
+        frame_width = u32(TsrPicture::Snap(int(height * image_ratio), width, image_ratio));
     } else {
-        frame_height = static_cast<u32>(width / image_ratio);
+        frame_height = u32(TsrPicture::Snap(int(width / image_ratio), height, image_ratio));
     }
     // Present thread; the GPU thread reads it in GetRenderFrame: one value, never half of an update.
     expected_frame_size.store(u64(frame_width) | u64(frame_height) << 32, std::memory_order_relaxed);

@@ -31,6 +31,7 @@
 #include "tsr_displays.h"
 #include "tsr_graphics.h"
 #include "tsr_resolution.h"
+#include "aspect_rows.h"
 #include "cheats_page.h"
 #include "controller_prompts.h"
 #include "language_support.h"
@@ -110,8 +111,6 @@ constexpr char kShowLauncherHelp[] = "Off starts the game directly. Hold Shift w
 constexpr char kShowLauncherHelp[] =
     "Off starts the game directly. Hold Shift while starting, or start the program with --launcher, to bring it back.";
 #endif
-constexpr char kWindowSizeHelp[] =
-    "The game window's size in pixels in Windowed mode. The picture keeps its shape: other window shapes get black bars.";
 constexpr char kGraphicsCardHelp[] =
     "Selects which graphics card renders the game. If the selected card is no longer available, the first available "
     "card is used.";
@@ -715,10 +714,10 @@ private:
             return {name, "Install the game or its update, and start it.", [this](trg::Ui& ui) { PagePlay(ui); },
                     [this] { return files_ != GameFileState::kValid; }, nullptr};
         case PageId::kDisplay:
-            return {name, "Window, monitor, scaling and presentation.", [this](trg::Ui& ui) { PageDisplay(ui); },
+            return {name, "Window, aspect ratio, monitor, scaling and presentation.", [this](trg::Ui& ui) { PageDisplay(ui); },
                     nullptr, nullptr};
         case PageId::kGraphics:
-            return {name, "Resolution, anti-aliasing and texture filtering.", [this](trg::Ui& ui) { PageGraphics(ui); },
+            return {name, "Resolution, True Ultrawide, anti-aliasing and texture filtering.", [this](trg::Ui& ui) { PageGraphics(ui); },
                     nullptr, nullptr};
         case PageId::kGameplay:
             return {name, "Language, voices, intro and frame rate readouts.", [this](trg::Ui& ui) { PageGameplay(ui); }, nullptr, nullptr};
@@ -959,8 +958,8 @@ private:
     void PageDisplay(trg::Ui& ui) {
         ui.Choice("Display mode", "Borderless Fullscreen fills the monitor. F11 switches while playing.", kDisplayModeKey,
                   "windowed", {{"windowed", "Windowed"}, {"borderless", "Borderless Fullscreen"}}, 2);
-        ui.Row("Window size", kWindowSizeHelp);
-        WindowSizeCombo();
+        AspectRatioRow(ui, SelectedDisplay());
+        WindowSizeRow(ui, SelectedDisplay());
         ui.Row("Monitor", kMonitorHelp);
         MonitorCombo();
         std::vector<trg::Option> renderers;
@@ -985,30 +984,6 @@ private:
         ui.EndRows();
     }
 
-    void WindowSizeCombo() {
-        int width = settings_.GetInt(kWindowWidthKey, kDefaultWindowWidth);
-        int height = settings_.GetInt(kWindowHeightKey, kDefaultWindowHeight);
-        if (width <= 0 || height <= 0) {
-            width = kDefaultWindowWidth;
-            height = kDefaultWindowHeight;
-        }
-        const WindowSize current{width, height};
-        const Display* display = SelectedDisplay();
-        if (ImGui::BeginCombo("##window_size", WindowSizeLabel(current).c_str())) {
-            for (const WindowSize size : WindowSizes()) {
-                const bool selected = size == current;
-                if (!selected && display && !WindowSizeFits(size, *display)) {
-                    continue;
-                }
-                if (ImGui::Selectable(WindowSizeLabel(size).c_str(), selected) && !selected) {
-                    settings_.SetInt(kWindowWidthKey, size.width);
-                    settings_.SetInt(kWindowHeightKey, size.height);
-                }
-            }
-            ImGui::EndCombo();
-        }
-    }
-
     void GraphicsCardCombo() {
         if (gpu_names_.empty()) {
             ImGui::TextUnformatted(Tr("No graphics card found"));
@@ -1031,6 +1006,9 @@ private:
             for (int i = 1; i <= static_cast<int>(displays_.size()); ++i) {
                 if (ImGui::Selectable(MonitorLabel(i, displays_).c_str(), i == current) && i != current) {
                     settings_.SetInt(kMonitorKey, i);
+                    if (settings_.Get(kDisplayAspectKey, kOriginalAspect) != kOriginalAspect) {
+                        MatchWindowSize(settings_, SelectedDisplay());
+                    }
                 }
             }
             ImGui::EndCombo();
@@ -1052,6 +1030,7 @@ private:
             options.push_back({resolution->key, ResolutionLabel(*resolution)});
         }
         ui.Combo("Render resolution", kRenderResolutionHelp, kRenderResolutionKey, kNativeResolution, options);
+        TrueViewRows(ui, SelectedDisplay(), custom);
         ui.Toggle("Anti-aliasing", kAntiAliasingHelp, kAntiAliasingKey, false, "Off", "SMAA");
         ui.Combo("Texture filtering", kAnisotropyHelp, kAnisotropyKey, "0",
                  {{"0", "Game"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}, {"16", "16x"}});

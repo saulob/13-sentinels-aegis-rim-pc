@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "cheats.h"
+#include "tsr_aspect.h"
 #include "tsr_keys.h"
 #include "tsr_launcher.h"
 #include "tsr_resolution.h"
@@ -35,6 +36,9 @@ constexpr ManagedSetting kBaseSettings[] = {
     {kSharpenKey, "1"},
     {kSharpenStrengthKey, "75"},
     {kRenderResolutionKey, kNativeResolution},
+    {kDisplayAspectKey, kOriginalAspect},
+    {kTrueUltrawideKey, "0"},
+    {kTrueAspectRatioKey, "0"},
     {kGraphicsCardKey, ""},
     {kRendererKey, kDefaultRenderer},
     {kAntiAliasingKey, "0"},
@@ -119,7 +123,7 @@ bool IsValidSetting(std::string_view key, std::string_view value) {
                                [&](const TextLanguage& language) { return value == language.key; });
         });
     }
-    if (key == kSkipIntroKey || key == kJapaneseMenuButtonsKey) {
+    if (key == kSkipIntroKey || key == kJapaneseMenuButtonsKey || key == kTrueUltrawideKey || key == kTrueAspectRatioKey) {
         return one_of({"0", "1"});
     }
     if (key == kControllerIconsKey) {
@@ -139,6 +143,10 @@ bool IsValidSetting(std::string_view key, std::string_view value) {
     if (key == kRenderResolutionKey) {
         return std::any_of(std::begin(tsr_resolutions), std::end(tsr_resolutions),
                            [&](const TsrResolution& resolution) { return value == resolution.key; });
+    }
+    if (key == kDisplayAspectKey) {
+        return std::any_of(std::begin(tsr_aspects), std::end(tsr_aspects),
+                           [&](const TsrAspect& aspect) { return value == aspect.key; });
     }
     return true;
 }
@@ -246,6 +254,14 @@ extern "C" int tsr_render_resolution(const char* settings_file, const char* imag
     return tsr_resolution_index(settings.Get(kRenderResolutionKey, kNativeResolution).c_str());
 }
 
+extern "C" void tsr_view_choice(const char* settings_file, TsrViewChoice* choice) {
+    using namespace tsr;
+    const LauncherSettings settings(PathFromUtf8(settings_file ? settings_file : ""));
+    choice->aspect = tsr_aspect_index(settings.Get(kDisplayAspectKey, kOriginalAspect).c_str());
+    choice->true_ultrawide = settings.GetBool(kTrueUltrawideKey, false);
+    choice->true_aspect_ratio = settings.GetBool(kTrueAspectRatioKey, false);
+}
+
 extern "C" int tsr_detailed_logging(const char* settings_file) {
     using namespace tsr;
     if (!settings_file || !*settings_file) {
@@ -268,6 +284,20 @@ std::string TextSummary(const LauncherSettings& settings, const LanguageSupport&
     const std::string preference = settings.Get(kTextLanguageKey);
     const TextLanguage& effective = EffectiveTextLanguage(support, preference);
     return std::string(effective.name) + Preferred(effective.key, preference);
+}
+
+std::string ViewSummary(const LauncherSettings& settings, const TsrRunSettings* run) {
+    const std::string aspect = settings.Get(kDisplayAspectKey, kOriginalAspect);
+    std::string text = "Aspect Ratio " + std::string(tsr_aspects[tsr_aspect_index(aspect.c_str())].name) + ", True Ultrawide " +
+                       OnOff(settings.GetBool(kTrueUltrawideKey, false)) + ", True Aspect Ratio " +
+                       OnOff(settings.GetBool(kTrueAspectRatioKey, false)) + ", presentation " +
+                       settings.Get(kPresentationKey, kDefaultPresentation);
+    if (run && run->view && run->view->kind != TSR_ASPECT_NONE) {
+        text += ", in effect for " + std::to_string(run->view->shape.width) + ":" + std::to_string(run->view->shape.height);
+    } else if (run && run->view && aspect != kOriginalAspect) {
+        text += std::string(", original 16:9 picture (") + run->view->reason + ")";
+    }
+    return text;
 }
 
 std::string MenuButtonsSummary(const LauncherSettings& settings, const TsrRunSettings* run) {
@@ -318,6 +348,7 @@ std::string SettingsSummary(const LauncherSettings& settings, const GameBuild* b
     } else {
         line("Render resolution " + settings.Get(kRenderResolutionKey, kNativeResolution));
     }
+    line(ViewSummary(settings, run));
     line("Text Language " + TextSummary(settings, support) + ", Voice Language " + VoiceSummary(support) +
          ", overlay programs " +
          (kSeparateGameProcessAvailable ? OnOff(settings.GetBool(kAllowOverlayProgramsKey, false)) : "unsupported"));

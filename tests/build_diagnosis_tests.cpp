@@ -27,7 +27,7 @@ constexpr InstallSource kSources[] = {kFolder, kPackage};
 constexpr char kLibc[] = "sce_module/libc.prx", kCanonicalLine[] = "  canonical identity (13S-CANON-EXE-V1): ";
 constexpr char kInBase[] = "expected in the base game, which is not part of this update: ";
 constexpr const char* kCodeFeatures[] = {kSurveyCpu, kSurveySkipIntro, kSurveyExitGame, kSurveyResolution, kSurveyThumbnails, kSurveyMenuButtons,
-                                         kSurveyCheats};
+                                         kSurveyCheats, kSurveyWideView};
 
 size_t Count(std::string_view text, std::string_view part) {
     size_t count = 0;
@@ -421,7 +421,7 @@ void EveryFeature() {
     const States expected{{kSurveyBootImage, State::kMatched},   {kSurveyImports, State::kMatched},    {kSurveyModules, State::kAmbiguous},
                           {kSurveyCpu, State::kMatched},         {kSurveySkipIntro, State::kMatched},  {kSurveyExitGame, State::kMatched},
                           {kSurveyResolution, State::kMatched},  {kSurveyThumbnails, State::kMatched}, {kSurveyMenuButtons, State::kMatched},
-                          {kSurveyCheats, State::kMatched},      {kSurveyPrompts, State::kUnsupported},
+                          {kSurveyCheats, State::kMatched},      {kSurveyWideView, State::kMatched},   {kSurveyPrompts, State::kUnsupported},
                           {kSurveyLanguages, State::kMatched},   {kSurveyKorean, State::kAmbiguous},   {kSurveyText, State::kAmbiguous},
                           {kSurveyInterface, State::kAmbiguous}, {kSurveyVoices, State::kMatched}};
     const BuildSurvey survey = SurveyOf(TheEdition());
@@ -451,8 +451,8 @@ void Summary() {
         "  game: CUSA18093 Asia, VERSION 01.02, a known edition awaiting validation",
         "  param.sfo: param.sfo APP_VER 01.00 / VERSION 01.02 is not part of a supported build",
         "  executable: unknown: code or data the loader uses is no supported executable's",
-        "  features: 11 MATCHED (Boot image, Runtime imports, CPU compatibility, Skip Intro, Exit Game, Render Resolution, Save thumbnail "
-        "readback, Japanese Menu Buttons, Cheats, Languages, Voices); 4 AMBIGUOUS (Modules, Korean, Text location, Interface files); 1 UNSUPPORTED (Controller prompts)",
+        "  features: 12 MATCHED (Boot image, Runtime imports, CPU compatibility, Skip Intro, Exit Game, Render Resolution, Save thumbnail "
+        "readback, Japanese Menu Buttons, Cheats, Ultrawide and Aspect Ratio, Languages, Voices); 4 AMBIGUOUS (Modules, Korean, Text location, Interface files); 1 UNSUPPORTED (Controller prompts)",
         "  closest structural profile: CUSA10602-1.04, 4 of 4 code forms; none of its patches is used for this game",
         "  a match is evidence for adding support, not support"};
     CHECK(std::search(lines.begin(), lines.end(), expected.begin(), expected.end()) != lines.end());
@@ -760,7 +760,8 @@ void Overlaps() {
     for (const LzcntBuild& build : lzcnt_builds) {
         rewritten = std::string_view(build.build) == "CUSA10602-1.04" ? build.count : rewritten;
     }
-    const size_t sites = rewritten + 1 + (EXIT_GAME_FLAG_READS + 3) + SupportedBuilds().front().resolution_sites.size() + 1 + CHEAT_SITE_ACTIVE_UNIT;
+    const size_t sites = rewritten + 1 + (EXIT_GAME_FLAG_READS + 3) + SupportedBuilds().front().resolution_sites.size() + 1 + CHEAT_SITE_ACTIVE_UNIT +
+                         size_t(wide_view_site_count("CUSA10602-1.04"));
     CHECK(rewritten > 0 && survey.patch_sites == sites && survey.overlapping_sites == 0);
     CHECK(HasLine(Diagnose(TheEdition()).lines, "  patch sites found: " + std::to_string(sites) + ", overlapping: 0"));
 

@@ -202,6 +202,39 @@ use one of these.
 The cheats have been checked against the code of every supported version, but not in a full playthrough yet: please report
 what looks wrong. How they work: [docs/CHEATS.md](docs/CHEATS.md).
 
+## Ultrawide and aspect ratios
+
+Experimental ([#1](https://github.com/saulob/13-sentinels-aegis-rim-pc/issues/1)): checked against the code of all nine
+supported versions, **not yet played on a real ultrawide display**. Everything is off until you turn it on.
+
+| Your display | Do this |
+| --- | --- |
+| 21:9 or 32:9, such as 2560 × 1080, 3440 × 1440, 3840 × 1600, 5120 × 2160, 3840 × 1080 or 5120 × 1440 | **Display** page: **Aspect Ratio** on **Automatic (Match Display)**. **Graphics** page: **True Ultrawide** on **On** |
+| 16:10, 4:3 or 5:4, such as a Steam Deck (1280 × 800), 1920 × 1200 or 1280 × 1024 | **Display** page: **Aspect Ratio** on **Automatic (Match Display)**. **Graphics** page: **True Aspect Ratio** on **On** |
+
+Then start the game, in **Borderless Fullscreen** to fill the display. The in-game Options menu (F1, or L3 + R3) has the same
+three settings; a change there applies the next time the game starts.
+
+- **Aspect Ratio** is the shape of the picture and of the window sizes on offer. Alone it shows no more of the game: the
+  scenes stay 16:9 with black bars.
+- **True Ultrawide** shows more of the scenes to the left and right. **True Aspect Ratio** shows more above and below. The
+  scenes are not stretched, zoomed or cropped, and characters keep their size and shape.
+- **Stretch** (Presentation) is something else: it pulls the picture over the whole window and shows nothing more.
+- **Render resolution** is the size the game draws at, and the window or display size is what it is shown at. An ultrawide
+  picture keeps the height of the render resolution: on 3440 × 1440, Native draws 2580 × 1080 and 1440p draws 3440 × 1440.
+  At 1800p and 4K the picture is made smaller in proportion to stay inside the memory the game has for 4K, for example
+  4096 × 1728 on 5120 × 2160.
+- Menus, text and battle information keep their proportions in the middle 16:9 part. Videos, illustrations and full-screen
+  menus stay 16:9, with black sides.
+- Displays wider than 32:9 get a 32:9 picture; displays narrower than 5:4 keep the original one.
+- Save thumbnails show the original 16:9 part.
+- **Known limitation:** the game was made for 16:9, so things waiting just outside the original picture may be seen at the
+  sides. Please report them with a screenshot.
+- **Back to the original:** **Aspect Ratio** on **16:9 Original**, or both options **Off**. An `aspect_ratio` line of an older
+  build in `tsr.ini` turns nothing on.
+
+How it works: [docs/ULTRAWIDE.md](docs/ULTRAWIDE.md).
+
 ## Launcher
 
 TRG Launcher pages: **Play** (install game, install update, remove update), **Display**, **Graphics**, **Gameplay**
@@ -219,10 +252,11 @@ Render resolution (480p, 720p, Native 1080p, 1440p, 1800p, 4K) sets the size of 
 rewrites the game's 12 verified choices between 1920 × 1080 and its PS4 Pro size 3840 × 2160 (display colour and depth
 targets and the screen size every viewport and scene target reads), separately located in each supported executable,
 and above 1080p answers PS4 Pro so the game takes the path it was built to run at 4K. If a site does not hold
-its original instruction nothing is written and the game renders at Native, with the reason in the log. The game
-always shows its original 16:9 picture, with black bars where the window or display is not 16:9 (Presentation Stretch
-fills it instead). There is no Aspect Ratio setting and no True Ultrawide; an `aspect_ratio` line left in `tsr.ini` by an
-earlier build is ignored. The log's `Render resolution:` lines show what was requested and used.
+its original instruction nothing is written and the game renders at Native, with the reason in the log. The log's
+`Render resolution:` lines show what was requested and used.
+
+**Ultrawide and other aspect ratios (experimental).** The game shows its original 16:9 picture until you choose otherwise:
+see [Ultrawide and aspect ratios](#ultrawide-and-aspect-ratios).
 
 **Bug reports** are sent only when you press Send report and confirm. The page builds a privacy-filtered report from one
 chosen log, or from the technical report of an installation that was just refused, shows exactly what would be sent, and

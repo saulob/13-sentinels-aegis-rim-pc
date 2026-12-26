@@ -32,7 +32,7 @@ target_link_libraries(tsr_imgui_sdl PUBLIC SDL3::SDL3)
 # Game files (check, PKG unpacking, install, boot image), the trophies (src/trophies), the settings file and the Display
 # options: no window needed (tests link only this).
 find_package(ZLIB REQUIRED)
-add_library(tsr_launcher_core STATIC boot_image.cpp build_diagnostics.cpp build_survey.cpp controller_prompts.cpp cpk_patch.cpp
+add_library(tsr_launcher_core STATIC aspect.c boot_image.cpp build_diagnostics.cpp build_survey.cpp controller_prompts.cpp cpk_patch.cpp
     language_support.cpp
     executable_identity.cpp file_browser.cpp folder_dialog.cpp game_files.cpp game_install.cpp
     game_process.cpp game_profile.cpp header_art.cpp http_post.cpp incident_client.cpp incident_report.cpp install_fs.cpp
@@ -87,7 +87,7 @@ foreach(entry 1.00=100 1.02=102 eu-1.00=Europe100 jp-1.00=Japan100 jp-1.03=Japan
 endforeach()
 target_include_directories(tsr_launcher_core PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
 
-add_library(tsr_launcher STATIC cheats_page.cpp game_install_ui.cpp host.cpp incident_page.cpp launcher.cpp menu_buttons_row.cpp mods_page.cpp
+add_library(tsr_launcher STATIC aspect_rows.cpp cheats_page.cpp game_install_ui.cpp host.cpp incident_page.cpp launcher.cpp menu_buttons_row.cpp mods_page.cpp
     my_reports_page.cpp package_browser.cpp problem_dialog.cpp shift_key.cpp text_language_row.cpp trophy_page.cpp update_config.cpp
     updater/github_release.cpp updater/json.cpp updater/sha256.cpp updater/third_party/miniz/miniz.c
     updater/update_controller.cpp updater/update_job.cpp updater/update_paths.cpp updater/update_platform.cpp
@@ -193,6 +193,12 @@ add_executable(tsr-cheats-ui-tests EXCLUDE_FROM_ALL ../tests/cheats_ui_tests.cpp
     ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_settings.cpp)
 target_link_libraries(tsr-cheats-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
 target_include_directories(tsr-cheats-ui-tests PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
+# Aspect Ratio, True Ultrawide and True Aspect Ratio in the launcher and in the in-game Options menu.
+add_executable(tsr-ultrawide-ui-tests EXCLUDE_FROM_ALL ../tests/ultrawide_ui_tests.cpp aspect_rows.cpp
+    ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_options_input.cpp ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_options_menu.cpp
+    ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_settings.cpp)
+target_link_libraries(tsr-ultrawide-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
+target_include_directories(tsr-ultrawide-ui-tests PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
 # Mods: on made-up games, on the real Russian translation (only read, skipped without it), the localization tools with what
 # they make, and the Mods page in the real launcher frame.
 add_executable(tsr-mods-tests EXCLUDE_FROM_ALL ../tests/mods_tests.cpp)
@@ -206,7 +212,7 @@ add_executable(tsr-mods-ui-tests EXCLUDE_FROM_ALL ../tests/mods_ui_tests.cpp mod
     package_browser.cpp)
 target_link_libraries(tsr-mods-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
 foreach(test tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnosis-tests tsr-menu-buttons-ui-tests
-        tsr-cheats-ui-tests tsr-mods-tests tsr-mod-install-tests tsr-russian-translation-tests tsr-localization-tests tsr-mods-ui-tests)
+        tsr-cheats-ui-tests tsr-ultrawide-ui-tests tsr-mods-tests tsr-mod-install-tests tsr-russian-translation-tests tsr-localization-tests tsr-mods-ui-tests)
     target_compile_definitions(${test} PRIVATE TSR_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     set_target_properties(${test} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     target_compile_options(${test} PRIVATE -Wall -Wextra)

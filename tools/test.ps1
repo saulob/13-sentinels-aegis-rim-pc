@@ -40,6 +40,7 @@
   .\tools\test.ps1 -Group SaveData
   .\tools\test.ps1 -Group Runtime,Audio
   .\tools\test.ps1 -Group UbuntuBuild -List
+  .\tools\test.ps1 -Issue 1
   .\tools\test.ps1 -Issue 7
   .\tools\test.ps1 -Issue 7 -Platform Linux
   .\tools\test.ps1 -Issue 3,5
@@ -228,6 +229,7 @@ $steps = @(
     (Step 'Launcher' 'Install game, Reinstall game and Install update: the PKG or folder choice by mouse, keyboard and controller, cancelling, the folder chooser, layout at 100, 150 and 225% (frames never shown)' 'tsr-install-source-tests'),
     (Step 'Launcher' 'Japanese Menu Buttons: the option by mouse, keyboard and controller, saving, reset, layout at 100, 150 and 225% (frames never shown)' 'tsr-menu-buttons-ui-tests'),
     (Step 'Launcher' 'Cheats: the launcher''s page and the in-game one by mouse, keyboard and controller, the question before Max Meta-Chips, saving, layout at 100, 125, 150 and 225% (frames never shown)' 'tsr-cheats-ui-tests'),
+    (Step 'Launcher' 'Aspect Ratio, True Ultrawide and True Aspect Ratio: the launcher''s rows and the in-game menu by mouse, keyboard and controller, window sizes, saving, layout at 100, 125, 150 and 225% (frames never shown)' 'tsr-ultrawide-ui-tests'),
     (Step 'Launcher' 'Mods page and Text Language: install, enable, disable, remove, cancel, refusals, by mouse, keyboard and controller, layout at 100, 150 and 225% (frames never shown)' 'tsr-mods-ui-tests'),
     (Step 'Launcher' 'Bug Report: JSON, service address, log choice, privacy filter, report and preview, client against a stand-in transport, My Reports, nothing sent on its own' 'tsr-bug-report-tests'),
     (Step 'Launcher' 'Bug Report service (Node, disposable database): submission, receipts, limits, retention, admin, dashboard, and the launcher''s own request' -Block { Invoke-BugReportService } -Name 'bug-report-service'),
@@ -240,6 +242,8 @@ $steps = @(
     (Step 'Features' 'Skip Intro hook sites of every build, refusals, hook run on synthetic code' 'tsr-game-hook-tests'),
     (Step 'Features' 'Japanese Menu Buttons: the setting, confirm and cancel, prompts, dialogs, bindings, and the nine builds'' own key setup and icon picker' 'tsr-menu-buttons-tests'),
     (Step 'Features' 'Cheats: settings, session, hook sites, and the hooks in the nine builds'' own code on made-up units: who is protected, limits, off as the original' 'tsr-cheats-tests'),
+    (Step 'Features' 'True Ultrawide and True Aspect Ratio: settings, picture sizes and limits, projection, cursor, interface, fades, and what a stretched, zoomed or cropped picture would show' 'tsr-ultrawide-tests'),
+    (Step 'Features' 'True Ultrawide and True Aspect Ratio in the nine builds: sites, refusals, rollback, the hooks in each one''s own code, and together with the other features' 'tsr-ultrawide-hooks-tests'),
     (Step 'Features' 'Exit Game: label data, texture and layout patches, hooks, sites and install on the real 1.00/1.01/1.02 images' 'tsr-exit-game-tests'),
     (Step 'Features' 'Exit Game on the real title files of the five languages (Python, game\prepared)' -Block { Invoke-ExitGameLayout } -Name 'exit-game-layout'),
     (Step 'Features' 'Xbox patches, real archive switching, refusals, rollback, shared links, languages, build status, settings' 'tsr-game-feature-tests'),
@@ -253,6 +257,7 @@ $steps = @(
     (Step 'Video' 'H.264 decoder (Videodec2)' -Block { Result 'SKIPPED' 'lives in the video core library; no headless test target yet' } -Name 'videodec2'),
     (Step 'Graphics' 'render resolution sites on the real images of every build, refusals, 16:9 presentation, downsample filter, settings, menus, backends' 'tsr-graphics-tests'),
     (Step 'Graphics' 'save thumbnail capture: tiling at every resolution, readback requests, hook sites, and the nine builds'' own detiler reading the picture' 'tsr-save-thumbnail-tests'),
+    (Step 'Graphics' 'wide and tall pictures in the window: videos, fades, old frames at the sides, Letterbox, Stretch, resizing, render target layout, save thumbnail framing (no graphics card)' 'tsr-ultrawide-presentation-tests'),
     (Step 'Imports' 'USA 1.00 import coverage' -Block { Invoke-Imports '1.00' $true } -Name 'imports-1.00'),
     (Step 'Imports' 'USA 1.01 import coverage' -Block { Invoke-Imports '1.01' $false } -Name 'imports-1.01'),
     (Step 'Imports' 'USA 1.02 import coverage' -Block { Invoke-Imports '1.02' $false } -Name 'imports-1.02'),
@@ -277,6 +282,7 @@ $steps = @(
 
 # The test programs that prove an issue's fix; one can belong to several issues.
 $issues = @(
+    [pscustomobject]@{ Number = 1; Title = 'ultrawide and other aspect ratios'; Tests = @('tsr-ultrawide-tests', 'tsr-ultrawide-hooks-tests', 'tsr-ultrawide-presentation-tests', 'tsr-ultrawide-ui-tests') }
     [pscustomobject]@{ Number = 2; Title = 'support for mods'; Tests = @('tsr-mods-tests', 'tsr-mod-install-tests', 'tsr-mod-files-tests', 'tsr-mods-ui-tests') }
     [pscustomobject]@{ Number = 3; Title = 'support for the Asian edition CUSA18093'; Tests = @('tsr-regional-edition-tests', 'tsr-build-diagnosis-tests') }
     [pscustomobject]@{ Number = 4; Title = 'an unknown eboot.bin of CUSA19620 1.00'; Tests = @('tsr-executable-identity-tests') }

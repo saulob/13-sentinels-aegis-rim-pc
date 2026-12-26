@@ -139,6 +139,14 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, const char* title, GraphicsApi api
     SDL_GetWindowSizeInPixels(window, &w, &h);
     width = w;
     height = h;
+    if (display) {
+        TsrSettings::Get().display_width = display->bounds.w;
+        TsrSettings::Get().display_height = display->bounds.h;
+    }
+    if (display_mode == TsrGraphics::Windowed) {
+        TsrSettings::Get().opened_width = w;
+        TsrSettings::Get().opened_height = h;
+    }
     LOG_INFO(Frontend, "Window {}x{} on {}", w, h, driver);
     const std::string display_name = display && !display->name.empty() ? " (" + display->name + ")" : "";
     std::printf("Window: display %d of %zu%s, requested %dx%d, VSync %s, frame rate in title %s, "

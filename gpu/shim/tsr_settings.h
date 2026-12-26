@@ -15,7 +15,8 @@ namespace TsrSettings {
 
 enum Feature : unsigned {
     RenderResolution = 1u << 0,
-    AllFeatures = (1u << 1) - 1,
+    WideView = 1u << 1,
+    AllFeatures = (1u << 2) - 1,
 };
 
 struct Values {
@@ -42,12 +43,17 @@ struct Values {
     std::atomic<bool> show_fps_title{false}, show_resolution_title{false};
     // Read once at start: render_resolution as tsr.ini names it (Load() only).
     std::string render_resolution{"native"};
+    // The same for display_aspect, true_ultrawide and true_aspect_ratio.
+    std::string display_aspect{"16:9"};
+    std::atomic<bool> true_ultrawide{false}, true_aspect_ratio{false};
     // What the running game build supports (Feature bits), set by the loader.
     std::atomic<unsigned> features{AllFeatures};
     // The game confirms with Circle and cancels with Cross (Japanese Menu Buttons), set by the loader.
     std::atomic<bool> circle_confirms{false};
     // Set by the window: the refresh rate of the display it opened on; 0 when unknown.
     std::atomic<double> display_refresh_hz{0.0};
+    // Set by the window before it is ready: the display it was opened on, and its size in Windowed mode (else 0).
+    std::atomic<int> display_width{0}, display_height{0}, opened_width{0}, opened_height{0};
     // Presentation pacing (driver.cpp). 0: Unlimited.
     std::atomic<int> frame_rate{60};
     // Port hotkey as an SDL scancode (tsr_keys.h): the window mode switch.

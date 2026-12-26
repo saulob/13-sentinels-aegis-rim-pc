@@ -35,6 +35,9 @@ void SetBackgroundLoading(u32 done, u32 total);
 /// A short message at the top of the screen for two seconds (any thread).
 void ShowNotice(const std::string& text);
 
+/// Whether black covers what a wider or taller picture shows outside the original 16:9 one (any thread).
+void SetOutsideCovered(bool covered);
+
 /// Whether anything is drawn this frame.
 bool Visible();
 

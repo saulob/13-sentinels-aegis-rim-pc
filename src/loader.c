@@ -25,6 +25,7 @@
 #include "capture_readback.h"
 #include "cheat_sites.h"
 #include "cheats.h"
+#include "wide_view.h"
 #if !defined(__x86_64__) || !defined(__GNUC__)
 #error The 13 Sentinels: Aegis Rim PC Port requires x86-64 GCC or Clang (including MinGW).
 #endif
@@ -50,6 +51,7 @@ static char (*names)[128];
 static uint64_t import_count;
 static unsigned char *image;
 static const TsrResolution *render_resolution=&tsr_resolutions[0];
+static TsrView picture;
 static size_t page_size;
 typedef struct { uint64_t base, size, init, tls_address, tls_memsz, tls_filesz, tls_module; } LinkedModule;
 static LinkedModule modules[16];
@@ -435,6 +437,53 @@ static const char *command_line(int argc, char **argv) {
     return line;
 #endif
 }
+/* Sets every place True Ultrawide or True Aspect Ratio needs, or none. 0: the original 16:9 picture, for picture.reason. */
+static int start_wide_view(const TsrViewChoice *choice,const TsrGameBuild *build,uint64_t size,uint64_t entry,
+                           const char *code_key,uint8_t *stubs) {
+    static TsrResolution wide_resolution;
+    static char problem[320];
+    TsrSize display={0,0}, window={0,0};
+    if (gpu_enabled) tsrgpu_display_size(&display.width,&display.height,&window.width,&window.height);
+    picture=tsr_view_select(choice,render_resolution,display,window);
+    printf("Aspect Ratio: %s, True Ultrawide %s, True Aspect Ratio %s; display %dx%d, window %dx%d%s\n",
+           tsr_aspects[choice->aspect].name,choice->true_ultrawide ? "on" : "off",choice->true_aspect_ratio ? "on" : "off",
+           display.width,display.height,window.width,window.height,window.width ? "" : " (covers the display)");
+    if (picture.kind!=TSR_ASPECT_NONE) {
+        wide_resolution=*render_resolution;
+        wide_resolution.width=picture.target.width;
+        wide_resolution.height=picture.target.height;
+        wide_resolution.pro_memory=picture.pro_memory;
+        if (!build) snprintf(problem,sizeof(problem),"the game build is not a supported one");
+        else if (!build->resolution_site_count) snprintf(problem,sizeof(problem),"no verified render size sites for %s",build->label);
+        else if (wide_view_install(image,size,entry,code_key,wide_resolution.width,wide_resolution.height,stubs,
+                                   wide_view_stub_bytes(),problem,sizeof(problem)) &&
+                 !tsr_apply_resolution(image,size,build->resolution_sites,build->resolution_site_count,&wide_resolution,
+                                       problem,sizeof(problem)))
+            wide_view_remove(image);
+        if (problem[0]) {
+            picture.kind=TSR_ASPECT_NONE;
+            picture.reason=problem;
+        }
+    }
+    if (picture.kind==TSR_ASPECT_NONE) {
+        printf("Aspect Ratio: original 16:9 picture: %s\n",picture.reason);
+        return 0;
+    }
+    const TsrFrame original=tsr_original_frame(picture.target.width,picture.target.height);
+    printf("Aspect Ratio: %s in effect, shape %d:%d of the %s, %d places of %s set, render target %dx%d%s, "
+           "16:9 part %dx%d\n",picture.kind==TSR_ASPECT_WIDER ? "True Ultrawide" : "True Aspect Ratio",
+           picture.shape.width,picture.shape.height,picture.source,wide_view_site_count(code_key),code_key,
+           picture.target.width,picture.target.height,picture.reduced ? " (reduced to fit the game's memory)" : "",
+           original.width,original.height);
+    if (gpu_enabled) {
+        tsrgpu_set_picture_size((uint32_t)picture.target.width,(uint32_t)picture.target.height);
+        wide_view_set_cover_handler(tsrgpu_cover_outside);
+        tsrgpu_cover_outside(1);
+    }
+    render_resolution=&wide_resolution;
+    return 1;
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     /* tools\build.ps1: the launcher's boot image builder on a prepared game folder, without starting anything. */
@@ -566,7 +615,7 @@ int main(int argc, char **argv) {
     if (!known_build) {
         char problem[512];
         tsr_game_build_problem(paths.image_dir,problem,sizeof(problem));
-        printf("TSR: %s; Render resolution, Skip Intro, Exit Game, Japanese Menu Buttons and cheats stay off and the game code is unchanged\n",problem);
+        printf("TSR: %s; Render resolution, True Ultrawide, True Aspect Ratio, Skip Intro, Exit Game, Japanese Menu Buttons and cheats stay off and the game code is unchanged\n",problem);
     }
     char build_key[64]="", code_key[64]="";
     if (known_build) {
@@ -587,6 +636,8 @@ int main(int argc, char **argv) {
     }
     render_resolution=&tsr_resolutions[tsr_render_resolution(settings_file,paths.image_dir)];
     runtime_set_language(tsr_text_language(settings_file,paths.image_dir,app0));
+    TsrViewChoice view_choice;
+    tsr_view_choice(settings_file,&view_choice);
     const int skip_intro_wanted=tsr_skip_intro(settings_file);
     const int japanese_menu_buttons_wanted=tsr_japanese_menu_buttons(settings_file);
     int cheats[CHEAT_COUNT];
@@ -730,7 +781,7 @@ int main(int argc, char **argv) {
     const int lzcnt_rewrite = lzcnt_compat_needed(isa_host_features()) || getenv("TSR_EMULATE_LZCNT");
     const size_t lzcnt_stub_bytes = lzcnt_rewrite ? lzcnt_compat_stub_bytes() : 0;
     const size_t hook_bytes = round_page(skip_intro_stub_bytes() + exit_game_stub_bytes() + lzcnt_stub_bytes +
-                                         capture_readback_stub_bytes() + cheat_sites_stub_bytes());
+                                         capture_readback_stub_bytes() + cheat_sites_stub_bytes() + wide_view_stub_bytes());
     image = allocate(round_page(size) + hook_bytes);
     uint8_t *const hook_stubs = image + round_page(size);
     if (fread(image, 1, size, f) != size || fgetc(f) != EOF) fail("incorrect memory image size");
@@ -761,6 +812,7 @@ int main(int argc, char **argv) {
         if (procparam) memcpy(&sdk,image+procparam+16,8); /* procparam: size, magic, count, sdk_version */
         uint32_t features=0;
         if (known_build && game_build.resolution_site_count) features|=TSR_GPU_FEATURE_RENDER_RESOLUTION;
+        if (known_build && game_build.resolution_site_count && wide_view_known(code_key)) features|=TSR_GPU_FEATURE_WIDE_VIEW;
         char running[48], app_ver[16]="";
         if (known_build) snprintf(running,sizeof(running),"%s %s",game_build.title_id,game_build.version);
         else {
@@ -823,7 +875,12 @@ int main(int argc, char **argv) {
         _exit(missing ? 1 : 0); /* no destructors: GPU threads are running */
     }
     const TsrResolution *requested_resolution=render_resolution;
-    if (render_resolution!=&tsr_resolutions[0]) {
+    if (start_wide_view(&view_choice,known_build ? &game_build : NULL,size,entry,verified_build,
+                        hook_stubs+skip_intro_stub_bytes()+exit_game_stub_bytes()+lzcnt_stub_bytes+capture_readback_stub_bytes()+
+                            cheat_sites_stub_bytes())) {
+        printf("Render resolution: %zu render size sites of %s set to %dx%d\n",game_build.resolution_site_count,
+               game_build.label,render_resolution->width,render_resolution->height);
+    } else if (render_resolution!=&tsr_resolutions[0]) {
         char error[320]="";
         if (!known_build) snprintf(error,sizeof(error),"the game build is not a supported one");
         else if (!game_build.resolution_site_count) snprintf(error,sizeof(error),"no verified render size sites for %s",game_build.label);
@@ -868,7 +925,7 @@ int main(int argc, char **argv) {
         cheat_sites_stub_bytes());
     for (int id=0;id<CHEAT_COUNT;++id) cheats[id]=cheat_value((CheatId)id);
     const TsrRunSettings run_settings={known_build ? game_build.label : NULL,render_resolution->width,render_resolution->height,
-                                       render_resolution->key,circle_confirms,cheats};
+                                       render_resolution->key,circle_confirms,cheats,&picture};
     tsr_startup_phase("patches installed");
     tsr_log_settings_summary(settings_file,paths.image_dir,app0,&run_settings);
 #ifdef _WIN32

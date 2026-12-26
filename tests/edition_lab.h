@@ -13,6 +13,7 @@
 #include "cheat_code_lab.h"
 #include "lzcnt_compat.h"
 #include "menu_code_lab.h"
+#include "wide_code_lab.h"
 
 namespace edition {
 
@@ -89,7 +90,7 @@ public:
     static constexpr size_t kSize = 0x4000;
     static constexpr uint32_t kScene = 0x200, kPollCall = 0x216, kPoll = 0x300, kFlagGetter = 0x400, kLayoutBind = 0x480, kFlagReads = 0x500,
                               kDispatch = 0x700, kTextureCopy = 0x783, kLayoutGetter = 0x800, kEncoderCalls = 0xA00, kDetiler = 0x2000,
-                              kResolution = 0x2400, kLzcnt = 0x2800, kCheats = 0x3800;
+                              kResolution = 0x2400, kLzcnt = 0x2800, kCheats = 0x3800, kWide = 0x1400, kWideEnd = 0x2000;
     static constexpr MenuCode kMenu{.late = true, .query = 0xB40, .layout = 0xBA0, .setup = 0xE90, .defaults = 0xBC0, .picker = 0xC00,
                                     .icons = 0xC50, .jump_table = 0xC80};
 
@@ -124,6 +125,11 @@ public:
             const std::vector<uint8_t> code = CheatCode("CUSA10602-1.04", CheatSite(site)).bytes;
             bytes_.replace(CheatAt(site), code.size(), reinterpret_cast<const char*>(code.data()), code.size());
         }
+        const std::vector<uint8_t> wide = MakeWideBlob("CUSA10602-1.04").bytes;
+        if (wide.size() > kWideEnd - kWide) {
+            throw std::logic_error("no room for the code of the wide pictures");
+        }
+        bytes_.replace(kWide, wide.size(), reinterpret_cast<const char*>(wide.data()), wide.size());
     }
     static constexpr uint32_t CheatAt(int site) { return kCheats + 0x80 * uint32_t(site); }
 

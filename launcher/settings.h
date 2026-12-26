@@ -28,6 +28,11 @@ inline constexpr char kSharpenKey[] = "rcas";
 inline constexpr char kSharpenStrengthKey[] = "rcas_strength";
 inline constexpr char kRenderResolutionKey[] = "render_resolution";
 inline constexpr char kNativeResolution[] = "native";
+// The keys of tsr_aspects (tsr_aspect.h). A file's older aspect_ratio line stays unread: it only stretched the picture.
+inline constexpr char kDisplayAspectKey[] = "display_aspect";
+inline constexpr char kOriginalAspect[] = "16:9";
+inline constexpr char kTrueUltrawideKey[] = "true_ultrawide";
+inline constexpr char kTrueAspectRatioKey[] = "true_aspect_ratio";
 inline constexpr char kGraphicsCardKey[] = "graphics_card";
 // Which renderer runs the game (gpu/shim/tsr_renderer.h, the same keys); read when the game starts.
 inline constexpr char kRendererKey[] = "renderer";

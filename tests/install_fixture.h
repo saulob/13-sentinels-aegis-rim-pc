@@ -66,14 +66,35 @@ struct Surrounding {
     std::function<std::string()> state;
 };
 inline std::vector<Surrounding> surroundings;
+inline std::string WhereNow() {
+    std::string where;
+    for (const Surrounding& outer : surroundings) {
+        where += (where.empty() ? "" : " > ") + outer.what;
+    }
+    return where;
+}
+inline std::string interrupted; // the innermost place an exception has left
 
 // Names what a scope is about; it is printed only with a failure in it, the first time with the state it is in then.
 class About {
 public:
-    explicit About(std::string what, std::function<std::string()> state = {}) { surroundings.push_back({std::move(what), std::move(state)}); }
-    ~About() { surroundings.pop_back(); }
+    explicit About(std::string what, std::function<std::string()> state = {}) {
+        if (!exceptions_) {
+            interrupted.clear();
+        }
+        surroundings.push_back({std::move(what), std::move(state)});
+    }
+    ~About() {
+        if (std::uncaught_exceptions() > exceptions_ && interrupted.empty()) {
+            interrupted = WhereNow();
+        }
+        surroundings.pop_back();
+    }
     About(const About&) = delete;
     About& operator=(const About&) = delete;
+
+private:
+    const int exceptions_ = std::uncaught_exceptions();
 };
 
 // Folders of this PC and what is printed in their place.
@@ -105,15 +126,26 @@ inline void StartLine() {
     }
 }
 
+// The last number a check has found to be another one.
+struct Compared {
+    double received = 0, expected = 0, tolerance = 0;
+    bool differs = false;
+};
+inline Compared compared;
+
 inline void Check(bool passed, int line, const std::string& what) {
     ++checks;
+    const Compared numbers = std::exchange(compared, {});
     if (!passed) {
         ++failures;
         StartLine();
-        std::printf("FAIL line %d: %s\n", line, Masked(what).c_str());
-        std::string where, state;
+        std::printf("FAIL %s%s\n", line ? ("line " + std::to_string(line) + ": ").c_str() : "", Masked(what).c_str());
+        if (numbers.differs) {
+            std::printf("  received %.6g, expected %.6g within %.3g\n", numbers.received, numbers.expected, numbers.tolerance);
+        }
+        const std::string where = line || interrupted.empty() ? WhereNow() : interrupted;
+        std::string state;
         for (Surrounding& outer : surroundings) {
-            where += (where.empty() ? "" : " > ") + outer.what;
             if (const auto describe = std::exchange(outer.state, {})) {
                 state += describe();
             }
@@ -168,6 +200,7 @@ inline int RunScenarios(const char* program, std::span<const Scenario> scenarios
         }
         tsr::installfs::SetFaultHookForTesting({});
         if (checks == checks_before && skips == skips_before) {
+            interrupted.clear();
             Check(false, 0, "the scenario checked nothing");
         }
         const int done = checks - checks_before;

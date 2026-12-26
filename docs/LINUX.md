@@ -27,6 +27,11 @@ Cheats are the same too: the launcher's **Cheats** page chooses what is on at ev
 L3 + R3) changes them for the session ([README](../README.md#cheats), [CHEATS.md](CHEATS.md)). On a Steam Deck the menu opens
 with both sticks pressed in, like on any controller.
 
+Ultrawide and other aspect ratios are the same as well ([README](../README.md#ultrawide-and-aspect-ratios),
+[ULTRAWIDE.md](ULTRAWIDE.md)). For the 1280 × 800 screen of a Steam Deck, set **Aspect Ratio** to **Automatic (Match Display)** on
+the **Display** page and turn on **True Aspect Ratio** on the **Graphics** page: the scenes then show more above and below
+instead of black bars. It is experimental and has not been tried on a Steam Deck yet.
+
 A version that is not supported is refused with a technical report, as on Windows: **View diagnostics**, **Save report**
 (into `logs/reports/`) and **Open Bug Report** on the Play page. That report is all that is needed, never the game's files
 ([README](../README.md#not-supported-yet-and-executable-not-recognized)).
@@ -213,6 +218,7 @@ contracts to be identical.
 | Skip Intro, Exit Game, render resolutions (480p to 4K) and the PS4 Pro path, 60 FPS, LZCNT rewrite, BMI1 and MOVBE emulation, GPU command snapshots | same code and site tables |
 | Xbox and PlayStation prompts, Japanese Menu Buttons (Circle confirms, Cross cancels; Controls page), controllers (SDL3), text languages, voice behaviour | same code and patches |
 | Cheats, on the launcher's page and in the Options menu | same code and site tables |
+| Aspect Ratio, True Ultrawide, True Aspect Ratio, on the launcher's pages and in the Options menu | same code and site tables |
 | Saves per TITLE_ID, prologue demo transfer, trophies | same code; files under `user/` |
 | Window title with build, resolution and frame rate, frame counter, Options menu | same code |
 | Vulkan, OpenGL (experimental) | same video core |

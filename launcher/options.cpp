@@ -2,7 +2,11 @@
 
 #include <SDL3/SDL_keyboard.h>
 
+#include <algorithm>
+#include <cstdlib>
+
 #include "localization/ui_text.h"
+#include "settings.h"
 
 namespace tsr {
 namespace {
@@ -21,6 +25,59 @@ std::vector<WindowSize> WindowSizes() {
         sizes.push_back({(height * 16 + 4) / 9, height});
     }
     return sizes;
+}
+
+std::vector<WindowSize> WindowSizes(int aspect, const Display* display) {
+    std::vector<WindowSize> sizes;
+    if (aspect != TSR_ASPECT_AUTOMATIC) {
+        for (const TsrSize& size : tsr_aspects[aspect].sizes) {
+            if (size.width > 0) {
+                sizes.push_back({size.width, size.height});
+            }
+        }
+        return aspect == TSR_ASPECT_ORIGINAL ? WindowSizes() : sizes;
+    }
+    if (!display || display->bounds.w <= 0 || display->bounds.h <= 0 ||
+        tsr_aspect_kind(display->bounds.w, display->bounds.h) == TSR_ASPECT_NONE) {
+        return WindowSizes();
+    }
+    const WindowSize whole{display->bounds.w, display->bounds.h};
+    for (const int height : kWindowHeights) {
+        if (height < whole.height) {
+            sizes.push_back({(height * whole.width + whole.height) / (2 * whole.height) * 2, height});
+        }
+    }
+    sizes.push_back(whole);
+    return sizes;
+}
+
+WindowSize WindowSizeFor(int aspect, const Display* display, WindowSize current) {
+    const std::vector<WindowSize> sizes = WindowSizes(aspect, display);
+    if (std::ranges::find(sizes, current) != sizes.end()) {
+        return current;
+    }
+    WindowSize best = sizes.front();
+    for (const WindowSize size : sizes) {
+        if ((!display || WindowSizeFits(size, *display)) &&
+            std::abs(size.height - current.height) < std::abs(best.height - current.height)) {
+            best = size;
+        }
+    }
+    return best;
+}
+
+WindowSize SavedWindowSize(const trg::SettingsStore& settings) {
+    const WindowSize size{settings.GetInt(kWindowWidthKey, kDefaultWindowWidth), settings.GetInt(kWindowHeightKey, kDefaultWindowHeight)};
+    return size.width > 0 && size.height > 0 ? size : WindowSize{kDefaultWindowWidth, kDefaultWindowHeight};
+}
+
+TsrAspectKind PictureKind(const trg::SettingsStore& settings, const Display* display) {
+    const bool windowed = settings.Get(kDisplayModeKey, "windowed") == "windowed";
+    const WindowSize window = SavedWindowSize(settings);
+    const TsrSize screen = display ? TsrSize{display->bounds.w, display->bounds.h} : TsrSize{};
+    const TsrSize shape = tsr_aspect_shape(tsr_aspect_index(settings.Get(kDisplayAspectKey, kOriginalAspect).c_str()), screen,
+                                           windowed ? TsrSize{window.width, window.height} : TsrSize{}, nullptr);
+    return tsr_aspect_kind(shape.width, shape.height);
 }
 
 const char* PageName(PageId page) {

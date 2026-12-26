@@ -9,6 +9,8 @@ namespace TsrOptionsUi {
 
 enum class Result { Stay, Close };
 
+// The game starts with the settings just read: none of them waits for a restart.
+void SettingsLoaded();
 // When it opens and when it has closed.
 void Reset();
 Result Frame();

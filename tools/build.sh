@@ -63,6 +63,7 @@ linux_tests=(
     tsr-install-source-tests
     tsr-menu-buttons-ui-tests
     tsr-cheats-ui-tests
+    tsr-ultrawide-ui-tests
     tsr-mods-ui-tests
     tsr-bug-report-tests
     tsr-window-tests
@@ -72,6 +73,8 @@ linux_tests=(
     tsr-game-hook-tests
     tsr-menu-buttons-tests
     tsr-cheats-tests
+    tsr-ultrawide-tests
+    tsr-ultrawide-hooks-tests
     tsr-exit-game-tests
     tsr-game-feature-tests
     tsr-ajm-tests
@@ -81,6 +84,7 @@ linux_tests=(
     tsr-opengl-backend-tests
     tsr-opengl-perf-tests
     tsr-graphics-tests
+    tsr-ultrawide-presentation-tests
 )
 
 step() { printf '\n==> %s\n' "$*"; }

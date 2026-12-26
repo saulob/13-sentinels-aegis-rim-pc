@@ -77,6 +77,12 @@ void Set(Values& v, const std::string& key, const std::string& value) {
         v.renderer = TsrRenderer::ParseChoice(value);
     } else if (key == "render_resolution") {
         v.render_resolution = TsrGraphics::ParseRenderResolution(value);
+    } else if (key == "display_aspect") {
+        v.display_aspect = TsrGraphics::ParseDisplayAspect(value);
+    } else if (key == "true_ultrawide") {
+        v.true_ultrawide = ParseBool(value, v.true_ultrawide);
+    } else if (key == "true_aspect_ratio") {
+        v.true_aspect_ratio = ParseBool(value, v.true_aspect_ratio);
     } else if (key == "anisotropy") {
         v.anisotropy = TsrGraphics::ParseAnisotropy(ParseInt(value, 0));
     } else if (key == "window_width") {

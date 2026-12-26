@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "tsr_aspect.h"
 #include "tsr_resolution.h"
 
 #ifdef __cplusplus
@@ -59,6 +60,8 @@ int tsr_logs_directory(const char *logs_dir, const char *log_file, char *out, si
  * resolution sites. */
 int tsr_render_resolution(const char *settings_file, const char *image_dir);
 
+/* The picture's shape and the two True modes in the settings file: the original 16:9 picture when it does not say. */
+void tsr_view_choice(const char *settings_file, TsrViewChoice *choice);
 
 /* The system language the game is told for the text_language in the settings file, among the languages the prepared
  * game folder app0 holds of the build image_dir was built from: the first of them (English when the build is unknown)
@@ -84,6 +87,7 @@ typedef struct TsrRunSettings {
     const char *render_resolution; /* tsr_resolutions key */
     int circle_confirms;           /* Japanese Menu Buttons in effect */
     const int *cheats;             /* what each cheat of cheats.h does in this run; NULL when not known */
+    const TsrView *view;           /* the picture's shape in effect; NULL when not known */
 } TsrRunSettings;
 
 /* Prints the startup state support needs as "Settings:" lines: port version, platform, game build and the display and

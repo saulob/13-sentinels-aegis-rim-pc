@@ -54,6 +54,9 @@ target_compile_options(tsr_startup_phase PRIVATE -Wall -Wextra -Werror)
 add_library(tsr_cheats STATIC src/cheats.c)
 target_include_directories(tsr_cheats PUBLIC src)
 target_compile_options(tsr_cheats PRIVATE -Wall -Wextra -Werror)
+if (NOT WIN32)
+    target_link_libraries(tsr_cheats PUBLIC m)
+endif()
 
 # The launcher's and the in-game menus' text lookup (header only).
 add_library(tsr_ui_text INTERFACE)
@@ -117,7 +120,7 @@ else()
 endif()
 
 set(TSR_HOOK_SOURCES src/guest_hook.c src/code_signature.c src/skip_intro.c src/exit_game.c src/exit_game_assets.c
-    src/exit_game_data.c src/capture_readback.c src/menu_buttons.c src/cheat_sites.c src/cheat_hooks.c)
+    src/exit_game_data.c src/capture_readback.c src/menu_buttons.c src/cheat_sites.c src/cheat_hooks.c src/wide_view.c)
 # The hook stubs save xmm0-7 only, and the cheats' sites lie inside functions that use the others.
 set_source_files_properties(src/cheat_hooks.c PROPERTIES COMPILE_OPTIONS -mgeneral-regs-only)
 # The Exit Game title labels are assembled into exit_game_data.c (.incbin): rebuild it when they change.
@@ -261,6 +264,17 @@ target_link_libraries(tsr-menu-buttons-tests PRIVATE tsr_launcher_core SDL3::SDL
 # The cheats from the settings file to what the hooks do in the game's own code.
 tsr_add_test(tsr-cheats-tests tests/cheats_tests.cpp tests/cheat_guest.c)
 target_link_libraries(tsr-cheats-tests PRIVATE tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
+tsr_add_test(tsr-ultrawide-tests tests/ultrawide_tests.cpp tests/cheat_guest.c)
+target_link_libraries(tsr-ultrawide-tests PRIVATE tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
+tsr_add_test(tsr-ultrawide-hooks-tests tests/ultrawide_hooks_tests.cpp tests/cheat_guest.c)
+target_link_libraries(tsr-ultrawide-hooks-tests PRIVATE tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
+tsr_add_test(tsr-ultrawide-presentation-tests tests/ultrawide_presentation_tests.cpp
+    gpu/shadps4/video_core/surface_capture.cpp gpu/shadps4/video_core/renderer_opengl/gl_detile.cpp
+    gpu/shadps4/video_core/amdgpu/tiling.cpp gpu/shim/common/assert.cpp)
+set_target_properties(tsr-ultrawide-presentation-tests PROPERTIES CXX_STANDARD 23)
+target_include_directories(tsr-ultrawide-presentation-tests PRIVATE gpu/shadps4)
+target_compile_definitions(tsr-ultrawide-presentation-tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(tsr-ultrawide-presentation-tests PRIVATE tsr_launcher_core fmt::fmt magic_enum)
 tsr_add_test(tsr-regional-edition-tests tests/regional_edition_tests.cpp)
 target_link_libraries(tsr-regional-edition-tests PRIVATE tsr_launcher_core)
 # Windows and Linux offer the same features: the shared feature contract of the nine builds and the platform matrix.

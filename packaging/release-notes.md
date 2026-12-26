@@ -41,7 +41,8 @@ What differs is what only one operating system has:
 ## Features
 
 - **Install Game**, **Install Update**, **Remove Update** and **Reinstall game**, with saves and settings kept and a failed install leaving the previous one as it was.
-- **Render resolution**: 480p, 720p, Native (1080p), 1440p, 1800p and 4K. The picture stays 16:9, with black bars on other window shapes.
+- **Render resolution**: 480p, 720p, Native (1080p), 1440p, 1800p and 4K.
+- **Ultrawide and other aspect ratios (experimental)**: **True Ultrawide** shows more of the scenes at the sides on 21:9 and 32:9 displays, and **True Aspect Ratio** more above and below on 16:10, 4:3 and 5:4. Off by default; the original picture is 16:9 with black bars on other window shapes.
 - **60 FPS**, VSync, Windowed and Borderless Fullscreen (F11), monitor and graphics card choice, SMAA, texture filtering, FSR 1 and RCAS.
 - **Text language** of the build's own languages, and the game's own **voice** options.
 - **Controllers**: Xbox controllers with Xbox button prompts in the menus, help screens and talk prompts; PlayStation controllers with the original prompts; keyboard.
@@ -64,7 +65,7 @@ What differs is what only one operating system has:
 - Only USA has been played extensively; the other regions have passed focused checks only.
 - The Linux AppImage is experimental: built and headless-tested, not yet gameplay-tested.
 - OpenGL and Direct3D 11 are experimental and not verified with this game; Vulkan is the supported renderer.
-- 16:9 only: no ultrawide or other aspect ratio.
+- True Ultrawide and True Aspect Ratio are experimental: checked against the code of every supported build, not yet played on such a display. Menus, videos and illustrations stay 16:9.
 - The German manual page Manual10 keeps one PlayStation L2 button.
 
 ## Reporting problems
