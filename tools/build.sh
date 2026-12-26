@@ -61,6 +61,7 @@ linux_tests=(
     tsr-localization-tests
     tsr-build-parity-tests
     tsr-feature-parity-tests
+    tsr-bugreports01-tests
     tsr-platform-parity-tests
     tsr-launcher-tests
     tsr-install-source-tests

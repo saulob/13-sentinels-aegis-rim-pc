@@ -62,6 +62,8 @@ public:
 
 protected:
     [[nodiscard]] std::string GetDebugString() const;
+    /// tsr: the GPU, its driver and Vulkan version, for a failure report.
+    [[nodiscard]] std::string DescribeDevice() const;
 
     const Instance& instance;
     Scheduler& scheduler;

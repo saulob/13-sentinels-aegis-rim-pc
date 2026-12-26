@@ -310,3 +310,10 @@ target_include_directories(tsr-opengl-backend-tests PRIVATE gpu/shadps4 tests ${
     gpu/third_party/gcn/include gpu/third_party/half/include gpu/third_party/xbyak)
 target_compile_definitions(tsr-opengl-backend-tests PRIVATE TSR_GLSLANG="${GLSLANG_COMPILER}")
 target_link_libraries(tsr-opengl-backend-tests PRIVATE tsrgpu $<$<BOOL:${WIN32}>:onecore>)
+# The renderer's pipeline cache over a simulated Vulkan driver, and the bug report's scrubber; links the video core, no loader.
+tsr_add_test(tsr-bugreports01-tests tests/bugreports01_tests.cpp)
+set_target_properties(tsr-bugreports01-tests PROPERTIES CXX_STANDARD 23)
+target_include_directories(tsr-bugreports01-tests PRIVATE gpu/shadps4 ${CMAKE_BINARY_DIR}/gpu/include
+    gpu/third_party/gcn/include gpu/third_party/half/include gpu/third_party/xbyak)
+target_link_libraries(tsr-bugreports01-tests PRIVATE tsrgpu tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS}
+    $<$<BOOL:${WIN32}>:onecore>)

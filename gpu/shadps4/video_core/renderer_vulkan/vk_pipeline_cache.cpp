@@ -390,10 +390,8 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
     {
         const auto count = std::clamp(TsrThreads::Available() / 2, 1u, 6u);
         const auto capture_count = std::min(2u, std::max(1u, TsrThreads::Available() / 4));
-        for (unsigned i = 0; i < count; ++i) {
-            auto [result, worker_cache] = instance.GetDevice().createPipelineCacheUnique({});
-            ASSERT_MSG(result == vk::Result::eSuccess, "Failed to create compiler pipeline cache");
-            worker_pipeline_caches.push_back(std::move(worker_cache));
+        if (AsyncCompilation()) {
+            worker_caches.Create(instance.GetDevice(), count);
         }
         capture_compiler = std::make_unique<AsyncCompiler>(capture_count, 8, [](unsigned index) {
             Common::SetCurrentThreadName(("tsr:ShaderCapture" + std::to_string(index)).c_str());
@@ -612,14 +610,7 @@ void PipelineCache::FinishCompilations() {
         compiler->Stop();
         PublishShaders(true);
         PublishGraphics(true);
-        std::vector<vk::PipelineCache> sources;
-        for (const auto& cache : worker_pipeline_caches) {
-            sources.push_back(*cache);
-        }
-        const auto result = instance.GetDevice().mergePipelineCaches(*pipeline_cache, sources);
-        if (result != vk::Result::eSuccess) {
-            LOG_ERROR(Render_Vulkan, "tsr: compiler cache merge failed: {}", vk::to_string(result));
-        }
+        worker_caches.MergeInto(*pipeline_cache);
     }
 }
 
@@ -628,15 +619,14 @@ bool PipelineCache::AsyncCompilation() const {
     return false;
 }
 
+// tsr: only compiler threads read these caches; without AsyncCompilation there is nothing to seed.
 void PipelineCache::SeedWorkerCaches() {
-    if (!compiler || worker_caches_seeded) {
+    if (!AsyncCompilation()) {
         return;
     }
-    for (const auto& cache : worker_pipeline_caches) {
-        const auto result = instance.GetDevice().mergePipelineCaches(*cache, *pipeline_cache);
-        ASSERT_MSG(result == vk::Result::eSuccess, "Failed to seed compiler pipeline cache");
+    if (!worker_caches.Seed(*pipeline_cache)) {
+        RecoveryLog::Instance().Fatal("Pipeline cache: the device was lost while seeding the compiler caches");
     }
-    worker_caches_seeded = true;
 }
 
 void PipelineCache::ReportCompilerStats() {
@@ -737,7 +727,7 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
                 auto& s = build->selection;
                 build->pipeline = std::make_unique<GraphicsPipeline>(
                     instance, scheduler, desc_heap, profile, s.graphics_key,
-                    *worker_pipeline_caches[AsyncCompiler::WorkerIndex()],
+                    worker_caches.Get(AsyncCompiler::WorkerIndex()),
                     s.infos, s.runtime_infos, s.fetch_shader, s.modules, build->data, false);
                 return build;
             });
@@ -748,31 +738,40 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
         ++g_tsr_pending_draws;
         return nullptr;
     }
-    const auto [it, is_new] = graphics_pipelines.try_emplace(sel.graphics_key);
-    if (is_new) {
-        const auto pipeline_hash = std::hash<GraphicsPipelineKey>{}(sel.graphics_key);
-        LOG_INFO(Render_Vulkan, "Compiling graphics pipeline {:#x}", pipeline_hash);
-        CompileTimer timer;
+    return CompileGraphics();
+}
 
-        GraphicsPipeline::SerializationSupport sdata{};
-        it.value() = std::make_unique<GraphicsPipeline>(
+const GraphicsPipeline* PipelineCache::CompileGraphics() {
+    if (const auto found = graphics_pipelines.find(sel.graphics_key); found != graphics_pipelines.end()) {
+        return found->second.get();
+    }
+    const auto pipeline_hash = std::hash<GraphicsPipelineKey>{}(sel.graphics_key);
+    LOG_INFO(Render_Vulkan, "Compiling graphics pipeline {:#x}", pipeline_hash);
+    CompileTimer timer;
+
+    GraphicsPipeline::SerializationSupport sdata{};
+    auto pipeline = Build(PipelineCachePolicy::BuildGate::Kind::Game, [&] {
+        sdata = {};
+        return std::make_unique<GraphicsPipeline>(
             instance, scheduler, desc_heap, profile, sel.graphics_key, *pipeline_cache, sel.infos,
             sel.runtime_infos, sel.fetch_shader, sel.modules, sdata, false);
+    });
+    const auto* published =
+        graphics_pipelines.emplace(sel.graphics_key, std::move(pipeline)).first->second.get();
 
-        RegisterPipelineData(sel.graphics_key, pipeline_hash, sdata);
-        ++num_new_pipelines;
+    RegisterPipelineData(sel.graphics_key, pipeline_hash, sdata);
+    ++num_new_pipelines;
 
-        if (EmulatorSettings.IsShaderCollect()) {
-            for (auto stage = 0; stage < MaxShaderStages; ++stage) {
-                if (sel.infos[stage]) {
-                    auto& m = sel.modules[stage];
-                    module_related_pipelines[m].emplace_back(sel.graphics_key);
-                }
+    if (EmulatorSettings.IsShaderCollect()) {
+        for (auto stage = 0; stage < MaxShaderStages; ++stage) {
+            if (sel.infos[stage]) {
+                auto& m = sel.modules[stage];
+                module_related_pipelines[m].emplace_back(sel.graphics_key);
             }
         }
-        sel.fetch_shader.reset();
     }
-    return it->second.get();
+    sel.fetch_shader.reset();
+    return published;
 }
 
 const ComputePipeline* PipelineCache::GetComputePipeline() {
@@ -782,25 +781,32 @@ const ComputePipeline* PipelineCache::GetComputePipeline() {
     if (!RefreshComputeKey()) {
         return nullptr;
     }
-    const auto [it, is_new] = compute_pipelines.try_emplace(compute_key);
-    if (is_new) {
-        const auto pipeline_hash = std::hash<ComputePipelineKey>{}(compute_key);
-        LOG_INFO(Render_Vulkan, "Compiling compute pipeline {:#x}", pipeline_hash);
-        CompileTimer timer;
+    return CompileCompute();
+}
 
-        ComputePipeline::SerializationSupport sdata{};
-        it.value() = std::make_unique<ComputePipeline>(instance, scheduler, desc_heap, profile,
-                                                       *pipeline_cache, compute_key, *sel.infos[0],
-                                                       sel.modules[0], sdata, false);
-        RegisterPipelineData(compute_key, sdata);
-        ++num_new_pipelines;
-
-        if (EmulatorSettings.IsShaderCollect()) {
-            auto& m = sel.modules[0];
-            module_related_pipelines[m].emplace_back(compute_key);
-        }
+const ComputePipeline* PipelineCache::CompileCompute() {
+    if (const auto found = compute_pipelines.find(compute_key); found != compute_pipelines.end()) {
+        return found->second.get();
     }
-    return it->second.get();
+    const auto pipeline_hash = std::hash<ComputePipelineKey>{}(compute_key);
+    LOG_INFO(Render_Vulkan, "Compiling compute pipeline {:#x}", pipeline_hash);
+    CompileTimer timer;
+
+    ComputePipeline::SerializationSupport sdata{};
+    auto pipeline = Build(PipelineCachePolicy::BuildGate::Kind::Game, [&] {
+        return std::make_unique<ComputePipeline>(instance, scheduler, desc_heap, profile,
+                                                 *pipeline_cache, compute_key, *sel.infos[0],
+                                                 sel.modules[0], sdata, false);
+    });
+    const auto* published = compute_pipelines.emplace(compute_key, std::move(pipeline)).first->second.get();
+    RegisterPipelineData(compute_key, sdata);
+    ++num_new_pipelines;
+
+    if (EmulatorSettings.IsShaderCollect()) {
+        auto& m = sel.modules[0];
+        module_related_pipelines[m].emplace_back(compute_key);
+    }
+    return published;
 }
 
 bool PipelineCache::RefreshGraphicsKey(PipelineSelection& sel) {
@@ -1141,6 +1147,9 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
         std::unique_lock lock{programs_mutex};
         program_cache.erase(it_pgm);
         it_pgm = program_cache.end();
+    }
+    if (it_pgm == program_cache.end() && !compile_async && RestoreStoredProgram(params.hash)) {
+        it_pgm = program_cache.find(params.hash);
     }
     if (it_pgm == program_cache.end()) {
         auto new_program = std::make_unique<Program>(hw_stage, sw_stage, params);

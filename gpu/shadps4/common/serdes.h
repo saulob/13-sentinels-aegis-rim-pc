@@ -3,13 +3,22 @@
 
 #pragma once
 
-#include "common/assert.h"
 #include "common/types.h"
 
+#include <concepts>
 #include <cstddef>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
 #include <vector>
 
 namespace Serialization {
+
+/// tsr: a cache entry that does not match its format; the entry is skipped, never fatal.
+struct CorruptData : std::runtime_error {
+    CorruptData() : std::runtime_error{"invalid or corrupted shader cache entry"} {}
+};
 
 template <typename T>
 concept Container = requires(T t) {
@@ -41,9 +50,14 @@ struct Archive {
         return container.data() + offset;
     }
 
+    [[nodiscard]] size_t Remaining() const {
+        return container.size() - offset;
+    }
+
     void Advance(size_t size) {
-        ASSERT_MSG(offset + size <= container.size(),
-                   "Invalid or corrupted deserialization container/shader cache");
+        if (size > Remaining()) {
+            throw CorruptData{};
+        }
         offset += size;
     }
 
@@ -57,10 +71,10 @@ struct Archive {
     }
 
     Archive() = default;
-    explicit Archive(std::vector<u8>&& v) : container{v} {}
+    explicit Archive(std::vector<u8>&& v) : container{std::move(v)} {}
 
 private:
-    u32 offset{};
+    size_t offset{};
     std::vector<u8> container{};
 
     friend struct Writer;
@@ -105,8 +119,9 @@ struct Writer {
 struct Reader {
     template <typename T>
     void Read(T* ptr, size_t size) {
-        ASSERT_MSG(ar.offset + size <= ar.container.size(),
-                   "Invalid or corrupted deserialization container/shader cache");
+        if (size > ar.Remaining()) {
+            throw CorruptData{};
+        }
         std::memcpy(reinterpret_cast<void*>(ptr), ar.CurrPtr(), size);
         ar.Advance(size);
     }
@@ -119,9 +134,14 @@ struct Reader {
     }
 
     void Read(auto& v) {
+        using Element = std::remove_cvref_t<decltype(*v.begin())>;
+        constexpr size_t min_encoded_size = Container<Element> ? sizeof(size_t) : sizeof(Element);
         size_t num_elements{};
         Read(num_elements);
-        for (int i = 0; i < num_elements; ++i) {
+        if (num_elements > ar.Remaining() / min_encoded_size) {
+            throw CorruptData{};
+        }
+        for (size_t i = 0; i < num_elements; ++i) {
             v.emplace_back();
             Read(v.back());
         }
@@ -130,6 +150,9 @@ struct Reader {
     void Read(std::string& s) {
         size_t length{};
         Read(length);
+        if (length > ar.Remaining()) {
+            throw CorruptData{};
+        }
         s.resize(length);
         Read(s.data(), length);
     }

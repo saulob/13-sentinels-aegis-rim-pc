@@ -102,4 +102,14 @@ std::string Pipeline::GetDebugString() const {
     return stage_desc;
 }
 
+std::string Pipeline::DescribeDevice() const {
+    const u32 driver = instance.GetDriverVersion();
+    const u32 api = instance.ApiVersion();
+    return fmt::format("device {:04x}:{:04x}, driver {} {}.{}.{} ({:#x}), Vulkan {}.{}.{}",
+                       instance.GetVendorID(), instance.GetDeviceID(),
+                       vk::to_string(instance.GetDriverID()), VK_VERSION_MAJOR(driver),
+                       VK_VERSION_MINOR(driver), VK_VERSION_PATCH(driver), driver,
+                       VK_VERSION_MAJOR(api), VK_VERSION_MINOR(api), VK_VERSION_PATCH(api));
+}
+
 } // namespace Vulkan

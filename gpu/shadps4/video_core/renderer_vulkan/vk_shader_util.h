@@ -17,4 +17,7 @@ namespace Vulkan {
  */
 vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device);
 
+/// tsr: the same, for code whose failure the caller can handle.
+vk::ResultValue<vk::ShaderModule> TryCompileSPV(std::span<const u32> code, vk::Device device);
+
 } // namespace Vulkan

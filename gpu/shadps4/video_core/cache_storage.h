@@ -8,6 +8,7 @@
 #include "common/types.h"
 
 #include <functional>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -20,8 +21,12 @@ enum class BlobType : u32 {
     ShaderProfile,
 };
 
+enum class LoadState { Loaded, Missing, Unreadable, Corrupt };
+
 class DataBase {
 public:
+    ~DataBase();
+
     static DataBase& Instance() {
         return *Common::Singleton<DataBase>::Instance();
     }
@@ -38,15 +43,28 @@ public:
     bool Save(BlobType type, const std::string& name, std::vector<u8>&& data);
     bool Save(BlobType type, const std::string& name, std::vector<u32>&& data);
 
-    void Load(BlobType type, const std::string& name, std::vector<u8>& data);
-    void Load(BlobType type, const std::string& name, std::vector<u32>& data);
+    /// tsr: `data` is empty unless Loaded; a corrupt blob is removed.
+    LoadState Load(BlobType type, const std::string& name, std::vector<u8>& data);
+    LoadState Load(BlobType type, const std::string& name, std::vector<u32>& data);
 
-    /// tsr: `stop` returning true ends the walk early (background warm-up at exit).
-    void ForEachBlob(BlobType type, const std::function<void(std::vector<u8>&& data)>& func,
+    /// tsr: queued behind the pending saves, so it removes what they wrote too.
+    void Remove(BlobType type, const std::string& name);
+
+    /// tsr: `name` is the one Remove takes. `stop` returning true ends the walk early (background
+    /// warm-up at exit).
+    void ForEachBlob(BlobType type,
+                     const std::function<void(const std::string& name, std::vector<u8>&& data)>& func,
                      const std::function<bool()>& stop = {});
-    /// tsr: blobs are plain files written beside and renamed into place, so other threads
+    /// tsr: blobs are sealed files written beside and renamed into place, so other threads
     /// may read them while the IO thread saves (the zip archive cannot).
     [[nodiscard]] bool ConcurrentReads() const;
+    /// tsr: for diagnostics: saves and removals not done yet, and the file operations that failed.
+    [[nodiscard]] size_t PendingRequests() const;
+    struct FileErrors {
+        u32 count{};
+        std::string last;
+    };
+    [[nodiscard]] static FileErrors GetFileErrors();
     /// tsr: number of blobs ForEachBlob visits (the loading screen's total).
     size_t CountBlobs(BlobType type);
 

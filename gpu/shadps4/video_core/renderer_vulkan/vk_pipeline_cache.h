@@ -14,6 +14,7 @@
 #include "shader_recompiler/specialization.h"
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
+#include "video_core/renderer_vulkan/vk_pipeline_recovery.h"
 #include "video_core/renderer_vulkan/vk_resource_pool.h"
 #include "video_core/renderer_vulkan/vk_async_compiler.h"
 
@@ -122,6 +123,12 @@ struct PrepWorker {
 
 struct PreparedDraw;
 
+/// Where the background warm-up is; all zero when there is none.
+struct WarmUpCounts {
+    u32 total, read, rejected, submitted, completed, failed, loaded;
+    bool reading, finished;
+};
+
 class PipelineCache {
 public:
     explicit PipelineCache(const Instance& instance, Scheduler& scheduler,
@@ -133,13 +140,14 @@ public:
     void WarmUp(const std::function<void(u32 done, u32 total)>& progress = {});
     /// tsr: the same load on low-priority threads while the game runs; the GPU thread takes
     /// the results a few at a time (PumpWarmUp). False when it cannot (zip archive store).
-    bool StartBackgroundWarmUp();
+    /// `threads` 0: as many as WarmupThreadCount gives.
+    bool StartBackgroundWarmUp(u32 threads = 0);
     void StartOnDemand();
     void Sync();
     void ReportCompilerStats();
 
-    bool LoadComputePipeline(Serialization::Archive& ar);
-    bool LoadGraphicsPipeline(Serialization::Archive& ar);
+    bool LoadComputePipeline(Serialization::Archive& ar, const std::string& blob_name);
+    bool LoadGraphicsPipeline(Serialization::Archive& ar, const std::string& blob_name);
     bool LoadPipelineStage(Serialization::Archive& ar, size_t stage);
 
     const GraphicsPipeline* GetGraphicsPipeline(const DrawIndirectParams params = {},
@@ -176,6 +184,8 @@ public:
     }
 
 private:
+    friend struct PipelineCacheProbe; ///< tests/bugreports01_tests.cpp
+
     bool QueueShader(Program& program, Shader::HwStage stage, Shader::SwStage l_stage,
                      const Shader::ShaderParams& params, Shader::RuntimeInfo runtime_info,
                      Shader::Backend::Bindings binding, size_t permutation, bool initial,
@@ -184,12 +194,28 @@ private:
     void PublishGraphics(bool wait = false);
     void FinishCompilations();
     void SeedWorkerCaches();
+    /// Builds the pipeline of `sel` and publishes it. Never returns without one.
+    const GraphicsPipeline* CompileGraphics();
+    const ComputePipeline* CompileCompute();
+    /// tsr: `make` with one more try alone when the driver refuses.
+    template <typename Make>
+    auto Build(PipelineCachePolicy::BuildGate::Kind origin, Make&& make);
+    void BeforeLoneRetry(const PipelineCreationFailed& error);
+    void RememberSerialBuilds();
+    /// `blob_name`: the stored entry. `game_made_it`: its file is the game's own by now.
+    void OnWarmupFailure(const PipelineCreationFailed& error, const std::string& blob_name,
+                         bool game_made_it = false);
     bool CheckCacheProfile();
+    void ChooseBuildMode();
+    bool RestoreStoredProgram(u64 pgm_hash);
     struct BackgroundWarmup;
     struct WarmStage;
-    void ReadWarmEntry(BackgroundWarmup& warm, std::vector<u8>&& data);
+    struct WarmBuilt;
+    void ReadWarmEntry(BackgroundWarmup& warm, const std::string& blob_name, std::vector<u8>&& data);
     bool MergeWarmStage(WarmStage& stage);
+    void SettleRefusal(const WarmBuilt& built);
     void PumpWarmUp();
+    WarmUpCounts CountWarmUp() const;
     void StopWarmUp();
     bool AsyncCompilation() const;
     bool RefreshGraphicsKey(PipelineSelection& sel);
@@ -221,8 +247,9 @@ private:
     Shader::Pools pools;
     CompilerPool<Shader::Pools> compiler_pools{8};
     std::unique_ptr<AsyncCompiler> compiler, capture_compiler;
-    std::vector<vk::UniquePipelineCache> worker_pipeline_caches;
-    bool worker_caches_seeded = false;
+    WorkerCaches worker_caches; ///< empty unless AsyncCompilation()
+    PipelineCachePolicy::BuildGate build_gate;
+    bool store_reusable = false; ///< the stored shaders were made for this profile
     struct WarmupPool;
     /// tsr: StartBackgroundWarmUp state; owned here, deleted by StopWarmUp.
     BackgroundWarmup* background = nullptr;
@@ -244,5 +271,21 @@ private:
                    std::vector<std::variant<GraphicsPipelineKey, ComputePipelineKey>>>
         module_related_pipelines;
 };
+
+template <typename Make>
+auto PipelineCache::Build(PipelineCachePolicy::BuildGate::Kind origin, Make&& make) {
+    try {
+        return BuildWithRecovery(
+            build_gate, origin, make,
+            [this](const PipelineCreationFailed& error) { BeforeLoneRetry(error); },
+            [this] { RememberSerialBuilds(); });
+    } catch (const PipelineCreationFailed& error) {
+        if (origin == PipelineCachePolicy::BuildGate::Kind::Game) {
+            RecoveryLog::Instance().Fatal(
+                fmt::format("Pipeline recovery failed: {}; the game cannot draw without it", error.what()));
+        }
+        throw;
+    }
+}
 
 } // namespace Vulkan

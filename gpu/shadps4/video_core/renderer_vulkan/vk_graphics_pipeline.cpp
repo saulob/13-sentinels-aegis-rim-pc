@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <boost/container/small_vector.hpp>
 
@@ -31,6 +33,23 @@ using Clock = std::chrono::steady_clock;
 u64 NsSince(Clock::time_point start) {
     return u64(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count());
 }
+
+std::string DescribeState(const GraphicsPipelineKey& key, const Instance& instance,
+                          const GraphicsPipeline::SerializationSupport& sdata) {
+    std::string colors;
+    for (u32 i = 0; i < key.num_color_attachments; ++i) {
+        const auto& target = key.color_buffers[i];
+        colors += fmt::format("{}{}", i ? "," : "",
+                              vk::to_string(LiverpoolToVK::SurfaceFormat(target.data_format,
+                                                                         target.num_format)));
+    }
+    return fmt::format(
+        "color [{}], depth {}, stencil {}, topology {}, samples {}, vertex input {} ({} attributes), "
+        "pipeline binaries {}",
+        colors, u32(key.z_format), u32(key.stencil_format), u32(key.prim_type), u32(key.num_samples),
+        instance.IsVertexInputDynamicState() ? "dynamic" : "static", sdata.vertex_attributes.size(),
+        instance.GetPipelineBinaryGlobalKey().keySize ? "on" : "off");
+}
 } // namespace
 
 static constexpr std::array LogicalStageToStageBit = {
@@ -54,8 +73,17 @@ GraphicsPipeline::GraphicsPipeline(
     const auto started = Clock::now();
     const vk::Device device = instance.GetDevice();
     std::ranges::copy(infos, stages.begin());
-    BuildDescSetLayout(preloading);
     const auto debug_str = GetDebugString();
+    const PipelineRequest request{
+        .type = "graphics",
+        .preloading = preloading,
+        .key = std::hash<GraphicsPipelineKey>{}(key),
+        .describe = [&] {
+            return fmt::format("stages {}; {}; {}", debug_str, DescribeState(key, instance, sdata),
+                               DescribeDevice());
+        },
+    };
+    BuildDescSetLayout(request);
 
     const vk::PushConstantRange push_constants = {
         .stageFlags = AllGraphicsStageBits,
@@ -70,10 +98,8 @@ GraphicsPipeline::GraphicsPipeline(
         .pushConstantRangeCount = 1,
         .pPushConstantRanges = &push_constants,
     };
-    auto [layout_result, layout] = instance.GetDevice().createPipelineLayoutUnique(layout_info);
-    ASSERT_MSG(layout_result == vk::Result::eSuccess,
-               "Failed to create graphics pipeline layout: {}", vk::to_string(layout_result));
-    pipeline_layout = std::move(layout);
+    pipeline_layout =
+        Require(device.createPipelineLayoutUnique(layout_info), request, "pipeline layout");
     SetObjectName(device, *pipeline_layout, "Graphics PipelineLayout {}", debug_str);
 
     if (!preloading) {
@@ -215,7 +241,7 @@ GraphicsPipeline::GraphicsPipeline(
         }
         shader_stages.emplace_back(vk::PipelineShaderStageCreateInfo{
             .stage = vk::ShaderStageFlagBits::eTessellationControl,
-            .module = CompileSPV(sdata.tcs, instance.GetDevice()),
+            .module = Require(TryCompileSPV(sdata.tcs, device), request, "tessellation control shader"),
             .pName = "main",
         });
     }
@@ -234,7 +260,7 @@ GraphicsPipeline::GraphicsPipeline(
         }
         shader_stages.emplace_back(vk::PipelineShaderStageCreateInfo{
             .stage = vk::ShaderStageFlagBits::eTessellationEvaluation,
-            .module = CompileSPV(sdata.tes, instance.GetDevice()),
+            .module = Require(TryCompileSPV(sdata.tes, device), request, "tessellation evaluation shader"),
             .pName = "main",
         });
     }
@@ -253,7 +279,7 @@ GraphicsPipeline::GraphicsPipeline(
         }
         shader_stages.emplace_back(vk::PipelineShaderStageCreateInfo{
             .stage = vk::ShaderStageFlagBits::eFragment,
-            .module = CompileSPV(sdata.fragment, instance.GetDevice()),
+            .module = Require(TryCompileSPV(sdata.fragment, device), request, "fragment shader"),
             .pName = "main",
         });
     }
@@ -430,12 +456,15 @@ GraphicsPipeline::GraphicsPipeline(
 
     const auto binary_directory = Common::FS::GetUserPath(Common::FS::PathType::CacheDir) /
         Common::ElfInfo::Instance().GameSerial() / "pipeline-binaries";
-    auto [pipeline_result, pipe] =
-        CreateCachedGraphicsPipeline(device, pipeline_cache, pipeline_info, key,
-                                     instance.GetPipelineBinaryGlobalKey(), binary_directory);
-    ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create graphics pipeline: {}",
-               vk::to_string(pipeline_result));
-    pipeline = std::move(pipe);
+    const auto create = [&](const vk::GraphicsPipelineCreateInfo& info, std::string_view part) {
+        return CreateWithRetry(request, part, [&](bool use_cache) {
+            return use_cache ? CreateCachedGraphicsPipeline(device, pipeline_cache, info, key,
+                                                            instance.GetPipelineBinaryGlobalKey(),
+                                                            binary_directory)
+                             : device.createGraphicsPipelineUnique(nullptr, info);
+        });
+    };
+    pipeline = create(pipeline_info, "creation");
     SetObjectName(device, *pipeline, "Graphics Pipeline {}", debug_str);
 
     if (needs_square_pass) {
@@ -444,12 +473,7 @@ GraphicsPipeline::GraphicsPipeline(
         square_blending.pAttachments = square_attachments.data();
         auto square_info = pipeline_info;
         square_info.pColorBlendState = &square_blending;
-        auto [square_result, square] =
-            CreateCachedGraphicsPipeline(device, pipeline_cache, square_info, key,
-                                         instance.GetPipelineBinaryGlobalKey(), binary_directory);
-        ASSERT_MSG(square_result == vk::Result::eSuccess,
-                   "Failed to create the squaring pipeline: {}", vk::to_string(square_result));
-        square_pipeline = std::move(square);
+        square_pipeline = create(square_info, "squaring pass");
         SetObjectName(device, *square_pipeline, "Graphics Pipeline {} squaring pass", debug_str);
     }
     g_tsr_pipeline_total_ns += NsSince(started);
@@ -510,7 +534,8 @@ template void GraphicsPipeline::GetVertexInputs(
     VertexInputs<vk::VertexInputBindingDivisorDescriptionEXT>& divisors,
     VertexInputs<AmdGpu::Buffer>& guest_buffers, u32 step_rate_0, u32 step_rate_1) const;
 
-void GraphicsPipeline::BuildDescSetLayout(bool preloading) {
+void GraphicsPipeline::BuildDescSetLayout(const PipelineRequest& request) {
+    const bool preloading = request.preloading;
     boost::container::small_vector<vk::DescriptorSetLayoutBinding, 32> bindings;
     u32 binding{};
 
@@ -531,7 +556,8 @@ void GraphicsPipeline::BuildDescSetLayout(bool preloading) {
             });
         }
         for (const auto& image : stage->images) {
-            const u32 num_bindings = image.NumBindings(*stage);
+            // The GPU thread rewrites the stage's user data during the warm-up (IsPreloadable).
+            const u32 num_bindings = preloading ? 1 : image.NumBindings(*stage);
             bindings.push_back({
                 .binding = binding,
                 .descriptorType = image.is_written ? vk::DescriptorType::eStorageImage
@@ -559,11 +585,8 @@ void GraphicsPipeline::BuildDescSetLayout(bool preloading) {
         .bindingCount = static_cast<u32>(bindings.size()),
         .pBindings = bindings.data(),
     };
-    auto [layout_result, layout] =
-        instance.GetDevice().createDescriptorSetLayoutUnique(desc_layout_ci);
-    ASSERT_MSG(layout_result == vk::Result::eSuccess,
-               "Failed to create graphics descriptor set layout: {}", vk::to_string(layout_result));
-    desc_layout = std::move(layout);
+    desc_layout = Require(instance.GetDevice().createDescriptorSetLayoutUnique(desc_layout_ci),
+                          request, "descriptor set layout");
 }
 
 } // namespace Vulkan

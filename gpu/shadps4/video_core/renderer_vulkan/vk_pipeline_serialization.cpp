@@ -11,11 +11,9 @@
 #include <shared_mutex>
 #include <thread>
 #include <unordered_map>
-#include <fstream>
+#include <limits>
 #include <map>
-#ifdef _WIN32
-#include <windows.h>
-#endif
+#include "common/hash.h"
 #include "common/serdes.h"
 #include "common/scope_exit.h"
 #include "video_core/renderer_vulkan/vk_pipeline_serialization.h"
@@ -24,7 +22,9 @@
 #include "core/emulator_settings.h"
 #include "shader_recompiler/frontend/fetch_shader.h"
 #include "shader_recompiler/info.h"
+#include "video_core/cache_files.h"
 #include "video_core/cache_storage.h"
+#include "video_core/pipeline_cache_policy.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
@@ -35,6 +35,7 @@ namespace Serialization {
 static constexpr u32 ShaderBinaryVersion = 7u; // tsr: interpolated integer fix (Pascal)
 static constexpr u32 ShaderMetaVersion = 7u; // tsr: ImageResource::needs_native
 static constexpr u32 PipelineKeyVersion = 5u; // tsr: Info layout (ImageResource::needs_native)
+static constexpr size_t MaxStoredPermutations = 4096; // tsr: bounds what a damaged index can allocate
 } // namespace Serialization
 
 namespace Vulkan {
@@ -126,54 +127,16 @@ bool Save(const std::filesystem::path& file, std::span<const u8> bytes) {
     if (bytes.empty() || bytes.size() > MaxFileSize) {
         return false;
     }
+    const auto target = PipelineCacheFiles::LongPath(file);
     std::error_code error;
-    std::filesystem::create_directories(file.parent_path(), error);
-    if (error) {
-        return false;
-    }
-    // Unique siblings avoid concurrent writers truncating one another's temporary data.
-    static std::atomic<u64> sequence{0};
-    auto temp = file;
-    temp += "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
-            "." + std::to_string(sequence++) + ".tmp";
-    bool written = false;
-    {
-        std::ofstream stream(temp, std::ios::binary | std::ios::trunc);
-        if (stream) {
-            stream.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-            stream.flush();
-            written = bool(stream);
-            stream.close();
-            written = written && !stream.fail();
-        }
-    }
-    bool renamed = false;
-    if (written) {
-#ifdef _WIN32
-        renamed = MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
-#else
-        std::filesystem::rename(temp, file, error);
-        renamed = !error;
-#endif
-    }
-    if (!renamed) {
-        std::filesystem::remove(temp, error);
-    }
-    return renamed;
+    std::filesystem::create_directories(target.parent_path(), error);
+    return !error && !PipelineCacheFiles::WriteFileAtomically(target, bytes);
 }
 std::optional<std::vector<Binary>> Load(const std::filesystem::path& file, const Key& global,
                                         const Key& pipeline, u64 graphics_hash) {
-    std::ifstream stream(file, std::ios::binary | std::ios::ate);
-    if (!stream) {
-        return std::nullopt;
-    }
-    const auto size = stream.tellg();
-    if (size <= 0 || size > std::streamoff(MaxFileSize)) {
-        return std::nullopt;
-    }
-    std::vector<u8> bytes(static_cast<size_t>(size));
-    stream.seekg(0);
-    if (!stream.read(reinterpret_cast<char*>(bytes.data()), bytes.size())) {
+    std::vector<u8> bytes;
+    if (PipelineCacheFiles::ReadWholeFile(PipelineCacheFiles::LongPath(file), bytes) || bytes.empty() ||
+        bytes.size() > MaxFileSize) {
         return std::nullopt;
     }
     return Decode(bytes, global, pipeline, graphics_hash);
@@ -364,6 +327,9 @@ vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
                     ++binary_hits;
                     return result;
                 }
+                if (result.result == vk::Result::eErrorDeviceLost) {
+                    return result;
+                }
             }
             ++binary_rejected;
             destroy();
@@ -378,7 +344,8 @@ vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
     auto result = create(nullptr, captured_info, false);
     if (result.result != vk::Result::eSuccess) {
         ++binary_errors;
-        return create(cache, info, false);
+        return result.result == vk::Result::eErrorDeviceLost ? std::move(result)
+                                                             : create(cache, info, false);
     }
     VkReleaseCapturedPipelineDataInfoKHR release{
         VK_STRUCTURE_TYPE_RELEASE_CAPTURED_PIPELINE_DATA_INFO_KHR};
@@ -443,6 +410,71 @@ vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
         ++binary_errors;
     }
     return result;
+}
+
+namespace {
+std::string GraphicsBlobName(u64 hash) {
+    return fmt::format("g_{:#018x}", hash);
+}
+
+std::string ComputeBlobName(u64 hash) {
+    return fmt::format("c_{:#018x}", hash);
+}
+
+// Per-mip image bindings are sized from live sharps, which a preloaded pipeline must not read.
+bool IsPreloadable(const Shader::Info& info) {
+    return std::ranges::none_of(info.images, [](const auto& image) {
+        return image.mip_fallback_mode == Shader::MipStorageFallbackMode::DynamicIndex;
+    });
+}
+
+// Empty when the stored module is missing or cut.
+std::vector<u32> LoadSpirv(u64 pgm_hash, size_t perm_idx) {
+    std::vector<u32> spv;
+    Storage::DataBase::Instance().Load(Storage::BlobType::ShaderBinary,
+                                       fmt::format("{:#018x}_{}", pgm_hash, perm_idx), spv);
+    if (!spv.empty() && !PipelineCachePolicy::IsWholeSpirv(spv)) {
+        LOG_WARNING(Render, "Pipeline cache: stored shader {:#x}/{} is not a whole module", pgm_hash,
+                    perm_idx);
+        spv.clear();
+    }
+    return spv;
+}
+
+// Null when the driver refuses the stored module.
+vk::ShaderModule CompileStored(std::span<const u32> spv, vk::Device device) {
+    const auto [result, module] = TryCompileSPV(spv, device);
+    if (result != vk::Result::eSuccess) {
+        ++DriverActivity::failures;
+        DriverActivity::device_lost =
+            DriverActivity::device_lost || result == vk::Result::eErrorDeviceLost;
+        RecoveryLog::Instance().Note(
+            fmt::format("Pipeline recovery: stored shader module refused: {}; left to the game",
+                        ResultText(result)));
+        return {};
+    }
+    return module;
+}
+} // namespace
+
+bool StoredInputsFit(const std::optional<Shader::Gcn::FetchShaderData>& fetch, bool dynamic_vertex_input,
+                     const GraphicsPipelineKey& key, const GraphicsPipeline::SerializationSupport& sdata) {
+    const size_t inputs = dynamic_vertex_input || !fetch ? 0 : fetch->attributes.size();
+    if (inputs > MaxVertexBufferCount || sdata.vertex_attributes.size() != inputs ||
+        sdata.vertex_bindings.size() != inputs) {
+        return false;
+    }
+    for (size_t i = 0; i < inputs; ++i) {
+        const u32 semantic = fetch->attributes[i].semantic;
+        const auto& attribute = sdata.vertex_attributes[i];
+        if (attribute.location != semantic || attribute.binding != semantic ||
+            sdata.vertex_bindings[i].binding != semantic ||
+            attribute.format != key.vertex_buffer_formats[i]) {
+            return false;
+        }
+    }
+    return std::all_of(key.vertex_buffer_formats.begin() + inputs, key.vertex_buffer_formats.end(),
+                       [](vk::Format format) { return format == vk::Format::eUndefined; });
 }
 
 // tsr: the background warm-up's worker threads. The cache store is read and the shader modules
@@ -552,7 +584,7 @@ void RegisterPipelineData(const ComputePipelineKey& key,
     sdata.Serialize(ar);
 
     Storage::DataBase::Instance().Save(Storage::BlobType::PipelineKey,
-                                       fmt::format("c_{:#018x}", key.value), ar.TakeOff());
+                                       ComputeBlobName(key.value), ar.TakeOff());
 }
 
 void RegisterPipelineData(const GraphicsPipelineKey& key, u64 hash,
@@ -571,7 +603,7 @@ void RegisterPipelineData(const GraphicsPipelineKey& key, u64 hash,
     sdata.Serialize(ar);
 
     Storage::DataBase::Instance().Save(Storage::BlobType::PipelineKey,
-                                       fmt::format("g_{:#018x}", hash), ar.TakeOff());
+                                       GraphicsBlobName(hash), ar.TakeOff());
 }
 
 void RegisterShaderMeta(const Shader::Info& info,
@@ -611,26 +643,34 @@ void RegisterShaderBinary(std::vector<u32>&& spv, u64 pgm_hash, size_t perm_idx)
 bool LoadShaderMeta(Serialization::Archive& ar, Shader::Info& info,
                     std::optional<Shader::Gcn::FetchShaderData>& fetch_shader_data,
                     Shader::StageSpecialization& spec, size_t& perm_idx) {
-    Serialization::Reader meta{ar};
+    try {
+        Serialization::Reader meta{ar};
 
-    u32 meta_version{};
-    meta.Read(meta_version);
-    if (meta_version != Serialization::ShaderMetaVersion) {
+        u32 meta_version{};
+        meta.Read(meta_version);
+        if (meta_version != Serialization::ShaderMetaVersion) {
+            return false;
+        }
+
+        u32 binary_version{};
+        meta.Read(binary_version);
+        if (binary_version != Serialization::ShaderBinaryVersion) {
+            return false;
+        }
+
+        u64 perm_hash_ar{};
+        meta.Read(perm_hash_ar);
+        meta.Read(perm_idx);
+
+        spec.Deserialize(ar);
+        info.Deserialize(ar);
+        if (perm_idx >= Serialization::MaxStoredPermutations) {
+            throw Serialization::CorruptData{};
+        }
+    } catch (const Serialization::CorruptData&) {
+        LOG_WARNING(Render, "Pipeline cache: skipped a corrupt shader entry");
         return false;
     }
-
-    u32 binary_version{};
-    meta.Read(binary_version);
-    if (binary_version != Serialization::ShaderBinaryVersion) {
-        return false;
-    }
-
-    u64 perm_hash_ar{};
-    meta.Read(perm_hash_ar);
-    meta.Read(perm_idx);
-
-    spec.Deserialize(ar);
-    info.Deserialize(ar);
 
     // Motion vertex shaders embed session-local buffer device addresses. They must be
     // recompiled for the current allocation, never loaded from a previous process.
@@ -638,7 +678,14 @@ bool LoadShaderMeta(Serialization::Archive& ar, Shader::Info& info,
         return false;
     }
 
-    fetch_shader_data = spec.fetch_shader_data;
+    if (!IsPreloadable(info)) {
+        return false;
+    }
+
+    // As the draw does: a later stage without a fetch shader keeps the vertex stage's.
+    if (spec.fetch_shader_data) {
+        fetch_shader_data = spec.fetch_shader_data;
+    }
     return true;
 }
 
@@ -663,7 +710,7 @@ bool ComputePipeline::SerializationSupport::Deserialize(Serialization::Archive& 
     return true;
 }
 
-bool PipelineCache::LoadComputePipeline(Serialization::Archive& ar) {
+bool PipelineCache::LoadComputePipeline(Serialization::Archive& ar, const std::string& blob_name) {
     compute_key.Deserialize(ar);
 
     ComputePipeline::SerializationSupport sdata{};
@@ -682,17 +729,20 @@ bool PipelineCache::LoadComputePipeline(Serialization::Archive& ar) {
         return false;
     }
 
-    const auto [it, is_new] = compute_pipelines.try_emplace(compute_key);
-    ASSERT(is_new);
-
-    it.value() = std::make_unique<ComputePipeline>(instance, scheduler, desc_heap, profile,
-                                                   *pipeline_cache, compute_key, *sel.infos[0],
-                                                   sel.modules[0], sdata, true);
+    std::unique_ptr<ComputePipeline> pipeline;
+    try {
+        pipeline = Build(PipelineCachePolicy::BuildGate::Kind::Warmup, [&] {
+            return std::make_unique<ComputePipeline>(instance, scheduler, desc_heap, profile,
+                                                     *pipeline_cache, compute_key, *sel.infos[0],
+                                                     sel.modules[0], sdata, true);
+        });
+    } catch (const PipelineCreationFailed& error) {
+        OnWarmupFailure(error, blob_name);
+    }
 
     sel.infos.fill(nullptr);
     sel.modules.fill(nullptr);
-
-    return true;
+    return pipeline && PublishFirst(compute_pipelines, compute_key, std::move(pipeline));
 }
 
 void GraphicsPipelineKey::Serialize(Serialization::Archive& ar) const {
@@ -705,6 +755,14 @@ bool GraphicsPipelineKey::Deserialize(Serialization::Archive& ar) {
     Serialization::Reader key{ar};
 
     key.Read(this, sizeof(*this));
+    // Earlier versions stored whatever the padding held.
+    reserved_samples = 0;
+    reserved_depth = 0;
+    reserved_primitive = 0;
+    reserved_end = 0;
+    if (num_color_attachments > AmdGpu::NUM_COLOR_BUFFERS) {
+        throw Serialization::CorruptData{};
+    }
     return true;
 }
 
@@ -728,14 +786,19 @@ bool GraphicsPipeline::SerializationSupport::Deserialize(Serialization::Archive&
     sdata.Read(multisampling);
     sdata.Read(tcs);
     sdata.Read(tes);
+    if (vertex_attributes.size() > MaxVertexBufferCount || vertex_bindings.size() > MaxVertexBufferCount ||
+        divisors.size() > MaxVertexBufferCount || multisampling.pNext || multisampling.pSampleMask) {
+        throw Serialization::CorruptData{};
+    }
     return true;
 }
 
-bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
+bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar, const std::string& blob_name) {
     sel.graphics_key.Deserialize(ar);
 
     GraphicsPipeline::SerializationSupport sdata{};
     sdata.Deserialize(ar);
+    sel.fetch_shader.reset();
 
     for (int stage_idx = 0; stage_idx < MaxShaderStages; ++stage_idx) {
         const auto& hash = sel.graphics_key.stage_hashes[stage_idx];
@@ -757,18 +820,23 @@ bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
         }
     }
 
-    const auto [it, is_new] = graphics_pipelines.try_emplace(sel.graphics_key);
-    ASSERT(is_new);
-
-    it.value() = std::make_unique<GraphicsPipeline>(
-        instance, scheduler, desc_heap, profile, sel.graphics_key, *pipeline_cache, sel.infos,
-        sel.runtime_infos, sel.fetch_shader, sel.modules, sdata, true);
+    std::unique_ptr<GraphicsPipeline> pipeline;
+    if (StoredInputsFit(sel.fetch_shader, instance.IsVertexInputDynamicState(), sel.graphics_key, sdata)) {
+        try {
+            pipeline = Build(PipelineCachePolicy::BuildGate::Kind::Warmup, [&] {
+                return std::make_unique<GraphicsPipeline>(
+                    instance, scheduler, desc_heap, profile, sel.graphics_key, *pipeline_cache,
+                    sel.infos, sel.runtime_infos, sel.fetch_shader, sel.modules, sdata, true);
+            });
+        } catch (const PipelineCreationFailed& error) {
+            OnWarmupFailure(error, blob_name);
+        }
+    }
 
     sel.infos.fill(nullptr);
     sel.modules.fill(nullptr);
     sel.fetch_shader.reset();
-
-    return true;
+    return pipeline && PublishFirst(graphics_pipelines, sel.graphics_key, std::move(pipeline));
 }
 
 bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) {
@@ -780,10 +848,7 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) 
         return false;
     }
 
-    std::vector<u32> spv{};
-    Storage::DataBase::Instance().Load(Storage::BlobType::ShaderBinary,
-                                       fmt::format("{:#018x}_{}", program->info.pgm_hash, perm_idx),
-                                       spv);
+    const auto spv = LoadSpirv(program->info.pgm_hash, perm_idx);
     if (spv.empty()) {
         return false;
     }
@@ -793,10 +858,14 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) 
 
     vk::ShaderModule module{};
 
-    auto [it_pgm, new_program] = program_cache.try_emplace(program->info.pgm_hash);
-    if (new_program) {
-        module = CompileSPV(spv, instance.GetDevice());
-        it_pgm.value() = std::move(program);
+    auto it_pgm = program_cache.find(program->info.pgm_hash);
+    if (it_pgm == program_cache.end()) {
+        module = CompileStored(spv, instance.GetDevice());
+        if (!module) {
+            return false;
+        }
+        const u64 pgm_hash = program->info.pgm_hash;
+        it_pgm = program_cache.emplace(pgm_hash, std::move(program)).first;
     } else {
         const auto& it = std::ranges::find(it_pgm.value()->modules, spec, &Program::Module::spec);
         if (it != it_pgm.value()->modules.end()) {
@@ -813,9 +882,13 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) 
             }
             module = it->module;
         } else {
-            module = CompileSPV(spv, instance.GetDevice());
+            module = CompileStored(spv, instance.GetDevice());
+            if (!module) {
+                return false;
+            }
         }
     }
+    spec.info = &it_pgm.value()->info;
     it_pgm.value()->InsertPermut(module, std::move(spec), perm_idx);
 
     sel.infos[stage] = &it_pgm.value()->info;
@@ -824,53 +897,147 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) 
     return true;
 }
 
+// tsr: the stored permutations of a shader come back before the game compiles one of its own, which
+// would take the index, and so the file, of a stored one that other pipelines name.
+bool PipelineCache::RestoreStoredProgram(u64 pgm_hash) {
+    if (!store_reusable || !Storage::DataBase::Instance().ConcurrentReads()) {
+        return false;
+    }
+    std::unique_ptr<Program> program;
+    for (size_t index = 0; index < Serialization::MaxStoredPermutations; ++index) {
+        std::vector<u8> meta_blob;
+        Storage::DataBase::Instance().Load(
+            Storage::BlobType::ShaderMeta, fmt::format("{:#018x}", HashCombine(pgm_hash, index)),
+            meta_blob);
+        if (meta_blob.empty()) {
+            break;
+        }
+        auto candidate = std::make_unique<Program>();
+        Shader::StageSpecialization spec{};
+        spec.info = &candidate->info;
+        std::optional<Shader::Gcn::FetchShaderData> fetch;
+        size_t stored_index{};
+        Serialization::Archive meta_ar{std::move(meta_blob)};
+        if (!LoadShaderMeta(meta_ar, candidate->info, fetch, spec, stored_index) ||
+            stored_index != index || candidate->info.pgm_hash != pgm_hash) {
+            break;
+        }
+        const auto spv = LoadSpirv(pgm_hash, index);
+        const auto module =
+            spv.empty() ? vk::ShaderModule{} : CompileStored(spv, instance.GetDevice());
+        if (!module) {
+            break;
+        }
+        if (!program) {
+            program = std::move(candidate);
+        }
+        spec.info = &program->info;
+        program->InsertPermut(module, std::move(spec), index);
+    }
+    if (!program) {
+        return false;
+    }
+    std::unique_lock lock{programs_mutex};
+    program_cache.emplace(pgm_hash, std::move(program));
+    return true;
+}
+
 bool PipelineCache::CheckCacheProfile() {
+    store_reusable = false;
     if (!EmulatorSettings.IsPipelineCacheEnabled()) {
         return false;
     }
 
-    Storage::DataBase::Instance().Open();
+    auto& db = Storage::DataBase::Instance();
+    db.Open();
 
-    // Check if cache is compatible
     std::vector<u8> profile_data{};
-    Storage::DataBase::Instance().Load(Storage::BlobType::ShaderProfile, "profile", profile_data);
-    if (profile_data.empty()) {
-        Storage::DataBase::Instance().FinishPreload();
-
-        profile_data.resize(sizeof(profile));
-        std::memcpy(profile_data.data(), &profile, sizeof(profile));
-        Storage::DataBase::Instance().Save(Storage::BlobType::ShaderProfile, "profile",
-                                           std::move(profile_data));
+    const auto state = db.Load(Storage::BlobType::ShaderProfile, "profile", profile_data);
+    if (state == Storage::LoadState::Unreadable) {
+        // The store may still be good: this session leaves it as it is.
+        db.Close();
         return false;
-    }
-    if (profile_data.size() != sizeof(Shader::Profile)) {
-        LOG_WARNING(Render, "Pipeline cache profile has unexpected size ({} != {})",
-                    profile_data.size(), sizeof(Shader::Profile));
     }
     Shader::Profile cached_profile{};
     if (profile_data.size() == sizeof(Shader::Profile)) {
         std::memcpy(&cached_profile, profile_data.data(), sizeof(cached_profile));
+        store_reusable = cached_profile == profile;
     }
-    if (profile_data.size() != sizeof(Shader::Profile) || cached_profile != profile) {
-        // tsr: upstream closed the cache for the session here, so it was never rewritten
-        // and every later session compiled every shader again (stutters on each new area).
-        // Start a fresh cache for this build and GPU instead.
+    if (store_reusable) {
+        return true;
+    }
+    if (!profile_data.empty() || db.CountBlobs(Storage::BlobType::ShaderMeta)) {
+        // tsr: shaders of another profile, or of an unknown one. Upstream closed the cache for the
+        // session here, so it was never rewritten and every later session compiled every shader again.
         LOG_WARNING(Render, "Pipeline cache isn't compatible with current system: rebuilding it");
-        Storage::DataBase::Instance().Clear();
-        Storage::DataBase::Instance().FinishPreload();
-        profile_data.resize(sizeof(profile));
-        std::memcpy(profile_data.data(), &profile, sizeof(profile));
-        Storage::DataBase::Instance().Save(Storage::BlobType::ShaderProfile, "profile",
-                                           std::move(profile_data));
-        return false;
+        db.Clear();
     }
-    return true;
+    db.FinishPreload();
+    profile_data.resize(sizeof(profile));
+    std::memcpy(profile_data.data(), &profile, sizeof(profile));
+    db.Save(Storage::BlobType::ShaderProfile, "profile", std::move(profile_data));
+    return false;
+}
+
+namespace {
+constexpr char SerialRecordName[] = "serial-builds";
+
+PipelineCachePolicy::GpuIdentity CurrentGpu(const Instance& instance) {
+    return {
+        .vendor_id = instance.GetVendorID(),
+        .device_id = instance.GetDeviceID(),
+        .driver_id = u32(instance.GetDriverID()),
+        .driver_version = instance.GetDriverVersion(),
+        .api_version = instance.ApiVersion(),
+    };
+}
+} // namespace
+
+void PipelineCache::ChooseBuildMode() {
+    auto& db = Storage::DataBase::Instance();
+    std::vector<u8> record;
+    db.Load(Storage::BlobType::ShaderProfile, SerialRecordName, record);
+    if (record.empty()) {
+        return;
+    }
+    if (PipelineCachePolicy::NeedsSerialBuilds(record, CurrentGpu(instance))) {
+        build_gate.EnableSerial();
+        std::printf("Pipeline warm-up: one pipeline at a time, this driver refused a parallel build before\n");
+        return;
+    }
+    db.Remove(Storage::BlobType::ShaderProfile, SerialRecordName);
+}
+
+void PipelineCache::BeforeLoneRetry(const PipelineCreationFailed& error) {
+    build_gate.EnableSerial();
+    RecoveryLog::Instance().Note(
+        fmt::format("Pipeline recovery: {}; one more try, with no other pipeline building", error.what()));
+}
+
+void PipelineCache::RememberSerialBuilds() {
+    ++DriverActivity::recoveries;
+    RecoveryLog::Instance().Note("Pipeline recovery: the pipeline was created alone; on this GPU and driver "
+                                 "pipelines build one at a time from now on");
+    Storage::DataBase::Instance().Save(Storage::BlobType::ShaderProfile, SerialRecordName,
+                                       PipelineCachePolicy::EncodeSerialRecord(CurrentGpu(instance)));
+}
+
+void PipelineCache::OnWarmupFailure(const PipelineCreationFailed& error, const std::string& blob_name,
+                                    bool game_made_it) {
+    const bool drop = !game_made_it && PipelineCachePolicy::DropStoredEntry(error.Kind());
+    if (drop) {
+        Storage::DataBase::Instance().Remove(Storage::BlobType::PipelineKey, blob_name);
+    }
+    RecoveryLog::Instance().Note(fmt::format(
+        "Pipeline recovery: {}; stored entry {} ({}), {}", error.what(), drop ? "dropped" : "kept", blob_name,
+        game_made_it ? "the game has compiled it itself" : "the game compiles it when it draws with it"));
 }
 
 void PipelineCache::WarmUp(const std::function<void(u32, u32)>& progress) {
     if (!CheckCacheProfile()) {
         return;
     }
+    ChooseBuildMode();
 
     u32 num_pipelines{};
     u32 num_total_pipelines{};
@@ -884,31 +1051,26 @@ void PipelineCache::WarmUp(const std::function<void(u32, u32)>& progress) {
     };
 
     Storage::DataBase::Instance().ForEachBlob(
-        Storage::BlobType::PipelineKey, [&](std::vector<u8>&& data) {
+        Storage::BlobType::PipelineKey, [&](const std::string& name, std::vector<u8>&& data) {
             ++num_total_pipelines;
             report();
 
             Serialization::Archive ar{std::move(data)};
             Serialization::Reader pldata{ar};
+            try {
+                u32 version{};
+                pldata.Read(version);
+                if (version != Serialization::PipelineKeyVersion) {
+                    return;
+                }
 
-            u32 version{};
-            pldata.Read(version);
-            if (version != Serialization::PipelineKeyVersion) {
-                return;
-            }
-
-            u32 is_compute{};
-            pldata.Read(is_compute);
-
-            bool result{};
-            if (is_compute) {
-                result = LoadComputePipeline(ar);
-            } else {
-                result = LoadGraphicsPipeline(ar);
-            }
-
-            if (result) {
-                ++num_pipelines;
+                u32 is_compute{};
+                pldata.Read(is_compute);
+                if (is_compute ? LoadComputePipeline(ar, name) : LoadGraphicsPipeline(ar, name)) {
+                    ++num_pipelines;
+                }
+            } catch (const Serialization::CorruptData&) {
+                LOG_WARNING(Render, "Pipeline cache: skipped a corrupt pipeline entry");
             }
         });
 
@@ -954,10 +1116,21 @@ struct PipelineCache::WarmStage {
     }
 };
 
+struct PipelineCache::WarmBuilt {
+    bool is_compute = false;
+    GraphicsPipelineKey graphics_key{};
+    ComputePipelineKey compute_key{};
+    std::string blob_name;
+    std::unique_ptr<GraphicsPipeline> graphics;
+    std::unique_ptr<ComputePipeline> compute;
+    std::optional<PipelineCreationFailed> refusal; ///< instead of a pipeline
+};
+
 // tsr: StartBackgroundWarmUp. The pool reads the store and builds the pipelines at low
 // priority; the GPU thread merges the stages and publishes the pipelines a few at a time.
 struct PipelineCache::BackgroundWarmup {
     struct Entry {
+        std::string blob_name;
         std::chrono::steady_clock::time_point queued;
         bool compute = false;
         GraphicsPipelineKey graphics_key{};
@@ -965,21 +1138,15 @@ struct PipelineCache::BackgroundWarmup {
         GraphicsPipeline::SerializationSupport sdata{};
         std::array<std::shared_ptr<WarmStage>, MaxShaderStages> stages{};
     };
-    struct Built {
-        GraphicsPipelineKey graphics_key{};
-        ComputePipelineKey compute_key{};
-        std::unique_ptr<GraphicsPipeline> graphics;
-        std::unique_ptr<ComputePipeline> compute;
-    };
 
     std::unordered_map<u64, std::shared_ptr<WarmStage>> stages; ///< read job only
     WarmupInbox<Entry> read;
-    WarmupInbox<Built> built;
+    WarmupInbox<WarmBuilt> built;
     std::atomic<u32> total{0}, done{0};
     std::atomic<bool> reading{true}, stopping{false};
     std::atomic<u64> reader_ns{0}, entry_ns{0}, shader_io_ns{0}, module_ns{0};
     std::atomic<u64> read_queue_ns{0}, build_queue_ns{0}, build_ns{0};
-    std::atomic<u32> entries{0}, modules{0}, submitted{0}, completed{0};
+    std::atomic<u32> entries{0}, modules{0}, submitted{0}, completed{0}, rejected{0};
     u64 pump_ns = 0, pump_max_ns = 0, pump_gap_max_ns = 0;
     u32 batches = 0;
     bool finished = false;
@@ -989,17 +1156,49 @@ struct PipelineCache::BackgroundWarmup {
     std::unique_ptr<WarmupPool> pool; ///< last: its jobs use the members above
 };
 
-bool PipelineCache::StartBackgroundWarmUp() {
+// On the GPU thread, which knows whether the game has made the pipeline, and saved it, meanwhile.
+void PipelineCache::SettleRefusal(const WarmBuilt& built) {
+    const bool game_made_it =
+        built.is_compute ? compute_pipelines.contains(built.compute_key) &&
+                               built.blob_name == ComputeBlobName(built.compute_key.value)
+                         : graphics_pipelines.contains(built.graphics_key) &&
+                               built.blob_name == GraphicsBlobName(
+                                                      std::hash<GraphicsPipelineKey>{}(built.graphics_key));
+    OnWarmupFailure(*built.refusal, built.blob_name, game_made_it);
+}
+
+WarmUpCounts PipelineCache::CountWarmUp() const {
+    if (!background) {
+        return {};
+    }
+    const auto& warm = *background;
+    return {
+        .total = warm.total,
+        .read = warm.entries,
+        .rejected = warm.rejected,
+        .submitted = warm.submitted,
+        .completed = warm.completed,
+        .failed = warm.pool->failed,
+        .loaded = warm.loaded,
+        .reading = warm.reading,
+        .finished = warm.finished,
+    };
+}
+
+bool PipelineCache::StartBackgroundWarmUp(u32 threads) {
     if (!Storage::DataBase::Instance().ConcurrentReads()) {
         return false;
     }
     if (!CheckCacheProfile()) {
         return true; // nothing cached yet
     }
+    ChooseBuildMode();
+    DriverActivity::warming_up = true;
     background = new BackgroundWarmup;
     auto& warm = *background;
     warm.started = std::chrono::steady_clock::now();
-    warm.threads = WarmupThreadCount(std::max(1u, std::thread::hardware_concurrency()));
+    warm.threads =
+        threads ? threads : WarmupThreadCount(std::max(1u, std::thread::hardware_concurrency()));
     warm.pool = std::make_unique<WarmupPool>(warm.threads, true);
     // The first job reads the whole store; with one thread the builds queue behind it.
     warm.pool->Push([this, &warm] {
@@ -1008,7 +1207,9 @@ bool PipelineCache::StartBackgroundWarmUp() {
         warm.total = u32(db.CountBlobs(Storage::BlobType::PipelineKey));
         db.ForEachBlob(
             Storage::BlobType::PipelineKey,
-            [&](std::vector<u8>&& data) { ReadWarmEntry(warm, std::move(data)); },
+            [&](const std::string& name, std::vector<u8>&& data) {
+                ReadWarmEntry(warm, name, std::move(data));
+            },
             [&] { return warm.stopping.load(std::memory_order_relaxed); });
         warm.stages.clear();
         warm.reader_ns = ElapsedNs(reader_started);
@@ -1019,34 +1220,44 @@ bool PipelineCache::StartBackgroundWarmUp() {
     return true;
 }
 
-void PipelineCache::ReadWarmEntry(BackgroundWarmup& warm, std::vector<u8>&& data) {
+void PipelineCache::ReadWarmEntry(BackgroundWarmup& warm, const std::string& blob_name,
+                                  std::vector<u8>&& data) {
     const auto entry_started = std::chrono::steady_clock::now();
     SCOPE_EXIT { warm.entry_ns += ElapsedNs(entry_started); ++warm.entries; };
-    const auto skip = [&] { warm.done.fetch_add(1, std::memory_order_relaxed); };
+    const auto skip = [&] {
+        ++warm.rejected;
+        warm.done.fetch_add(1, std::memory_order_relaxed);
+    };
     Serialization::Archive ar{std::move(data)};
     Serialization::Reader pldata{ar};
-    u32 version{};
-    pldata.Read(version);
-    if (version != Serialization::PipelineKeyVersion) {
-        return skip();
-    }
-    u32 is_compute{};
-    pldata.Read(is_compute);
-
     BackgroundWarmup::Entry entry{};
-    entry.compute = is_compute != 0;
+    entry.blob_name = blob_name;
     std::array<u64, MaxShaderStages> hashes{};
-    if (entry.compute) {
-        entry.compute_key.Deserialize(ar);
-        ComputePipeline::SerializationSupport sdata{};
-        sdata.Deserialize(ar);
-        hashes[0] = entry.compute_key.value;
-    } else {
-        entry.graphics_key.Deserialize(ar);
-        entry.sdata.Deserialize(ar);
-        for (u32 i = 0; i < MaxShaderStages; ++i) {
-            hashes[i] = entry.graphics_key.stage_hashes[i];
+    try {
+        u32 version{};
+        pldata.Read(version);
+        if (version != Serialization::PipelineKeyVersion) {
+            return skip();
         }
+        u32 is_compute{};
+        pldata.Read(is_compute);
+
+        entry.compute = is_compute != 0;
+        if (entry.compute) {
+            entry.compute_key.Deserialize(ar);
+            ComputePipeline::SerializationSupport sdata{};
+            sdata.Deserialize(ar);
+            hashes[0] = entry.compute_key.value;
+        } else {
+            entry.graphics_key.Deserialize(ar);
+            entry.sdata.Deserialize(ar);
+            for (u32 i = 0; i < MaxShaderStages; ++i) {
+                hashes[i] = entry.graphics_key.stage_hashes[i];
+            }
+        }
+    } catch (const Serialization::CorruptData&) {
+        LOG_WARNING(Render, "Pipeline cache: skipped a corrupt pipeline entry");
+        return skip();
     }
 
     auto& db = Storage::DataBase::Instance();
@@ -1068,14 +1279,10 @@ void PipelineCache::ReadWarmEntry(BackgroundWarmup& warm, std::vector<u8>&& data
                 Serialization::Archive meta_ar{std::move(meta_blob)};
                 if (LoadShaderMeta(meta_ar, stage->program->info, stage->fetch, stage->spec,
                                    stage->perm_idx)) {
-                    std::vector<u32> spv;
-                    db.Load(Storage::BlobType::ShaderBinary,
-                            fmt::format("{:#018x}_{}", stage->program->info.pgm_hash,
-                                        stage->perm_idx),
-                            spv);
+                    const auto spv = LoadSpirv(stage->program->info.pgm_hash, stage->perm_idx);
                     if (!spv.empty()) {
                         const auto module_started = std::chrono::steady_clock::now();
-                        stage->module = CompileSPV(spv, stage->device);
+                        stage->module = CompileStored(spv, stage->device);
                         module_time = ElapsedNs(module_started);
                         warm.module_ns += module_time;
                         ++warm.modules;
@@ -1088,6 +1295,13 @@ void PipelineCache::ReadWarmEntry(BackgroundWarmup& warm, std::vector<u8>&& data
             }
         }
         entry.stages[i] = stage;
+    }
+    if (!entry.compute) {
+        const auto& vertex = entry.stages[u32(Shader::SwStage::Vertex)];
+        if (vertex && !StoredInputsFit(vertex->fetch, instance.IsVertexInputDynamicState(),
+                                       entry.graphics_key, entry.sdata)) {
+            return skip(); // kept in the store: it fits the GPU it was made on
+        }
     }
     entry.queued = std::chrono::steady_clock::now();
     warm.read.Push(std::move(entry));
@@ -1151,6 +1365,10 @@ void PipelineCache::PumpWarmUp() {
 
     // Built pipelines: the first one ready for a key wins (the game may have compiled it).
     for (auto& built : warm.built.Take(64)) {
+        if (built.refusal) {
+            SettleRefusal(built);
+            continue;
+        }
         const bool kept =
             built.graphics
                 ? PublishFirst(graphics_pipelines, built.graphics_key, std::move(built.graphics))
@@ -1193,31 +1411,53 @@ void PipelineCache::PumpWarmUp() {
                 usable = stage.info != nullptr;
                 infos[i] = stage.info;
                 modules[i] = stage.result;
-                fetch = stage.fetch; // the blocking load keeps the last stage's too
+                if (stage.fetch) {
+                    fetch = stage.fetch;
+                }
             }
         }
         if (!usable) {
+            ++warm.rejected;
             warm.done.fetch_add(1, std::memory_order_relaxed);
             continue;
         }
         ++warm.submitted;
         warm.pool->Push([this, &warm, queued = std::chrono::steady_clock::now(),
+                          blob_name = std::move(entry.blob_name),
                           compute = entry.compute, graphics_key = entry.graphics_key,
                          compute_key = entry.compute_key, sdata = entry.sdata, infos, modules,
                          fetch]() mutable {
             const auto build_started = std::chrono::steady_clock::now();
             warm.build_queue_ns += ElapsedNs(queued);
             SCOPE_EXIT { warm.build_ns += ElapsedNs(build_started); ++warm.completed; };
-            BackgroundWarmup::Built built{graphics_key, compute_key};
-            if (compute) {
-                ComputePipeline::SerializationSupport compute_data{};
-                built.compute = std::make_unique<ComputePipeline>(
-                    instance, scheduler, desc_heap, profile, *pipeline_cache, compute_key,
-                    *infos[0], modules[0], compute_data, true);
-            } else {
-                built.graphics = std::make_unique<GraphicsPipeline>(
-                    instance, scheduler, desc_heap, profile, graphics_key, *pipeline_cache, infos,
-                    no_runtime_infos, fetch, modules, sdata, true);
+            if (DriverActivity::device_lost) {
+                return false;
+            }
+            using Kind = PipelineCachePolicy::BuildGate::Kind;
+            WarmBuilt built{};
+            built.is_compute = compute;
+            built.graphics_key = graphics_key;
+            built.compute_key = compute_key;
+            built.blob_name = std::move(blob_name);
+            try {
+                if (compute) {
+                    ComputePipeline::SerializationSupport compute_data{};
+                    built.compute = Build(Kind::Warmup, [&] {
+                        return std::make_unique<ComputePipeline>(
+                            instance, scheduler, desc_heap, profile, *pipeline_cache, compute_key,
+                            *infos[0], modules[0], compute_data, true);
+                    });
+                } else {
+                    built.graphics = Build(Kind::Warmup, [&] {
+                        return std::make_unique<GraphicsPipeline>(
+                            instance, scheduler, desc_heap, profile, graphics_key, *pipeline_cache,
+                            infos, no_runtime_infos, fetch, modules, sdata, true);
+                    });
+                }
+            } catch (const PipelineCreationFailed& error) {
+                built.refusal = error;
+                warm.built.Push(std::move(built));
+                return false;
             }
             warm.built.Push(std::move(built));
             return true;
@@ -1239,6 +1479,12 @@ void PipelineCache::PumpWarmUp() {
     std::printf("Pipeline warm-up: %u of %u pipelines in %.2f s in the background (%u threads)\n",
                 warm.loaded, warm.total.load(),
                 std::chrono::duration<double>(now - warm.started).count(), warm.threads);
+    const auto counts = CountWarmUp();
+    std::printf("Pipeline warm-up result: read %u, accepted %u, rejected %u, compiled %u, not compiled %u; "
+                "this session: %u driver failures, %u recovered, %s builds\n",
+                counts.read, counts.read - counts.rejected, counts.rejected,
+                counts.completed - counts.failed, counts.failed, DriverActivity::failures.load(),
+                DriverActivity::recoveries.load(), build_gate.Serial() ? "serial" : "parallel");
     LOG_INFO(Render, "Preloaded {} pipelines in the background", warm.loaded);
     ReportPipelineBinaryCache();
     std::printf("Warm-up profile: reader wall %.3f s, entries %.3f s, shader IO/meta %.3f s, "
@@ -1266,6 +1512,7 @@ void PipelineCache::PumpWarmUp() {
                 g_tsr_pipeline_total_ns / 1e9);
     // The idle threads stay parked (StopWarmUp).
     warm.finished = true;
+    DriverActivity::warming_up = false;
     TsrOverlay::SetBackgroundLoading(0, 0);
     Storage::DataBase::Instance().FinishPreload();
 }
@@ -1276,6 +1523,15 @@ void PipelineCache::StopWarmUp() {
     }
     background->stopping = true;
     background->pool->Drain();
+    DriverActivity::warming_up = false;
+    // What the GPU thread never took is destroyed while the device still exists.
+    for (auto& built : background->built.Take(std::numeric_limits<size_t>::max())) {
+        if (built.refusal) {
+            SettleRefusal(built);
+        }
+    }
+    background->read.Take(std::numeric_limits<size_t>::max());
+    background->stages.clear();
     // ponytail: leaked with its parked threads (this runs at exit only): a thread that ended
     // while the game ran crashed in ntdll (RtlWakeAllConditionVariable). Join them once the
     // cause is known.
@@ -1306,6 +1562,11 @@ bool Info::Deserialize(Serialization::Archive& ar) {
 
     info.Read(this, sizeof(Shader::InfoPersistent));
     info.Read(flattened_ud_buf);
+    if (buffers.size() > buffers.capacity() || images.size() > images.capacity() ||
+        samplers.size() > samplers.capacity() || fmasks.size() > fmasks.capacity() ||
+        u32(sw_stage) >= MaxStageTypes) {
+        throw Serialization::CorruptData{};
+    }
 
     return srt_info.Deserialize(ar);
 }
@@ -1345,6 +1606,13 @@ bool PersistentSrtInfo::Deserialize(Serialization::Archive& ar) {
 
     srt.Read(this, sizeof(*this));
 
+    constexpr size_t MaxWalkerCodeBytes = 1u << 20;
+    constexpr u32 MaxFlattenedUserDataDwords = 1u << 16;
+    if (flattened_bufsize_dw > MaxFlattenedUserDataDwords || walker_func_size > MaxWalkerCodeBytes ||
+        walker_func_size > ar.Remaining()) {
+        throw Serialization::CorruptData{};
+    }
+    walker_func = nullptr;
     if (walker_func_size) {
         walker_func = RegisterWalkerCode(ar.CurrPtr(), walker_func_size);
         ar.Advance(walker_func_size);
@@ -1383,6 +1651,9 @@ bool StageSpecialization::Deserialize(Serialization::Archive& ar) {
 
     std::string bits{};
     spec.Read(bits);
+    if (bits.size() != MaxStageResources || bits.find_first_not_of("01") != std::string::npos) {
+        throw Serialization::CorruptData{};
+    }
     bitset = std::bitset<MaxStageResources>(bits);
 
     u64 fetch_data_size{};

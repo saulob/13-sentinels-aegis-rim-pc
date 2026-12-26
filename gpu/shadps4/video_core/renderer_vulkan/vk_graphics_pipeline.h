@@ -4,6 +4,8 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
+#include <type_traits>
 
 #include <boost/container/static_vector.hpp>
 #include <xxhash.h>
@@ -13,6 +15,7 @@
 #include "video_core/amdgpu/regs_depth.h"
 #include "video_core/amdgpu/regs_primitive.h"
 #include "video_core/renderer_vulkan/vk_pipeline_common.h"
+#include "video_core/renderer_vulkan/vk_pipeline_recovery.h"
 
 namespace VideoCore {
 class BufferCache;
@@ -31,6 +34,8 @@ class DescriptorHeap;
 template <typename T>
 using VertexInputs = boost::container::static_vector<T, MaxVertexBufferCount>;
 
+// tsr: compared, hashed and stored as raw bytes. A copy leaves unnamed padding undefined, so every
+// byte has a name; the reserved ones stay zero.
 struct GraphicsPipelineKey {
     std::array<size_t, MaxShaderStages> stage_hashes;
     std::array<vk::Format, MaxVertexBufferCount> vertex_buffer_formats;
@@ -44,12 +49,14 @@ struct GraphicsPipelineKey {
     u8 num_samples;
     u8 depth_samples;
     std::array<u8, AmdGpu::NUM_COLOR_BUFFERS> color_samples;
+    u16 reserved_samples;
     u32 mrt_mask;
     u32 motion_vectors = 0;
     struct {
         AmdGpu::DepthBuffer::ZFormat z_format : 2;
         AmdGpu::DepthBuffer::StencilFormat stencil_format : 1;
         u32 depth_clamp_enable : 1;
+        u32 reserved_depth : 28;
     };
     struct {
         AmdGpu::PrimitiveType prim_type : 5;
@@ -57,7 +64,9 @@ struct GraphicsPipelineKey {
         AmdGpu::ClipSpace clip_space : 1;
         AmdGpu::ProvokingVtxLast provoking_vtx_last : 1;
         u32 depth_clip_enable : 1;
+        u32 reserved_primitive : 22;
     };
+    u32 reserved_end;
 
     GraphicsPipelineKey() {
         std::memset(this, 0, sizeof(*this));
@@ -70,6 +79,12 @@ struct GraphicsPipelineKey {
     void Serialize(Serialization::Archive& ar) const;
     bool Deserialize(Serialization::Archive& ar);
 };
+static_assert(std::is_trivially_copyable_v<GraphicsPipelineKey> &&
+              offsetof(GraphicsPipelineKey, mrt_mask) ==
+                  offsetof(GraphicsPipelineKey, reserved_samples) + sizeof(u16) &&
+              sizeof(GraphicsPipelineKey) ==
+                  offsetof(GraphicsPipelineKey, reserved_end) + sizeof(u32));
+static_assert(sizeof(GraphicsPipelineKey) == 352, "stored keys change: raise PipelineKeyVersion");
 
 class GraphicsPipeline : public Pipeline {
 public:
@@ -122,7 +137,7 @@ public:
                          u32 step_rate_1) const;
 
 private:
-    void BuildDescSetLayout(bool preloading);
+    void BuildDescSetLayout(const PipelineRequest& request);
 
 private:
     GraphicsPipelineKey key;

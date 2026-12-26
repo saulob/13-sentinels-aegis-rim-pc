@@ -6,6 +6,7 @@
 #include "shader_recompiler/info.h"
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
+#include "video_core/renderer_vulkan/vk_pipeline_recovery.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 
 namespace Vulkan {
@@ -20,6 +21,12 @@ ComputePipeline::ComputePipeline(const Instance& instance, Scheduler& scheduler,
     auto& info = stages[int(Shader::SwStage::Compute)];
     info = &info_;
     const auto debug_str = GetDebugString();
+    const PipelineRequest request{
+        .type = "compute",
+        .preloading = preloading,
+        .key = compute_key.value,
+        .describe = [&] { return fmt::format("stages {}; {}", debug_str, DescribeDevice()); },
+    };
 
     const vk::PipelineShaderStageRequiredSubgroupSizeCreateInfo subgroup_size_ci = {
         .requiredSubgroupSize = 64,
@@ -47,7 +54,8 @@ ComputePipeline::ComputePipeline(const Instance& instance, Scheduler& scheduler,
         });
     }
     for (const auto& image : info->images) {
-        const u32 num_bindings = image.NumBindings(*info);
+        // The GPU thread rewrites the stage's user data during the warm-up (IsPreloadable).
+        const u32 num_bindings = preloading ? 1 : image.NumBindings(*info);
         bindings.push_back({
             .binding = binding,
             .descriptorType = image.is_written ? vk::DescriptorType::eStorageImage
@@ -82,12 +90,8 @@ ComputePipeline::ComputePipeline(const Instance& instance, Scheduler& scheduler,
         .pBindings = bindings.data(),
     };
     const auto device = instance.GetDevice();
-    auto [descriptor_set_result, descriptor_set] =
-        device.createDescriptorSetLayoutUnique(desc_layout_ci);
-    ASSERT_MSG(descriptor_set_result == vk::Result::eSuccess,
-               "Failed to create compute descriptor set layout: {}",
-               vk::to_string(descriptor_set_result));
-    desc_layout = std::move(descriptor_set);
+    desc_layout = Require(device.createDescriptorSetLayoutUnique(desc_layout_ci), request,
+                          "descriptor set layout");
 
     const vk::DescriptorSetLayout set_layout = *desc_layout;
     const vk::PipelineLayoutCreateInfo layout_info = {
@@ -96,21 +100,18 @@ ComputePipeline::ComputePipeline(const Instance& instance, Scheduler& scheduler,
         .pushConstantRangeCount = 1U,
         .pPushConstantRanges = &push_constants,
     };
-    auto [layout_result, layout] = instance.GetDevice().createPipelineLayoutUnique(layout_info);
-    ASSERT_MSG(layout_result == vk::Result::eSuccess,
-               "Failed to create compute pipeline layout: {}", vk::to_string(layout_result));
-    pipeline_layout = std::move(layout);
+    pipeline_layout =
+        Require(device.createPipelineLayoutUnique(layout_info), request, "pipeline layout");
     SetObjectName(device, *pipeline_layout, "Compute PipelineLayout {}", debug_str);
 
     const vk::ComputePipelineCreateInfo compute_pipeline_ci = {
         .stage = shader_ci,
         .layout = *pipeline_layout,
     };
-    auto [pipeline_result, pipe] =
-        instance.GetDevice().createComputePipelineUnique(pipeline_cache, compute_pipeline_ci);
-    ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create compute pipeline: {}",
-               vk::to_string(pipeline_result));
-    pipeline = std::move(pipe);
+    pipeline = CreateWithRetry(request, "creation", [&](bool use_cache) {
+        return device.createComputePipelineUnique(use_cache ? pipeline_cache : vk::PipelineCache{},
+                                                  compute_pipeline_ci);
+    });
     SetObjectName(device, *pipeline, "Compute Pipeline {}", debug_str);
 }
 

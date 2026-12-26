@@ -37,6 +37,11 @@ vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
     const std::filesystem::path& directory);
 void ReportPipelineBinaryCache();
 
+/// tsr: the stored vertex inputs are what this GPU would get for the same key: none with dynamic
+/// vertex input, otherwise one for each fetched attribute. The store survives a change of GPU.
+bool StoredInputsFit(const std::optional<Shader::Gcn::FetchShaderData>& fetch, bool dynamic_vertex_input,
+                     const GraphicsPipelineKey& key, const GraphicsPipeline::SerializationSupport& sdata);
+
 void RegisterPipelineData(const ComputePipelineKey& key,
                           ComputePipeline::SerializationSupport& sdata);
 void RegisterPipelineData(const GraphicsPipelineKey& key, u64 hash,

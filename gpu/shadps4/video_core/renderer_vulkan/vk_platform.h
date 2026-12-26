@@ -20,6 +20,9 @@ namespace Vulkan {
 
 constexpr u32 TargetVulkanApiVersion = VK_API_VERSION_1_3;
 
+/// Tests only: a simulated driver. Null: the system's Vulkan loader.
+inline PFN_vkGetInstanceProcAddr vulkan_entry_point = nullptr;
+
 vk::SurfaceKHR CreateSurface(vk::Instance instance, const Frontend::WindowSDL& emu_window);
 
 vk::UniqueInstance CreateInstance(Frontend::WindowSystemType window_type, bool enable_validation,
