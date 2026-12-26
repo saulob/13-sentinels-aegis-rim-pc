@@ -110,7 +110,7 @@ set_source_files_properties(shim/imgui_impl_gles3.cpp PROPERTIES
 set_source_files_properties(shim/tsr_overlay.cpp PROPERTIES
     OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/DejaVuSans.ttf)
 target_compile_options(tsrgpu PRIVATE -Wno-deprecated-declarations -Wno-missing-field-initializers)
-target_link_libraries(tsrgpu PRIVATE $<LINK_ONLY:tsr_startup_phase> tsr_ui_text)
+target_link_libraries(tsrgpu PRIVATE $<LINK_ONLY:tsr_startup_phase> $<LINK_ONLY:tsr_cheats> tsr_ui_text)
 target_link_libraries(tsrgpu PUBLIC Vulkan::Headers Vulkan::Vulkan fmt::fmt Boost::headers magic_enum tsl::robin_map
     VulkanMemoryAllocator PkgConfig::XXHASH PkgConfig::FFMPEG SDL3::SDL3 PNG::PNG miniz Zydis::Zydis sirit tsr_keys)
 if (WIN32)
