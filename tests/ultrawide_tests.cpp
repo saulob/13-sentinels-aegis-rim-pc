@@ -1,4 +1,4 @@
-// Issue 1: True Ultrawide, True Aspect Ratio and Automatic Match Display, from tsr.ini to where a point of the scene lands on
+// Issue 1: Aspect Ratio, True Ultrawide and True Aspect Ratio, from tsr.ini to where a point of the scene lands on
 // the screen. [mathematics] scenarios compare the port's numbers with ones worked out here; [game code] scenarios run the
 // game's own camera, projection and conversion functions of the real boot images with the port's hooks in them, and the same
 // hooks in a made-up image without them. No window opens and nothing is drawn: how a scene looks needs the running game.
@@ -50,6 +50,15 @@ TsrView ViewIn(const Ini& ini, TsrSize display, TsrSize window = {}) {
     return tsr_view_select(&choice, &tsr_resolutions[tsr_render_resolution(ini.path().c_str(), "")], display, window);
 }
 TsrView ViewIn(const std::string& text, TsrSize display, TsrSize window = {}) { return ViewIn(Ini(text), display, window); }
+// The Aspect Ratio the owner of this screen picks: the one of its shape, else 16:9.
+std::string_view AspectOf(TsrSize screen) {
+    for (const TsrAspect& aspect : tsr_aspects) {
+        if (screen.width > 0 && screen.height > 0 && Near(Shape(screen) * aspect.height / aspect.width, 1, 0.03)) {
+            return aspect.key;
+        }
+    }
+    return "16:9";
+}
 
 constexpr TsrSize kScreens[] = {{1280, 720},  {1920, 1080}, {2560, 1440}, {3840, 2160}, {1280, 800},  {1920, 1200},
                                 {2560, 1600}, {2560, 1080}, {3440, 1440}, {3840, 1600}, {5120, 2160}, {3840, 1080},
@@ -103,31 +112,45 @@ void OriginalByDefault() {
         CHECK(IsOriginal(ViewIn(On("16:9"), screen)) && IsOriginal(ViewIn(On("16:9"), screen, screen)));
     }
 }
-void MatchDisplay() {
+void RealShapes() {
     const struct {
+        const char* aspect;
         TsrSize display;
         TsrAspectKind kind;
         TsrSize target;
-    } cases[] = {{{3440, 1440}, TSR_ASPECT_WIDER, {2580, 1080}},  {{3840, 1600}, TSR_ASPECT_WIDER, {2592, 1080}},
-                 {{5120, 2160}, TSR_ASPECT_WIDER, {2560, 1080}},  {{5120, 1440}, TSR_ASPECT_WIDER, {3840, 1080}},
-                 {{1920, 1200}, TSR_ASPECT_TALLER, {1920, 1200}}, {{1600, 1200}, TSR_ASPECT_TALLER, {1920, 1440}},
-                 {{3840, 2160}, TSR_ASPECT_NONE, {1920, 1080}},   {{1366, 768}, TSR_ASPECT_NONE, {1920, 1080}},
-                 {{1080, 1920}, TSR_ASPECT_NONE, {1920, 1080}},   {{0, 0}, TSR_ASPECT_NONE, {1920, 1080}}};
-    const Ini automatic(On("auto"));
-    for (const auto& [display, kind, target] : cases) {
+    } cases[] = {{"21:9", {3440, 1440}, TSR_ASPECT_WIDER, {2580, 1080}},   {"21:9", {3840, 1600}, TSR_ASPECT_WIDER, {2592, 1080}},
+                 {"21:9", {5120, 2160}, TSR_ASPECT_WIDER, {2560, 1080}},   {"32:9", {5120, 1440}, TSR_ASPECT_WIDER, {3840, 1080}},
+                 {"16:10", {1920, 1200}, TSR_ASPECT_TALLER, {1920, 1200}}, {"4:3", {1600, 1200}, TSR_ASPECT_TALLER, {1920, 1440}}};
+    for (const auto& [aspect, display, kind, target] : cases) {
         const About about(Named(display));
-        for (const TsrSize window : {TsrSize{}, TsrSize{1280, 720}, TsrSize{2560, 1080}}) { // the monitor decides, not the window
-            const TsrView view = ViewIn(automatic, display, window);
+        for (const TsrSize window : {TsrSize{}, TsrSize{1280, 720}}) { // a window of another shape leaves the display's
+            const TsrView view = ViewIn(On(aspect), display, window);
             CHECK(view.kind == kind && view.target == target && std::string_view(view.source) == "display");
-            CHECK(!view.reduced && (kind == TSR_ASPECT_NONE) == (*view.reason != 0));
+            CHECK(!view.reduced && !*view.reason);
         }
     }
-    CHECK(std::string_view(tsr_aspects[TSR_ASPECT_AUTOMATIC].name) == "Automatic (Match Display)");
+    // Another screen never changes the chosen shape.
+    for (const TsrSize display : {TsrSize{3440, 1440}, TsrSize{1920, 1200}, TsrSize{3840, 2160}, TsrSize{0, 0}}) {
+        const About about(Named(display));
+        CHECK(IsOriginal(ViewIn(On("16:9"), display)));
+    }
+    const TsrView elsewhere = ViewIn(On("21:9"), {1920, 1200});
+    CHECK(elsewhere.target == (TsrSize{2560, 1080}) && std::string_view(elsewhere.source) == "nominal");
     // Each half of the pictures has its own switch.
-    CHECK(IsOriginal(ViewIn("display_aspect = auto\ntrue_aspect_ratio = 1\n", {3440, 1440})));
-    CHECK(IsOriginal(ViewIn("display_aspect = auto\ntrue_ultrawide = 1\n", {1920, 1200})));
-    CHECK(ViewIn("display_aspect = auto\ntrue_ultrawide = 1\n", {3440, 1440}).kind == TSR_ASPECT_WIDER);
-    CHECK(ViewIn("display_aspect = auto\ntrue_aspect_ratio = 1\n", {1920, 1200}).kind == TSR_ASPECT_TALLER);
+    CHECK(IsOriginal(ViewIn("display_aspect = 21:9\ntrue_aspect_ratio = 1\n", {3440, 1440})));
+    CHECK(IsOriginal(ViewIn("display_aspect = 16:10\ntrue_ultrawide = 1\n", {1920, 1200})));
+    CHECK(ViewIn("display_aspect = 21:9\ntrue_ultrawide = 1\n", {3440, 1440}).kind == TSR_ASPECT_WIDER);
+    CHECK(ViewIn("display_aspect = 16:10\ntrue_aspect_ratio = 1\n", {1920, 1200}).kind == TSR_ASPECT_TALLER);
+    // Automatic (Match Display) is gone: a file that still names it gets the original picture.
+    CHECK(tsr_aspect_index("auto") == TSR_ASPECT_ORIGINAL);
+    for (const TsrAspect& aspect : tsr_aspects) {
+        CHECK(!Contains(aspect.key, "auto") && !Contains(aspect.name, "Automatic"));
+    }
+    const Ini legacy(On("auto"));
+    for (const TsrSize screen : kScreens) {
+        const About about(Named(screen));
+        CHECK(ChoiceIn(legacy).aspect == TSR_ASPECT_ORIGINAL && IsOriginal(ViewIn(legacy, screen)));
+    }
 }
 void Persistence() {
     const Ini ini("# mine\nkey_cross = x\n");
@@ -192,8 +215,7 @@ void SafeFallback() {
         const char* reason;
     } cases[] = {{"display_aspect = 21:9\n", {3440, 1440}, "True Ultrawide is off"},
                  {"display_aspect = 4:3\n", {1024, 768}, "True Aspect Ratio is off"},
-                 {On("auto"), {0, 0}, "size is not known"},
-                 {On("auto"), {1024, 1024}, "narrower than 5:4"},
+                 {On("5:4"), {1230, 1000}, "narrower than 5:4"},
                  {On("16:9"), {3440, 1440}, "the picture is 16:9"}};
     for (const auto& test : cases) {
         for (const TsrResolution& resolution : tsr_resolutions) {
@@ -253,12 +275,12 @@ Point Half(const Matrix& world, double distance) { return {distance / world[0], 
 
 // ------------------------------------------------------------- screens and targets ---
 
-// One screen: chosen by its shape and by Automatic, full screen and in a window, then drawn by the game's code.
+// One screen: full screen and in a window, then drawn by the game's code.
 void Screen(TsrSize screen, const char* aspect, TsrAspectKind kind, TsrSize target) {
     const struct {
         const char* key;
         TsrSize display, window;
-    } ways[] = {{"auto", screen, {}}, {aspect, screen, {}}, {aspect, {3840, 2160}, screen}, {aspect, {8192, 8192}, screen}};
+    } ways[] = {{aspect, screen, {}}, {aspect, {3840, 2160}, screen}, {aspect, {8192, 8192}, screen}};
     for (const auto& way : ways) {
         const About about(std::string(way.key) + " on " + Named(way.display));
         const TsrView view = ViewIn(On(way.key), way.display, way.window);
@@ -286,7 +308,7 @@ void Screen(TsrSize screen, const char* aspect, TsrAspectKind kind, TsrSize targ
 
 // The numbers of the issue: how much more scene there is at each side, in the screen's pixels.
 void MoreAtEachSide(TsrSize screen, TsrSize original_screen, double wanted) {
-    const TsrView view = ViewIn(On("auto"), screen);
+    const TsrView view = ViewIn(On(AspectOf(screen)), screen);
     REQUIRE(view.kind == TSR_ASPECT_WIDER);
     const double shown = CameraOf(kOriginal)[0] / CameraOf(Shape(view.target))[0] * original_screen.width;
     CHECK(Near((shown - original_screen.width) / 2, wanted, 1.5));
@@ -297,20 +319,20 @@ void MoreAtEachSide(TsrSize screen, TsrSize original_screen, double wanted) {
 void OddSizes() {
     for (const TsrSize screen : {TsrSize{2559, 1079}, {3441, 1439}, {3439, 1441}, {1919, 1199}, {1281, 959}, {1279, 1023}, {5119, 1439}}) {
         const About about(Named(screen));
-        const TsrView view = ViewIn(On("auto"), screen);
+        const TsrView view = ViewIn(On(AspectOf(screen)), screen);
         CHECK(view.kind == (Shape(screen) > kOriginal ? TSR_ASPECT_WIDER : TSR_ASPECT_TALLER));
         CHECK(view.target.width % 2 == 0 && view.target.height % 2 == 0);
         CHECK(Near(Shape(view.target) / Shape(screen), 1, 0.001));
     }
     for (const TsrSize screen : {TsrSize{1366, 768}, {854, 480}, {853, 480}, {1919, 1079}, {2559, 1439}}) {
         const About about(Named(screen));
-        CHECK(IsOriginal(ViewIn(On("auto"), screen)));
+        CHECK(tsr_aspect_kind(screen.width, screen.height) == TSR_ASPECT_NONE && IsOriginal(ViewIn(On("16:9"), screen)));
     }
 }
 void InvalidSizes() {
     for (const TsrSize screen : {TsrSize{0, 0}, {-3440, 1440}, {3440, 0}, {0, 1440}, {-1, -1}, {INT_MIN, INT_MIN}, {INT_MAX, INT_MAX}}) {
         const About about(Named(screen));
-        CHECK(IsOriginal(ViewIn(On("auto"), screen)));
+        CHECK(IsOriginal(ViewIn(On("16:9"), screen)));
         CHECK(tsr_aspect_kind(screen.width, screen.height) == (screen.width == INT_MAX ? TSR_ASPECT_TALLER : TSR_ASPECT_NONE));
         CHECK(!tsr_render_target_fits(screen.width, screen.height));
         const TsrView named = ViewIn(On("21:9"), screen, screen); // the shape's own proportions then
@@ -322,15 +344,21 @@ void InvalidSizes() {
     });
 }
 void UnlistedShape() {
+    // A screen of no listed shape keeps the chosen one.
     const struct {
+        const char* aspect;
         TsrSize display, target;
-    } cases[] = {{{3000, 2000}, {1920, 1280}}, {{2160, 1440}, {1920, 1280}}, {{2000, 1000}, {2160, 1080}},
-                 {{3840, 1100}, {3770, 1080}}, {{3200, 1000}, {3456, 1080}}, {{8000, 1000}, {3840, 1080}}};
-    for (const auto& [display, target] : cases) {
+    } cases[] = {{"16:10", {3000, 2000}, {1920, 1200}}, {"4:3", {2160, 1440}, {1920, 1440}},  {"21:9", {2000, 1000}, {2560, 1080}},
+                 {"21:9", {3840, 1100}, {2560, 1080}},  {"32:9", {3200, 1000}, {3840, 1080}}, {"32:9", {8000, 1000}, {3840, 1080}}};
+    for (const auto& [aspect, display, target] : cases) {
         const About about(Named(display));
-        CHECK(ViewIn(On("auto"), display).target == target);
+        CHECK(ViewIn(On(aspect), display).target == target);
         CHECK(IsOriginal(ViewIn(On("16:9"), display)));
-        InMainGame([&, wanted = target](WideGame& game) {
+    }
+    // The game's code takes any size, listed or not.
+    for (const TsrSize wanted : {TsrSize{1920, 1280}, {2160, 1080}, {3770, 1080}, {3456, 1080}, {3840, 1080}}) {
+        const About about(Named(wanted));
+        InMainGame([&](WideGame& game) {
             const Shot original = OriginalShot(game);
             REQUIRE(game.Install(wanted));
             CheckNothingWrong(original, game.Take(wanted));
@@ -1125,7 +1153,7 @@ void TargetSizes() {
                  {"4K", {2560, 1600}, {3584, 2240}, true},    {"4K", {1024, 768}, {3242, 2432}, true},      {"4K", {1280, 1024}, {3200, 2560}, true}};
     for (const auto& test : cases) {
         const About about(std::string(test.resolution) + " on " + Named(test.display));
-        const TsrView view = ViewIn(On("auto", "render_resolution = " + std::string(test.resolution) + "\n"), test.display);
+        const TsrView view = ViewIn(On(AspectOf(test.display), "render_resolution = " + std::string(test.resolution) + "\n"), test.display);
         CHECK(view.target == test.target && (view.reduced != 0) == test.reduced);
         CHECK((view.pro_memory != 0) == (int64_t(test.target.width) * test.target.height > 1920 * 1080));
     }
@@ -1135,7 +1163,7 @@ void ForEveryTarget(const std::function<void(const TsrView&, TsrSize display, co
     for (const TsrResolution& resolution : tsr_resolutions) {
         for (const TsrSize display : kScreens) {
             const About about(std::string(resolution.key) + " on " + Named(display));
-            run(ViewIn(On("auto", "render_resolution = " + std::string(resolution.key) + "\n"), display), display, resolution);
+            run(ViewIn(On(AspectOf(display), "render_resolution = " + std::string(resolution.key) + "\n"), display), display, resolution);
         }
     }
 }
@@ -1156,12 +1184,14 @@ void NoOverflow() {
     for (const TsrSize size : {TsrSize{INT_MAX, INT_MAX}, {INT_MAX, 2}, {2, INT_MAX}, {65536, 65536}, {46341, 46341}, {INT_MIN, 1080}}) {
         CHECK(!tsr_render_target_fits(size.width, size.height));
     }
-    for (const TsrSize display : {TsrSize{INT_MAX, 1}, {INT_MAX, 1080}, {1 << 30, 1 << 29}, {2000000000, 1200000000}, {INT_MAX, INT_MAX / 2}}) {
+    for (const TsrSize display : {TsrSize{INT_MAX, 1}, {INT_MAX, 1080}, {1 << 30, 1 << 29}, {2000000000, 1250000000}, {1920000000, 540000000}}) {
         const About about(Named(display));
-        for (const TsrResolution& resolution : tsr_resolutions) {
-            const TsrView view = ViewIn(On("auto", "render_resolution = " + std::string(resolution.key) + "\n"), display);
-            CHECK(view.target.width > 0 && view.target.height > 0 && view.target.width <= 4096 && Bytes(view.target, 4) <= kMemory);
-            CHECK(Shape(view.target) <= 32.0 / 9 * 1.002 && Shape(view.target) >= 1.25 * 0.998);
+        for (const TsrAspect& aspect : tsr_aspects) {
+            for (const TsrResolution& resolution : tsr_resolutions) {
+                const TsrView view = ViewIn(On(aspect.key, "render_resolution = " + std::string(resolution.key) + "\n"), display);
+                CHECK(view.target.width > 0 && view.target.height > 0 && view.target.width <= 4096 && Bytes(view.target, 4) <= kMemory);
+                CHECK(Shape(view.target) <= 32.0 / 9 * 1.002 && Shape(view.target) >= 1.25 * 0.998);
+            }
         }
     }
 }
@@ -1217,7 +1247,7 @@ void SavesKept() {
 
 void AllOff() {
     for (const TsrResolution& resolution : tsr_resolutions) {
-        for (const char* aspect : {"16:9", "auto", "21:9", "32:9", "16:10", "4:3", "5:4"}) { // the shape alone changes the window, not the picture
+        for (const char* aspect : {"16:9", "21:9", "32:9", "16:10", "4:3", "5:4"}) { // the shape alone changes the window, not the picture
             const About about(std::string(aspect) + " at " + resolution.key);
             const Ini ini("display_aspect = " + std::string(aspect) + "\nrender_resolution = " + resolution.key + "\n");
             for (const TsrSize screen : kScreens) {
@@ -1380,13 +1410,10 @@ void OldSettingTurnsNothingOn() {
     CHECK(ViewIn(On("21:9"), {3440, 1440}).kind == TSR_ASPECT_WIDER); // the new one does
 }
 void NotTheNominalShape() {
-    for (const char* key : {"auto", "21:9"}) {
-        const About about(key);
-        const TsrView view = ViewIn(On(key), {3440, 1440});
-        CHECK(view.shape == (TsrSize{3440, 1440}) && view.target == (TsrSize{2580, 1080}));
-        CHECK(!(view.target == (TsrSize{2560, 1080})) && !(view.target == (TsrSize{2520, 1080}))); // 64:27 and 21:9
-        CHECK(ViewIn(On(key), {3840, 1600}).target == (TsrSize{2592, 1080}) && ViewIn(On(key), {5120, 2160}).target == (TsrSize{2560, 1080}));
-    }
+    const TsrView view = ViewIn(On("21:9"), {3440, 1440});
+    CHECK(view.shape == (TsrSize{3440, 1440}) && view.target == (TsrSize{2580, 1080}));
+    CHECK(!(view.target == (TsrSize{2560, 1080})) && !(view.target == (TsrSize{2520, 1080}))); // 64:27 and 21:9
+    CHECK(ViewIn(On("21:9"), {3840, 1600}).target == (TsrSize{2592, 1080}) && ViewIn(On("21:9"), {5120, 2160}).target == (TsrSize{2560, 1080}));
     // At the nominal shape a 3440 x 1440 screen would show things wider than they are.
     const double wrong = Roundness(CameraOf(64.0 / 27), {0, 0, -2500}, 60, {3440, 1440}), right = Roundness(CameraOf(Shape({2580, 1080})), {0, 0, -2500}, 60, {3440, 1440});
     CHECK(!Near(wrong, 1, 0.005) && Near(right, 1, 0.001));
@@ -1590,7 +1617,7 @@ void ForEachRealBuild(const std::function<void(RealBuild& real)>& run) {
 void ResolutionAlone() {
     for (const TsrResolution& resolution : tsr_resolutions) {
         const std::string line = "render_resolution = " + std::string(resolution.key) + "\n";
-        for (const std::string& settings : {line, line + "display_aspect = auto\n", line + "display_aspect = 21:9\n", line + On("16:9")}) {
+        for (const std::string& settings : {line, line + "display_aspect = 32:9\n", line + "display_aspect = 21:9\n", line + On("16:9")}) {
             const About about(settings);
             const TsrView view = ViewIn(settings, {3440, 1440});
             CHECK(IsOriginal(view, {resolution.width, resolution.height}) && view.pro_memory == resolution.pro_memory);
@@ -1647,7 +1674,7 @@ void NativeWithTheTrueModes() {
     ForEachRealBuild([&](RealBuild& real) {
         const SizePlaces places = real.build.resolution_sites;
         for (const auto& [display, target, kind] : cases) {
-            Started started(real.original, real.build, On("auto"), display);
+            Started started(real.original, real.build, On(AspectOf(display)), display);
             const About about(kind == TSR_ASPECT_WIDER ? "True Ultrawide" : "True Aspect Ratio", [&, size = target] { return real.Told(started, size); });
             CHECK(started.requested == &tsr_resolutions[0] && started.view.kind == kind && started.view.target == target);
             CHECK(started.hooked && started.sized && started.error.empty() && !real.HooksUntouched(started.guest));
@@ -1835,7 +1862,7 @@ constexpr Scenario kScenarios[] = {
     {2, "settings from before", OldSettings},
     {3, "invalid settings", InvalidSettings},
     {4, "16:9 Original by default", OriginalByDefault},
-    {5, "Automatic Match Display", MatchDisplay},
+    {5, "the screen's own shape, by the chosen aspect ratio", RealShapes},
     {6, "persistence", Persistence},
     {7, "Reset to defaults", ResetToDefaults},
     {8, "start without the launcher", WithoutLauncher},

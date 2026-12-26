@@ -64,7 +64,7 @@ def open_target(target, language='english'):
 def font_letters(pages):
     """{font: the letters below U+0100 it draws}."""
     return {name: ''.join(chr(code) for code in range(0x20, 0x100) if glyphs.has(page, chr(code)))
-            for (name, _, _), page in zip(glyphs.FONTS, pages)}
+            for (name, _), page in zip(glyphs.FONTS, pages)}
 
 
 def drawn_by(fonts, punctuation, characters, settings):
@@ -102,8 +102,8 @@ def extract(args):
     if old.is_dir() and not args.replace:
         raise Failed('%s already has catalogs; --replace writes them again and loses what was not imported' % args.work)
     texts, left = game.text_tables()
-    pages = glyphs.read_pages(game.boot_image(args.image), game.key)
-    punctuation = glyphs.punctuation(game.boot_image(args.image), game.key)
+    pages = glyphs.read_pages(game.boot_image(args.image), game.key, game.language)
+    punctuation = glyphs.punctuation(game.boot_image(args.image), game.key, game.language)
     widths = dict(glyphs.widths(pages[0]), **punctuation)
     widest = widest_lines(args.target, game, texts, widths)
     if old.is_dir():
@@ -260,10 +260,11 @@ def translate_tables(game, texts, translations, settings, allow_missing, drawabl
 def add_letters(game, image, letters):
     """({font file: bytes}, [glyph records]) that give the game's fonts the letters they lack."""
     files, records = {}, []
-    for (name, path, _), page in zip(glyphs.FONTS, glyphs.read_pages(image, game.key)):
+    edition, _ = glyphs.tables(game.key, game.language)
+    for (name, path), font, page in zip(glyphs.FONTS, edition.fonts, glyphs.read_pages(image, game.key, game.language)):
         if all(glyphs.has(page, letter) for letter in letters):
             continue
-        files[path], added = glyphs.compose(game.read(path), page, letters)
+        files[path], added = glyphs.compose(game.read(path), page, letters, font.cell_height, edition.free_row)
         records += [{'font': name, 'code': ord(letter), 'record': data.hex()} for letter, data in sorted(added.items())]
     return files, records
 
@@ -287,7 +288,8 @@ def build_mod(args):
     for game in games:
         image = game.boot_image(images.get(game.key))
         texts, _ = game.text_tables()
-        drawable = drawn_by(font_letters(glyphs.read_pages(image, game.key)), glyphs.punctuation(image, game.key), shown_characters(texts), settings)
+        drawable = drawn_by(font_letters(glyphs.read_pages(image, game.key, game.language)),
+                            glyphs.punctuation(image, game.key, game.language), shown_characters(texts), settings)
         files, missing = translate_tables(game, texts, translations, settings, args.allow_missing, drawable)
         added, records = add_letters(game, image, letters)
         if glyph_records not in (None, records):
@@ -379,7 +381,7 @@ def report(args):
     for name, row in list(rows.items()) + [('total', total)]:
         print(line % (cat.stem(name), row['records'], row['texts'], row['unique'], row['words'], row['characters'], row['translated'], row['reviewed']))
     print('%d words when equal texts are counted once' % total['words_of_unique'])
-    print('%d tables the game leaves in Japanese in every language are not counted' % len(work.inventory['left_in_japanese']))
+    print('%d tables no version of the game translates are not counted' % len(work.inventory['left_in_japanese']))
     print('textures: ' + ', '.join('%s %d' % item for item in sorted(out['textures'].items())))
     letters = settings.get('letters', '')
     if letters:

@@ -29,7 +29,7 @@ CUSA19610 USA is the primary development build and has received the most gamepla
 
 ## Windows and Linux
 
-The Linux AppImage has the same applicable feature set as Windows. Both are built from the same sources, the same supported-build tables and the same game patches, and the release gate compares the two platforms' feature contracts for all nine builds before a release is prepared. The gate is headless: the Linux AppImage has been built and checked, not played through, so it stays **experimental**.
+The Linux AppImage has the same applicable feature set as Windows. Both are built from the same sources, the same supported-build tables and the same game patches, and the release gate compares the two platforms' feature contracts for all nine builds before a release is prepared. The gate is headless: the Linux AppImage has been built and checked, not played through.
 
 What differs is what only one operating system has:
 
@@ -42,7 +42,7 @@ What differs is what only one operating system has:
 
 - **Install Game**, **Install Update**, **Remove Update** and **Reinstall game**, with saves and settings kept and a failed install leaving the previous one as it was.
 - **Render resolution**: 480p, 720p, Native (1080p), 1440p, 1800p and 4K.
-- **Ultrawide and other aspect ratios (experimental)**: **True Ultrawide** shows more of the scenes at the sides on 21:9 and 32:9 displays, and **True Aspect Ratio** more above and below on 16:10, 4:3 and 5:4. Off by default; the original picture is 16:9 with black bars on other window shapes.
+- **Ultrawide and other aspect ratios**: **True Ultrawide** shows more of the scenes at the sides on 21:9 and 32:9 displays, and **True Aspect Ratio** more above and below on 16:10, 4:3 and 5:4. Off by default; the original picture is 16:9 with black bars on other window shapes.
 - **60 FPS**, VSync, Windowed and Borderless Fullscreen (F11), monitor and graphics card choice, SMAA, texture filtering, FSR 1 and RCAS.
 - **Text language** of the build's own languages, and the game's own **voice** options.
 - **Controllers**: Xbox controllers with Xbox button prompts in the menus, help screens and talk prompts; PlayStation controllers with the original prompts; keyboard.
@@ -50,7 +50,7 @@ What differs is what only one operating system has:
 - **Saves** per Title ID, so regions never mix, and the Japanese and Asian builds read a prologue demo save when one is present.
 - **Trophies** kept locally, per game.
 - **Window title** with the running build (`13 Sentinels: Aegis Rim | CUSA19610 1.02`), and optionally the render resolution and frame rate; an optional frame counter.
-- **Renderers**: Vulkan (supported), OpenGL (experimental), Direct3D 11 on Windows (experimental).
+- **Renderers**: Vulkan, OpenGL and, on Windows, Direct3D 11, all with anti-aliasing, upscaling and sharpening.
 - **Older processors**: BMI1, MOVBE and LZCNT are handled in software where the CPU lacks them.
 - **Port updates**: the launcher offers a newer release and installs it only when you choose **UPDATE NOW**.
 - **Portable**: game files, settings, saves and logs stay in folders next to the program (Windows) or the AppImage (Linux).
@@ -58,14 +58,14 @@ What differs is what only one operating system has:
 ## Install
 
 - **Windows**: extract **13SentinelsAegisRimPC-v@VERSION@-windows-x64.zip** anywhere you can write to (not Program Files) and run **13_sentinels_aegis_rim.exe**: the launcher opens. On the **Play** page click **Install game...** and select your base game .pkg, optionally **Install update...** with an update of the same region, then press **PLAY**.
-- **Linux AppImage (experimental)**: download **13SentinelsAegisRimPC-v@VERSION@-x86_64.AppImage** into a folder you can write to, run `chmod +x 13SentinelsAegisRimPC-v@VERSION@-x86_64.AppImage` and start it. `game`, `user` and `logs` are created next to the AppImage. Without FUSE the AppImage unpacks itself to a temporary folder and runs from there. See `docs/LINUX.md`.
+- **Linux AppImage**: download **13SentinelsAegisRimPC-v@VERSION@-x86_64.AppImage** into a folder you can write to, run `chmod +x 13SentinelsAegisRimPC-v@VERSION@-x86_64.AppImage` and start it. `game`, `user` and `logs` are created next to the AppImage. Without FUSE the AppImage unpacks itself to a temporary folder and runs from there. See `docs/LINUX.md`.
 
 ## Known limitations
 
 - Only USA has been played extensively; the other regions have passed focused checks only.
-- The Linux AppImage is experimental: built and headless-tested, not yet gameplay-tested.
-- OpenGL and Direct3D 11 are experimental and not verified with this game; Vulkan is the supported renderer.
-- True Ultrawide and True Aspect Ratio are experimental: checked against the code of every supported build, not yet played on such a display. Menus, videos and illustrations stay 16:9.
+- The Linux AppImage is built and headless-tested, not yet gameplay-tested.
+- The game has been played with Vulkan only; OpenGL and Direct3D 11 are not yet gameplay-tested.
+- True Ultrawide and True Aspect Ratio are checked against the code of every supported build, not yet played on such a display. Menus, videos and illustrations stay 16:9.
 - The German manual page Manual10 keeps one PlayStation L2 button.
 
 ## Reporting problems

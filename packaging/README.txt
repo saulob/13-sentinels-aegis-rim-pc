@@ -141,19 +141,20 @@ played through with it yet. Please report what looks wrong.
 - Mods stay on when the launcher is turned off.
 
 
-ULTRAWIDE AND OTHER ASPECT RATIOS (EXPERIMENTAL)
-------------------------------------------------
+ULTRAWIDE AND OTHER ASPECT RATIOS
+---------------------------------
 The game shows its original 16:9 picture until you choose otherwise.
 
 - 21:9 and 32:9 displays (2560x1080, 3440x1440, 3840x1600, 5120x2160,
   3840x1080, 5120x1440): on the Display page set "Aspect Ratio" to
-  "Automatic (Match Display)", and on the Graphics page turn on
-  "True Ultrawide". The scenes show more to the left and right.
-- 16:10, 4:3 and 5:4 displays (1920x1200, 1280x1024): the
-  same, with "True Aspect Ratio". The scenes show more above and below.
+  "21:9 Ultrawide" or "32:9 Super Ultrawide", then turn on "True Ultrawide"
+  right under it. The scenes show more to the left and right.
+- 16:10, 4:3 and 5:4 displays (1920x1200, 1280x1024): set "Aspect Ratio" to
+  "16:10", "4:3" or "5:4", then turn on "True Aspect Ratio". The scenes show
+  more above and below.
 - Start the game in Borderless Fullscreen to fill the display. The Options menu
-  in the game (F1, or L3 + R3) has the same settings; changes there apply the
-  next time the game starts.
+  in the game (F1, or L3 + R3) has the same settings on its Display page;
+  changes there apply the next time the game starts.
 
 - Aspect Ratio alone shows no more of the game: the scenes stay 16:9 with black
   bars until True Ultrawide or True Aspect Ratio is on.

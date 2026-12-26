@@ -9,7 +9,7 @@
 #                                    TSR_TEST_MOD_PACKAGE the real Russian translation, TSR_TEST_GAMES the prepared games
 #   tools/build.sh [--test-timeout SECONDS] --only-tests TEST...
 #                                    build and run just these headless tests, without the program
-#   tools/build.sh --run [args...]   start the loader that was just built (arguments after --run go to it)
+#   tools/build.sh --run [args...]   start that loader (further arguments go to it); ends with "Full log: <path>"
 #
 # Missing tools or libraries are listed; UbuntuBuild has them, and packaging/linux/ci-deps.sh prepares another Ubuntu
 # 20.04 (the release baseline).
@@ -19,6 +19,8 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 # shellcheck source=_linux_env.sh
 . "$root/tools/_linux_env.sh"
+# shellcheck source=_run_log.sh
+. "$root/tools/_run_log.sh"
 require_ub_run
 build_dir=$root/build/cmake/linux
 deps_dir=$root/build/deps/linux
@@ -58,6 +60,7 @@ linux_tests=(
     tsr-russian-translation-tests
     tsr-localization-tests
     tsr-build-parity-tests
+    tsr-feature-parity-tests
     tsr-platform-parity-tests
     tsr-launcher-tests
     tsr-install-source-tests
@@ -87,6 +90,7 @@ linux_tests=(
     tsr-opengl-perf-tests
     tsr-graphics-tests
     tsr-ultrawide-presentation-tests
+    tsr-run-log-tests
 )
 
 step() { printf '\n==> %s\n' "$*"; }
@@ -226,4 +230,6 @@ fi
 printf '\nBuilt %s\n' "$loader"
 ((run)) || exit 0
 cd -- "$(dirname -- "$loader")"
-exec "$loader" "${loader_args[@]}"
+code=0
+run_with_log "$loader" "${loader_args[@]}" || code=$?
+exit "$code"

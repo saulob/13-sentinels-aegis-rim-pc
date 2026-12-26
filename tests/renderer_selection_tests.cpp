@@ -80,12 +80,12 @@ void TestDirect3D11() {
 
 void TestDirect3D11Windows() {
     const std::string settings = ReadAll("launcher/settings.h");
-    const size_t entry = settings.find("{\"d3d11\", \"Direct3D 11 (experimental)\"}");
+    const size_t entry = settings.find("{\"d3d11\", \"Direct3D 11\"}");
     CHECK(entry != std::string::npos);
     CHECK(settings.rfind("#ifdef _WIN32", entry) != std::string::npos);
     CHECK(settings.find("#endif", entry) != std::string::npos);
     const std::string menu = ReadAll("gpu/shim/tsr_options_menu.h");
-    const size_t row = menu.find("{\"d3d11\", \"Direct3D 11 (experimental)\"}");
+    const size_t row = menu.find("{\"d3d11\", \"Direct3D 11\"}");
     CHECK(row != std::string::npos);
     CHECK(menu.rfind("#ifdef _WIN32", row) != std::string::npos);
     CHECK(menu.rfind("#ifdef _WIN32", row) > menu.rfind("#endif", row) ||
@@ -148,7 +148,7 @@ void TestLauncherAgrees() {
     }
     CHECK(settings.find("kRendererKey[] = \"renderer\"") != std::string::npos);
     CHECK(settings.find("kDefaultRenderer[] = \"vulkan\"") != std::string::npos);
-    CHECK(settings.find("\"OpenGL (experimental)\"") != std::string::npos);
+    CHECK(settings.find("\"OpenGL\"") != std::string::npos);
     CHECK(ReadAll("launcher/settings.cpp").find("{kRendererKey, kDefaultRenderer}") != std::string::npos);
 
     const std::string shim = ReadAll("gpu/shim/tsr_settings.cpp");

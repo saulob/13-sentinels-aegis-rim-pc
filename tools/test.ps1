@@ -21,18 +21,21 @@
   when everything passed on both, 1 when a test failed and 3 when a platform or a test could not run.
 
   -Group BugReportAdmin alone does the same for the bug report service, its dashboard, My Reports and tools\worker.ps1.
-  The service's own tests (Node.js) and the script's run on Windows only; the Linux half lists them as SKIPPED. Together
-  with other groups, or in a run of all of them, only its Windows half runs.
+  -Group DisplayRuntimeLogs alone does it for the Display page's aspect settings and the "Full log" line of a run.
+  -Group FeatureParity alone does it for the features of the nine supported builds, compared build by build and renderer by
+  renderer; with the real boot images (cache\test-images) they are also installed in each of them.
+  Script tests (Node.js, PowerShell) are about files both platforms share: they run once, here, in a row named Shared,
+  also with -Platform. Together with other groups, or in a run of all of them, only the Windows half of these groups runs.
 
   The terminal shows one progress area and a short result; its last line is the path of the run's validation.log, which
   holds everything (build\logs\validation\run_NNN).
 .PARAMETER Group
-  Runtime, CPU, SaveData, Packages, Launcher, Updater, Features, Audio, Video, Graphics, Imports, UbuntuBuild, TestRunner, or
-  All (the default). Several can be given.
+  Runtime, CPU, SaveData, Packages, Launcher, BugReportAdmin, Updater, Features, Audio, Video, Graphics, Imports,
+  UbuntuBuild, TestRunner, DisplayRuntimeLogs, FeatureParity, or All (the default). Several can be given.
 .PARAMETER Issue
   One or more issue numbers, instead of groups.
 .PARAMETER Platform
-  With -Issue or -Group BugReportAdmin: Windows, Linux or All (the default).
+  With -Issue, -Group BugReportAdmin, DisplayRuntimeLogs or FeatureParity: Windows, Linux or All (the default).
 .PARAMETER List
   Lists the groups and their steps and exits; with -Group or -Issue only those. Nothing is built or run.
 .PARAMETER TimeoutSeconds
@@ -45,6 +48,8 @@
   .\tools\test.ps1 -Group Runtime,Audio
   .\tools\test.ps1 -Group UbuntuBuild -List
   .\tools\test.ps1 -Group BugReportAdmin
+  .\tools\test.ps1 -Group DisplayRuntimeLogs
+  .\tools\test.ps1 -Group FeatureParity
   .\tools\test.ps1 -Issue 1
   .\tools\test.ps1 -Issue 7
   .\tools\test.ps1 -Issue 7 -Platform Linux
@@ -77,7 +82,7 @@ try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch {
 trap { [Console]::WriteLine("error: $($_.Exception.Message) ($(Split-Path "$($_.InvocationInfo.ScriptName)" -Leaf):$($_.InvocationInfo.ScriptLineNumber))"); exit 1 }
 $root = $script:RepoRoot
 $buildDir = Join-Path $root 'build\cmake\clang64'
-$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner')
+$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner', 'DisplayRuntimeLogs', 'FeatureParity')
 # powershell -File passes "-Group A,B" as one string.
 $Group = @($Group | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($name in $Group) {
@@ -88,8 +93,8 @@ $byIssue = $PSBoundParameters.ContainsKey('Issue')
 $Issue = @($Issue | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().TrimStart('#') } | Where-Object { $_ } | Select-Object -Unique)
 if ($byIssue -and -not $Issue.Count) { Stop-Tool '-Issue needs an issue number.' }
 if ($byIssue -and $PSBoundParameters.ContainsKey('Group')) { Stop-Tool '-Issue and -Group cannot be used together.' }
-$onBothPlatforms = -not $byIssue -and "$Group" -eq 'BugReportAdmin'
-if (-not $byIssue -and -not $onBothPlatforms -and $PSBoundParameters.ContainsKey('Platform')) { Stop-Tool '-Platform needs -Issue or -Group BugReportAdmin.' }
+$onBothPlatforms = -not $byIssue -and "$Group" -in 'BugReportAdmin', 'DisplayRuntimeLogs', 'FeatureParity'
+if (-not $byIssue -and -not $onBothPlatforms -and $PSBoundParameters.ContainsKey('Platform')) { Stop-Tool '-Platform needs -Issue, -Group BugReportAdmin, -Group DisplayRuntimeLogs or -Group FeatureParity.' }
 
 # Name is the short one shown while the step runs; a test program's is its target.
 function Step([string]$GroupName, [string]$Title, [string]$Target = '', [scriptblock]$Block = $null, [string]$Name = '') {
@@ -195,7 +200,7 @@ function Invoke-Script([string]$Relative) {
     $run = Invoke-Native { & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root $Relative) }
     $checks = Get-CheckCount $run.Lines
     if ($run.Code -ne 0) { return Result 'FAIL' (Get-FailureReason $run.Lines "exit code $($run.Code)") @() $checks $run.Code }
-    return Result 'PASS' '' @() $checks 0
+    return Get-PassResult @(Get-TestNotes $run.Lines) $checks
 }
 
 # These scripts print one "STATE part: text" line for each of their parts.
@@ -240,7 +245,7 @@ $steps = @(
     (Step 'Packages' 'Xbox prompt art coverage (Python, on the entries the step above exported)' -Block { Invoke-PromptArt } -Name 'prompt-art'),
     (Step 'Packages' 'release scripts (static): ZIP and executable hashes, nothing uploaded or published, quiet run with a log file' -Block { Invoke-Script 'tests\release_script_tests.ps1' } -Name 'release-scripts'),
     (Step 'Packages' 'one program (static): launcher, game process, overlay mode and update restart in 13_sentinels_aegis_rim, GUI subsystem, no launcher program built or packaged' -Block { Invoke-Script 'tests\single_executable_tests.ps1' } -Name 'single-executable'),
-    (Step 'Packages' 'release inputs:the nine real boot images found in cache\test-images, only the pinned AppImage runtime, one release command' -Block { Invoke-Script 'tests\release_inputs_tests.ps1' } -Name 'release-inputs'),
+    (Step 'Packages' 'release inputs: the nine real boot images found in cache\test-images, only the pinned AppImage runtime, one release command, cache\ never in the Linux mirror or a package' -Block { Invoke-Script 'tests\release_inputs_tests.ps1' } -Name 'release-inputs'),
     (Step 'Launcher' 'tsr.ini persistence, validation, launcher gate, keys, languages, window sizes' 'tsr-launcher-tests'),
     (Step 'Launcher' 'Install game, Reinstall game and Install update: the PKG or folder choice by mouse, keyboard and controller, cancelling, the folder chooser, layout at 100, 150 and 225% (frames never shown)' 'tsr-install-source-tests'),
     (Step 'Launcher' 'Japanese Menu Buttons: the option by mouse, keyboard and controller, saving, reset, layout at 100, 150 and 225% (frames never shown)' 'tsr-menu-buttons-ui-tests'),
@@ -271,7 +276,7 @@ $steps = @(
     (Step 'Video' 'presentation pacing' 'tsr-frame-pacing-tests'),
     (Step 'Video' 'graphics submissions: the GPU reads the submitted command words while the game rewrites them, rewind hand-back, snapshot storage reuse' 'tsr-command-snapshot-tests'),
     (Step 'Video' 'renderer selection (Vulkan default, Auto, OpenGL, Direct3D 11, requirements, launcher and Options menu)' 'tsr-renderer-selection-tests'),
-    (Step 'Video' 'OpenGL backend (detiler, emitted GLSL through glslang, no context)' 'tsr-opengl-backend-tests'),
+    (Step 'Video' 'OpenGL backend (detiler, emitted GLSL and the anti-aliasing, upscaling and sharpening shaders through glslang, no context)' 'tsr-opengl-backend-tests'),
     (Step 'Video' 'OpenGL fast paths (write watch with real faults, state tracker, stream ring, no context)' 'tsr-opengl-perf-tests'),
     (Step 'Video' 'ANGLE dependency (pin, cache, extraction, DLL staging, package checks, no network)' -Block { Invoke-Script 'tests\angle_dependency_tests.ps1' } -Name 'angle-dependency'),
     (Step 'Video' 'H.264 decoder (Videodec2)' -Block { Result 'SKIPPED' 'lives in the video core library; no headless test target yet' } -Name 'videodec2'),
@@ -297,7 +302,9 @@ $steps = @(
     (Step 'TestRunner' 'processes: silent, slow, large output on both streams, timeouts, nothing left behind' -Block { Invoke-TestRunnerPart 'streams' } -Name 'testrunner-streams'),
     (Step 'TestRunner' 'what never reaches a shared file, and the technical text that stays' -Block { Invoke-TestRunnerPart 'privacy' } -Name 'testrunner-privacy'),
     (Step 'TestRunner' 'run folders, latest, logs written while running, the last line, interruption, a log that cannot be created' -Block { Invoke-TestRunnerPart 'runs' } -Name 'testrunner-runs'),
-    (Step 'TestRunner' 'tools\test.ps1 on synthetic trees: success, failure, crash, timeout, skipped, configuration, -Verbose, -List, redirected, another folder, spaces and Unicode' -Block { Invoke-TestRunnerPart 'runner' } -Name 'testrunner-runner')
+    (Step 'TestRunner' 'tools\test.ps1 on synthetic trees: success, failure, crash, timeout, skipped, configuration, -Verbose, -List, redirected, another folder, spaces and Unicode' -Block { Invoke-TestRunnerPart 'runner' } -Name 'testrunner-runner'),
+    (Step 'DisplayRuntimeLogs' 'the "Full log" line of build.ps1 -Run and build.sh --run over a simulated loader: endings, exit codes, custom paths, other logs, the game''s exit code beside the launcher''s, counterproofs' 'tsr-run-log-tests'),
+    (Step 'FeatureParity' 'every feature in every supported build: tables, made-up images, the real boot images with all features together, menus, settings, wording, unknown executables, counterproofs' 'tsr-feature-parity-tests')
 )
 
 # The test programs that prove an issue's fix; one can belong to several issues.
@@ -316,6 +323,8 @@ $issues = @(
 
 # Run on Windows and Linux as an issue's tests are.
 $bugReportAdmin = [pscustomobject]@{ Number = 'BugReportAdmin'; Title = 'bug report service, dashboard and My Reports'; Tests = @('worker-script', 'bug-report-admin-service', 'tsr-bug-report-tests', 'tsr-bug-report-feedback-tests', 'tsr-bug-report-ui-tests') }
+$displayRuntimeLogs = [pscustomobject]@{ Number = 'DisplayRuntimeLogs'; Title = 'aspect settings on the Display page and the path of a run''s log'; Tests = @('tsr-run-log-tests', 'tsr-ultrawide-ui-tests', 'tsr-ultrawide-tests', 'tsr-graphics-tests', 'release-scripts') }
+$featureParity = [pscustomobject]@{ Number = 'FeatureParity'; Title = 'the same features in the nine supported builds and in every renderer'; Tests = @('tsr-feature-parity-tests', 'tsr-build-parity-tests', 'tsr-platform-parity-tests', 'tsr-renderer-selection-tests', 'tsr-opengl-backend-tests', 'tsr-ultrawide-ui-tests', 'tsr-cheats-ui-tests', 'tsr-localization-tests', 'release-inputs') }
 
 function Build-TestTargets([string[]]$Names) {
     Send-Stage 'Windows' 'Compiling'
@@ -345,14 +354,20 @@ function Invoke-TestExe([string]$Target, [hashtable]$Built) {
 
 if ($byIssue -or $onBothPlatforms) {
     . (Join-Path $PSScriptRoot '_issue_tests.ps1')
-    $chosen = @(if ($byIssue) { Select-Issues $issues $Issue } else { $bugReportAdmin })
+    $chosen = @(if ($byIssue) { Select-Issues $issues $Issue } elseif ("$Group" -eq 'BugReportAdmin') { $bugReportAdmin } elseif ("$Group" -eq 'FeatureParity') { $featureParity } else { $displayRuntimeLogs })
     $plan = @(Get-IssuePlan $chosen $steps @(if ($Platform -eq 'All') { 'Windows', 'Linux' } else { $Platform }))
     if ($List) { Show-IssuePlan $chosen $plan; exit 0 }
     exit (Invoke-IssueTests $plan $TimeoutSeconds)
 }
 
 $wanted = @(if ($Group -contains 'All') { $groupOrder } else { $groupOrder | Where-Object { $Group -contains $_ } })
-$steps = @($steps | Where-Object { $wanted -contains $_.Group })
+# These two also name steps of other groups; beside other groups they are listed under the first that names them.
+$known = $steps
+$steps = @($known | Where-Object { $wanted -contains $_.Group })
+foreach ($wide in $displayRuntimeLogs, $featureParity | Where-Object { $wanted -contains $_.Number }) {
+    $steps += @($known | Where-Object { $wide.Tests -contains $_.Name -and @($steps | ForEach-Object { $_.Name }) -notcontains $_.Name } |
+        ForEach-Object { Step $wide.Number $_.Title $_.Target $_.Block $_.Name })
+}
 $targets = @($steps | Where-Object { $_.Target } | ForEach-Object { $_.Target } | Select-Object -Unique)
 
 if ($List) {

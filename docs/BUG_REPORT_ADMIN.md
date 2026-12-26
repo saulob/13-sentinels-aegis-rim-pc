@@ -101,8 +101,8 @@ runs:
 ## Tests
 
 `.\tools\test.ps1 -Group BugReportAdmin` runs on Windows and in UbuntuBuild; `-Platform Windows` or `-Platform Linux` runs
-one half. The tests of the service, the dashboard (Node.js 22 or newer) and `tools\worker.ps1` run on Windows and are
-listed as SKIPPED on Linux. No test opens a window, runs Wrangler or reaches the production service.
+one half. The tests of the service, the dashboard (Node.js 22 or newer) and `tools\worker.ps1` are the same for both and run
+once, on Windows, listed as Shared. No test opens a window, runs Wrangler or reaches the production service.
 
 | Tests | Cover |
 |---|---|

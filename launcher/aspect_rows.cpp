@@ -11,51 +11,36 @@
 namespace tsr {
 namespace {
 
-constexpr char kAspectHelp[] =
-    "The shape of the game window, and the one True Ultrawide and True Aspect Ratio on the Graphics page show the game in. "
-    "Automatic uses the display's own, such as 3440 x 1440. Applies the next time the game starts.";
+constexpr char kAspectHelp[] = "Sets the game's target rendering format and the Window size choices.";
 constexpr char kWindowSizeHelp[] =
     "The game window's size in pixels in Windowed mode. The picture keeps its shape: other window shapes get black bars.";
 constexpr char kTrueUltrawideHelp[] =
-    "Experimental. On a wide Aspect Ratio, shows more of the scenes to the left and right. Characters, menus and text keep "
-    "their size and shape. Menus, videos and illustrations stay 16:9 in the middle. Applies the next time the game starts.";
+    "Expands the horizontal view while preserving the original proportions. Available with 21:9 and 32:9.";
 constexpr char kTrueAspectRatioHelp[] =
-    "Experimental. On 16:10, 4:3 and 5:4, shows more of the scenes above and below instead of black bars. Menus, videos and "
-    "illustrations stay 16:9 in the middle. Applies the next time the game starts.";
+    "Expands the vertical view while preserving the original proportions. Available with 16:10, 4:3 and 5:4.";
 
 int SavedAspect(const trg::SettingsStore& settings) {
     return tsr_aspect_index(settings.Get(kDisplayAspectKey, kOriginalAspect).c_str());
 }
 
-void SetWindowSize(trg::SettingsStore& settings, WindowSize size) {
-    settings.SetInt(kWindowWidthKey, size.width);
-    settings.SetInt(kWindowHeightKey, size.height);
-}
-
-} // namespace
-
 void MatchWindowSize(trg::SettingsStore& settings, const Display* display) {
     const WindowSize current = SavedWindowSize(settings);
     const WindowSize matching = WindowSizeFor(SavedAspect(settings), display, current);
     if (matching != current) {
-        SetWindowSize(settings, matching);
+        settings.SetInt(kWindowWidthKey, matching.width);
+        settings.SetInt(kWindowHeightKey, matching.height);
     }
 }
 
+} // namespace
+
 void AspectRatioRow(trg::Ui& ui, const Display* display) {
-    trg::SettingsStore& settings = ui.settings();
     std::vector<trg::Option> options;
     for (const TsrAspect& aspect : tsr_aspects) {
         options.push_back({aspect.key, aspect.name});
     }
     if (ui.Combo("Aspect Ratio", kAspectHelp, kDisplayAspectKey, kOriginalAspect, options)) {
-        MatchWindowSize(settings, display);
-    }
-    const TsrAspectKind kind = PictureKind(settings, display);
-    if (kind == TSR_ASPECT_WIDER && !settings.GetBool(kTrueUltrawideKey, false)) {
-        ui.Help("The scenes stay 16:9, with black bars, until True Ultrawide is on (Graphics page).");
-    } else if (kind == TSR_ASPECT_TALLER && !settings.GetBool(kTrueAspectRatioKey, false)) {
-        ui.Help("The scenes stay 16:9, with black bars, until True Aspect Ratio is on (Graphics page).");
+        MatchWindowSize(ui.settings(), display);
     }
 }
 
@@ -66,32 +51,34 @@ void WindowSizeRow(trg::Ui& ui, const Display* display) {
     if (!ImGui::BeginCombo("##window_size", WindowSizeLabel(current).c_str())) {
         return;
     }
-    for (const WindowSize size : WindowSizes(SavedAspect(settings), display)) {
+    for (const WindowSize size : WindowSizes(SavedAspect(settings))) {
         const bool selected = size == current;
         if (!selected && display && !WindowSizeFits(size, *display)) {
             continue;
         }
         if (ImGui::Selectable(WindowSizeLabel(size).c_str(), selected) && !selected) {
-            SetWindowSize(settings, size);
+            settings.SetInt(kWindowWidthKey, size.width);
+            settings.SetInt(kWindowHeightKey, size.height);
         }
     }
     ImGui::EndCombo();
 }
 
-void TrueViewRows(trg::Ui& ui, const Display* display, bool supported) {
-    if (!supported) {
-        return;
+void TrueViewRow(trg::Ui& ui) {
+    trg::SettingsStore& settings = ui.settings();
+    const TsrAspect& aspect = tsr_aspects[SavedAspect(settings)];
+    const TsrAspectKind kind = tsr_aspect_kind(aspect.width, aspect.height);
+    const bool taller = kind == TSR_ASPECT_TALLER;
+    const char* const key = taller ? kTrueAspectRatioKey : kTrueUltrawideKey;
+    const bool offered = kind != TSR_ASPECT_NONE;
+    ui.Row(taller ? "True Aspect Ratio" : "True Ultrawide", taller ? kTrueAspectRatioHelp : kTrueUltrawideHelp);
+    ImGui::BeginDisabled(!offered);
+    // A choice the shape has no use for stays saved and shows as Off.
+    const bool on = offered && settings.GetBool(key, false);
+    if (const int picked = ui.Segmented(key, {"Off", "On"}, on); picked >= 0) {
+        settings.SetBool(key, picked == 1);
     }
-    const TsrAspectKind kind = PictureKind(ui.settings(), display);
-    ImGui::BeginDisabled(kind != TSR_ASPECT_WIDER);
-    ui.Toggle("True Ultrawide", kTrueUltrawideHelp, kTrueUltrawideKey, false, "Off", "On");
     ImGui::EndDisabled();
-    ImGui::BeginDisabled(kind != TSR_ASPECT_TALLER);
-    ui.Toggle("True Aspect Ratio", kTrueAspectRatioHelp, kTrueAspectRatioKey, false, "Off", "On");
-    ImGui::EndDisabled();
-    if (kind == TSR_ASPECT_NONE) {
-        ui.Help("Both need an Aspect Ratio other than 16:9 (Display page).");
-    }
 }
 
 } // namespace tsr

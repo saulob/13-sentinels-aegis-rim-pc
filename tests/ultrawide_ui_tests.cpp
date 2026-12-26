@@ -1,6 +1,6 @@
-// Issue 1: Aspect Ratio, True Ultrawide and True Aspect Ratio in the launcher's Display and Graphics pages and in the
-// in-game Options menu, both the real code, used with a simulated mouse, keyboard and controller. The frames are never
-// shown, and the rest of the two launcher pages is not here.
+// Issue 1: Aspect Ratio and the one True Ultrawide / True Aspect Ratio row under it, on the launcher's Display page and
+// in the in-game Options menu, both the real code, used with a simulated mouse, keyboard and controller. The frames are
+// never shown, and the rest of the launcher page is not here.
 #include "announced.h"
 
 #include <cmath>
@@ -13,6 +13,7 @@
 
 #include "aspect_rows.h"
 #include "drawn_text.h"
+#include "game_profile.h"
 #include "headless_ui.h"
 #include "options.h"
 #include "settings.h"
@@ -23,6 +24,7 @@
 #include "tsr_options_menu.h"
 #include "tsr_options_ui.h"
 #include "tsr_settings.h"
+#include "wide_view.h"
 
 using namespace fixture;
 using namespace tsr;
@@ -30,8 +32,10 @@ using namespace tsr;
 namespace {
 
 enum class Input { kMouse, kKeyboard, kController };
+// A fault put into the page of the test, for the checks to find.
+enum class Defect { kNone, kAutomaticOffered, kTrueRowAbove, kEnabledAtOriginal, kShapeFollowsDisplay, kTurnsItselfOn, kWindowDeformed };
 constexpr ImVec2 kWindowSizes[] = {{1280, 720}, {900, 560}, {853, 440}};
-constexpr const char* kHelpOfPages = "Menus, videos and illustrations stay 16:9 in the middle.";
+constexpr const char* kAspectHelp = "Sets the game's target rendering format and the Window size choices.";
 
 std::string Named(ImVec2 size) { return std::to_string(int(size.x)) + "x" + std::to_string(int(size.y)); }
 
@@ -57,18 +61,17 @@ template <typename Frame> void DrawReadable(Frame&& frame) {
 
 // ------------------------------------------------------------------ the launcher ---
 
-enum class Rows { kDisplay, kGraphics };
-
 class Launcher {
 public:
-    Launcher(const fs::path& ini, Rows rows, std::optional<Display> screen, float scale = 1.0f, ImVec2 size = {1280, 720}, bool supported = true)
-        : settings(ini), rows_(rows), screen_(std::move(screen)), supported_(supported), scale_(scale), ui_(size, scale) {
+    Launcher(const fs::path& ini, std::optional<Display> screen, float scale = 1.0f, ImVec2 size = {1280, 720},
+             Defect defect = Defect::kNone)
+        : settings(ini), screen_(std::move(screen)), defect_(defect), scale_(scale), ui_(size, scale) {
         trg::LauncherConfig config;
         config.settings = &settings;
         config.theme = trg::Theme::Midnight();
         config.fonts = trg::LoadSystemFonts(trg::layout::kTextBody);
         trg::Page page;
-        page.name = PageName(rows == Rows::kDisplay ? PageId::kDisplay : PageId::kGraphics);
+        page.name = PageName(PageId::kDisplay);
         page.blurb = "";
         page.draw = [this](trg::Ui& ui) { DrawPage(ui); };
         config.pages.push_back(std::move(page));
@@ -100,11 +103,16 @@ public:
         const int index = on;
         return ImHashStr(on ? "On" : "Off", 0, ImHashData(&index, sizeof(index), ImHashStr(key, 0, Table())));
     }
+    // In the order of the page.
     std::vector<ImGuiID> Controls() const {
-        if (rows_ == Rows::kDisplay) {
-            return {Aspect(), Size()};
-        }
-        return {Toggle(kTrueUltrawideKey, true), Toggle(kTrueAspectRatioKey, true)};
+        const bool taller = TsrOptions::TallerAspect(settings.Get(kDisplayAspectKey, kOriginalAspect));
+        return {Size(), Aspect(), Toggle(taller ? kTrueAspectRatioKey : kTrueUltrawideKey, true)};
+    }
+    // How far down the page the control is.
+    float Height(ImGuiID id) {
+        const std::optional<ImVec2> at = Locate(id);
+        REQUIRE(at.has_value());
+        return at->y + page_->Scroll.y;
     }
 
     // Where the mouse meets the control, after scrolling there.
@@ -221,7 +229,7 @@ public:
 
 private:
     std::string State() const {
-        std::string text = std::string("the ") + (rows_ == Rows::kDisplay ? "Display" : "Graphics") + " page";
+        std::string text = "the Display page";
         for (const char* key : {kDisplayAspectKey, kTrueUltrawideKey, kTrueAspectRatioKey, kWindowWidthKey}) {
             text += std::string(", ") + key + " " + settings.Get(key);
         }
@@ -265,20 +273,43 @@ private:
             focus_ = false;
         }
         const Display* const display = screen_ ? &*screen_ : nullptr;
-        if (rows_ == Rows::kDisplay) {
-            ui.Choice("Display mode", "", kDisplayModeKey, "windowed", {{"windowed", "Windowed"}, {"borderless", "Borderless Fullscreen"}}, 2);
-            AspectRatioRow(ui, display);
-            WindowSizeRow(ui, display);
+        ui.Choice("Display mode", "", kDisplayModeKey, "windowed", {{"windowed", "Windowed"}, {"borderless", "Borderless Fullscreen"}}, 2);
+        WindowSizeRow(ui, display);
+        ui.Row("Monitor", ""); // the launcher's own list is not here
+        ImGui::TextUnformatted("Display 1");
+        Inject(ui);
+        if (defect_ == Defect::kTrueRowAbove) {
+            TrueViewRow(ui);
+        }
+        if (defect_ == Defect::kAutomaticOffered) {
+            std::vector<trg::Option> options{{"auto", "Automatic (Match Display)"}};
+            for (const TsrAspect& aspect : tsr_aspects) {
+                options.push_back({aspect.key, aspect.name});
+            }
+            ui.Combo("Aspect Ratio", "", kDisplayAspectKey, kOriginalAspect, options);
         } else {
-            ui.Combo("Render resolution", "", kRenderResolutionKey, kNativeResolution, {{kNativeResolution, "Native"}, {"1440p", "1440p"}});
-            TrueViewRows(ui, display, supported_);
+            AspectRatioRow(ui, display);
+        }
+        if (defect_ == Defect::kEnabledAtOriginal) {
+            ui.Toggle("True Ultrawide", "", kTrueUltrawideKey, false, "Off", "On");
+        } else if (defect_ != Defect::kTrueRowAbove) {
+            TrueViewRow(ui);
         }
         ui.EndRows();
     }
+    // The faults that change a setting nobody touched.
+    void Inject(trg::Ui& ui) {
+        if (defect_ == Defect::kShapeFollowsDisplay) {
+            ui.settings().Set(kDisplayAspectKey, "21:9");
+        } else if (defect_ == Defect::kTurnsItselfOn) {
+            ui.settings().SetBool(kTrueUltrawideKey, true);
+        } else if (defect_ == Defect::kWindowDeformed && screen_) {
+            ui.settings().SetInt(kWindowWidthKey, 1080 * screen_->bounds.w / screen_->bounds.h);
+        }
+    }
 
-    Rows rows_;
     std::optional<Display> screen_;
-    bool supported_;
+    Defect defect_;
     float scale_;
     HeadlessUi ui_;
     std::unique_ptr<trg::Launcher> launcher_;
@@ -305,58 +336,159 @@ bool operator==(const TsrViewChoice& a, const TsrViewChoice& b) {
     return a.aspect == b.aspect && a.true_ultrawide == b.true_ultrawide && a.true_aspect_ratio == b.true_aspect_ratio;
 }
 
+// launcher.cpp: the rows of PageDisplay in their order.
+bool DisplayRowsInOrder(const std::string& launcher) {
+    const size_t display = launcher.find("void PageDisplay("), graphics = launcher.find("void PageGraphics(");
+    size_t at = display;
+    for (const char* row : {"\"Display mode\"", "WindowSizeRow(ui, SelectedDisplay());", "ui.Row(\"Monitor\"", "AspectRatioRow(ui, SelectedDisplay());",
+                            "TrueViewRow(ui);", "\"Renderer\"", "\"Graphics card\"", "\"VSync\""}) {
+        at = launcher.find(row, at);
+        if (at == std::string::npos || at >= graphics) {
+            return false;
+        }
+    }
+    return true;
+}
+bool GraphicsPageWithout(const std::string& launcher) {
+    const size_t graphics = launcher.find("void PageGraphics("), gameplay = launcher.find("void PageGameplay(");
+    if (graphics >= gameplay || gameplay == std::string::npos) {
+        return false;
+    }
+    const std::string page = launcher.substr(graphics, gameplay - graphics);
+    for (const char* moved : {"TrueView", "True Ultrawide", "True Aspect", "kTrueUltrawideKey", "kTrueAspectRatioKey", "AspectRatioRow"}) {
+        if (page.find(moved) != std::string::npos) {
+            return false;
+        }
+    }
+    return true;
+}
+bool MonitorLeavesTheShape(const std::string& launcher) { return launcher.find("MatchWindowSize") == std::string::npos; }
+std::string LauncherSource() { return Read(PathFromUtf8(TSR_SOURCE_DIR) / "launcher" / "launcher.cpp"); } // the page itself needs the launcher's window
+
+// What an untouched 16:9 page has to show on a 3440 x 1440 display, one flag for each fault it could have.
+struct Found {
+    bool no_automatic, ordered, locked, shape_kept, off, window_kept;
+};
+Found Examine(Defect defect) {
+    const Session session;
+    Launcher page(session.ini, Screen(3440, 1440), 1.0f, {1280, 720}, defect);
+    Found found{};
+    found.shape_kept = page.settings.Get(kDisplayAspectKey, kOriginalAspect) == kOriginalAspect;
+    found.off = !page.settings.GetBool(kTrueUltrawideKey, false) && !page.settings.GetBool(kTrueAspectRatioKey, false);
+    found.window_kept = page.Window() == (WindowSize{1920, 1080});
+    // The rest is told apart only while the chosen shape is the file's.
+    if (found.shape_kept) {
+        const ImGuiID view = page.Toggle(kTrueUltrawideKey, true);
+        found.ordered = page.Height(page.Size()) < page.Height(page.Aspect()) && page.Height(page.Aspect()) < page.Height(view);
+        found.locked = page.Disabled(view);
+        found.no_automatic = !Tells(page.Offered(page.Aspect(), "16:9 Original"), "Automatic");
+    }
+    return found;
+}
+void Counterproofs() {
+    const Found right = Examine(Defect::kNone);
+    CHECK(right.no_automatic && right.ordered && right.locked && right.shape_kept && right.off && right.window_kept);
+    CHECK(!Examine(Defect::kAutomaticOffered).no_automatic);
+    CHECK(!Examine(Defect::kTrueRowAbove).ordered);
+    CHECK(!Examine(Defect::kEnabledAtOriginal).locked);
+    CHECK(!Examine(Defect::kShapeFollowsDisplay).shape_kept);
+    CHECK(!Examine(Defect::kTurnsItselfOn).off);
+    CHECK(!Examine(Defect::kWindowDeformed).window_kept);
+
+    const std::string launcher = LauncherSource();
+    CHECK(DisplayRowsInOrder(launcher) && GraphicsPageWithout(launcher) && MonitorLeavesTheShape(launcher));
+    const auto changed = [&](std::string_view find, std::string_view replace) {
+        std::string copy = launcher;
+        const size_t at = copy.find(find);
+        REQUIRE(at != std::string::npos);
+        copy.replace(at, find.size(), replace);
+        return copy;
+    };
+    CHECK(!DisplayRowsInOrder(changed("TrueViewRow(ui);", "")));
+    std::string above = changed("AspectRatioRow(ui, SelectedDisplay());", "");
+    above.insert(above.find("ui.Row(\"Monitor\""), "AspectRatioRow(ui, SelectedDisplay());\n        ");
+    CHECK(!DisplayRowsInOrder(above));
+    CHECK(!GraphicsPageWithout(changed("ui.Toggle(\"Anti-aliasing\"", "TrueViewRow(ui);\n        ui.Toggle(\"Anti-aliasing\"")));
+    CHECK(!MonitorLeavesTheShape(changed("settings_.SetInt(kMonitorKey, i);", "settings_.SetInt(kMonitorKey, i);\n MatchWindowSize(settings_, nullptr);")));
+}
 void DisplayPage() {
     const Session session;
-    Launcher page(session.ini, Rows::kDisplay, Screen(3440, 1440));
+    Launcher page(session.ini, Screen(3440, 1440));
     CHECK(page.Shows("Aspect Ratio") && page.Shows("16:9 Original") && page.Shows("Window size") && page.Shows(WindowSizeLabel({1920, 1080})));
-    CHECK(page.Shows("Automatic uses the display's own, such as 3440 x 1440. Applies the next time the game starts."));
-    CHECK(!page.Shows("The scenes stay 16:9"));
-    page.Pick(page.Aspect(), "Automatic (Match Display)", Input::kMouse);
-    CHECK(page.Shows("The scenes stay 16:9, with black bars, until True Ultrawide is on (Graphics page)."));
-    page.Pick(page.Aspect(), "5:4", Input::kMouse);
-    CHECK(page.Shows("The scenes stay 16:9, with black bars, until True Aspect Ratio is on (Graphics page)."));
-    page.settings.SetBool(kTrueAspectRatioKey, true);
-    CHECK(!page.Shows("The scenes stay 16:9"));
-    const std::string launcher = Read(PathFromUtf8(TSR_SOURCE_DIR) / "launcher" / "launcher.cpp"); // the page itself needs the launcher's window
-    for (const char* row : {"AspectRatioRow(ui, SelectedDisplay());", "WindowSizeRow(ui, SelectedDisplay());", "TrueViewRows(ui, SelectedDisplay(), custom);"}) {
-        CHECK(launcher.find(row) != std::string::npos);
-    }
+    CHECK(page.Shows(kAspectHelp) && page.Shows("Available with 21:9 and 32:9."));
+    CHECK(page.Shows("True Ultrawide") && !page.Shows("True Aspect Ratio"));
+    CHECK(!page.Shows("Automatic") && !page.Shows("Graphics page") && !page.Shows("The scenes stay 16:9"));
+    const float size = page.Height(page.Size()), aspect = page.Height(page.Aspect()), view = page.Height(page.Toggle(kTrueUltrawideKey, true));
+    CHECK(size < aspect && aspect < view);
+    page.Pick(page.Aspect(), "5:4", Input::kMouse); // the same row, at once
+    CHECK(page.Shows("True Aspect Ratio") && !page.Shows("True Ultrawide"));
+    CHECK(!page.Locate(page.Toggle(kTrueUltrawideKey, true)));
+    CHECK(page.Height(page.Toggle(kTrueAspectRatioKey, true)) > page.Height(page.Aspect()));
+
+    const std::string launcher = LauncherSource();
+    CHECK(DisplayRowsInOrder(launcher) && GraphicsPageWithout(launcher));
+    CHECK(MonitorLeavesTheShape(launcher)); // another monitor chooses no shape or size
 }
-void GraphicsPage() {
+void TrueControl() {
     const struct {
         const char* aspect;
-        bool wide, tall;
-    } cases[] = {{"16:9", false, false}, {"21:9", true, false}, {"32:9", true, false}, {"16:10", false, true}, {"4:3", false, true}, {"5:4", false, true}, {"auto", true, false}};
-    for (const auto& [aspect, wide, tall] : cases) {
+        bool offered;
+    } cases[] = {{"16:9", false}, {"21:9", true}, {"32:9", true}, {"16:10", true}, {"4:3", true}, {"5:4", true}};
+    for (const auto& [aspect, offered] : cases) {
         const About about(aspect);
         const Session session(aspect);
-        Launcher page(session.ini, Rows::kGraphics, Screen(3440, 1440));
-        CHECK(page.Shows("True Ultrawide") && page.Shows("True Aspect Ratio") && page.Shows(kHelpOfPages) && page.Shows("Experimental."));
-        CHECK(page.Enabled(page.Toggle(kTrueUltrawideKey, true)) == wide && page.Disabled(page.Toggle(kTrueUltrawideKey, true)) == !wide);
-        CHECK(page.Enabled(page.Toggle(kTrueAspectRatioKey, true)) == tall && page.Disabled(page.Toggle(kTrueAspectRatioKey, true)) == !tall);
-        CHECK(page.Shows("Both need an Aspect Ratio other than 16:9 (Display page).") == (!wide && !tall));
-        page.Press(page.Toggle(kTrueUltrawideKey, true), Input::kMouse);
-        page.Press(page.Toggle(kTrueAspectRatioKey, true), Input::kMouse);
-        CHECK(page.settings.GetBool(kTrueUltrawideKey, false) == wide && page.settings.GetBool(kTrueAspectRatioKey, false) == tall);
+        Launcher page(session.ini, Screen(3440, 1440));
+        const bool taller = TsrOptions::TallerAspect(aspect);
+        const char* const key = taller ? kTrueAspectRatioKey : kTrueUltrawideKey;
+        const char* const other = taller ? kTrueUltrawideKey : kTrueAspectRatioKey;
+        CHECK(page.Shows(taller ? "True Aspect Ratio" : "True Ultrawide") && !page.Shows(taller ? "True Ultrawide" : "True Aspect Ratio"));
+        CHECK(!page.Locate(page.Toggle(other, true)));
+        CHECK(page.Enabled(page.Toggle(key, true)) == offered && page.Disabled(page.Toggle(key, true)) == !offered);
+        page.Press(page.Toggle(key, true), Input::kMouse);
+        CHECK(page.settings.GetBool(key, false) == offered && !page.settings.GetBool(other, false));
     }
-    const Session session("21:9"); // a version without it: nothing to choose
-    Launcher page(session.ini, Rows::kGraphics, Screen(3440, 1440), 1.0f, {1280, 720}, false);
-    CHECK(!page.Shows("True Ultrawide") && !page.Shows("True Aspect Ratio") && !page.Locate(page.Toggle(kTrueUltrawideKey, true)));
+    // Each preference outlives the shapes that cannot use it, and applies to none of them.
+    const Session both("21:9", true, true);
+    {
+        Launcher page(both.ini, Screen(3440, 1440));
+        for (const char* label : {"16:9 Original", "5:4", "32:9 Super Ultrawide", "16:9 Original"}) {
+            page.Pick(page.Aspect(), label, Input::kMouse);
+            CHECK(page.settings.GetBool(kTrueUltrawideKey, false) && page.settings.GetBool(kTrueAspectRatioKey, false));
+        }
+        CHECK(page.Disabled(page.Toggle(kTrueUltrawideKey, true)));
+        page.Save();
+    }
+    const TsrViewChoice saved = both.Choice();
+    CHECK(tsr_view_select(&saved, &tsr_resolutions[tsr_resolution_index("native")], {3440, 1440}, {}).kind == TSR_ASPECT_NONE);
+
+    // Every supported build has the code both need, so the shape alone decides.
+    REQUIRE(SupportedBuilds().size() == 9);
+    for (const GameBuild& build : SupportedBuilds()) {
+        const About about(std::string(build.title_id) + " " + build.version);
+        CHECK(wide_view_known(CodeBuildKey(build).c_str()) && !RestrictedToNativeResolution(&build));
+    }
 }
-const std::pair<const char*, const char*> kAspects[] = {{"auto", "Automatic (Match Display)"}, {"16:9", "16:9 Original"}, {"16:10", "16:10"}, {"21:9", "21:9 Ultrawide"},
-                                                        {"32:9", "32:9 Super Ultrawide"},      {"4:3", "4:3"},            {"5:4", "5:4"}};
+const std::pair<const char*, const char*> kAspects[] = {{"16:9", "16:9 Original"}, {"16:10", "16:10"}, {"21:9", "21:9 Ultrawide"},
+                                                        {"32:9", "32:9 Super Ultrawide"}, {"4:3", "4:3"}, {"5:4", "5:4"}};
 void AspectOptions() {
     const TempFolder temp;
-    Launcher page(temp.path() / "tsr.ini", Rows::kDisplay, Screen(1920, 1080));
+    Launcher page(temp.path() / "tsr.ini", Screen(1920, 1080));
     const std::string offered = page.Offered(page.Aspect(), "16:9 Original"); // without a file: the original
     CHECK(page.settings.Get(kDisplayAspectKey, kOriginalAspect) == kOriginalAspect);
+    CHECK(!page.settings.GetBool(kTrueUltrawideKey, false) && !page.settings.GetBool(kTrueAspectRatioKey, false));
+    CHECK(!Tells(offered, "Automatic") && !Tells(offered, "Match Display"));
     CHECK(TsrOptions::SettingOf(TsrOptions::Id::AspectRatio).choices.size() == std::size(kAspects));
+    CHECK(TSR_ASPECT_COUNT == std::size(kAspects) && TsrOptions::ChoiceIndex(TsrOptions::SettingOf(TsrOptions::Id::AspectRatio), "auto") < 0);
+    CHECK(tsr_aspect_index("auto") == TSR_ASPECT_ORIGINAL);
     for (const auto& [key, label] : kAspects) {
         const About about(label);
         CHECK(Tells(offered, label));
         const int choice = TsrOptions::ChoiceIndex(TsrOptions::SettingOf(TsrOptions::Id::AspectRatio), key); // the same in the game
         REQUIRE(choice >= 0);
         CHECK(TsrOptions::SettingOf(TsrOptions::Id::AspectRatio).choices[size_t(choice)].label == label);
+        const TsrAspect& aspect = tsr_aspects[tsr_aspect_index(key)];
+        const TsrAspectKind kind = tsr_aspect_kind(aspect.width, aspect.height);
+        CHECK(TsrOptions::WiderAspect(key) == (kind == TSR_ASPECT_WIDER) && TsrOptions::TallerAspect(key) == (kind == TSR_ASPECT_TALLER));
     }
 }
 void Resolutions() {
@@ -368,7 +500,6 @@ void Resolutions() {
         Sizes offered, hidden;
     } cases[] = {
         {Screen(3440, 1440), "16:9", "16:9 Original", {1920, 1080}, {{1280, 720}, {1600, 900}, {1920, 1080}}, {{2560, 1440}, {3840, 2160}, {2560, 1080}}},
-        {Screen(3440, 1440), "auto", "Automatic (Match Display)", {2580, 1080}, {{1720, 720}, {2150, 900}, {2580, 1080}}, {{3440, 1440}, {1920, 1080}}},
         {Screen(3440, 1440), "21:9", "21:9 Ultrawide", {2560, 1080}, {{2560, 1080}}, {{3440, 1440}, {3840, 1600}, {1920, 1080}}},
         {Screen(3840, 2160), "21:9", "21:9 Ultrawide", {2560, 1080}, {{2560, 1080}, {3440, 1440}, {3840, 1600}}, {{5120, 2160}, {1920, 1080}}},
         {Screen(5120, 1440), "32:9", "32:9 Super Ultrawide", {3840, 1080}, {{3840, 1080}}, {{5120, 1440}, {7680, 2160}}},
@@ -380,7 +511,7 @@ void Resolutions() {
     for (const auto& [screen, aspect, label, chosen, offered, hidden] : cases) {
         const About about(std::string(label) + " on " + WindowSizeLabel({screen.bounds.w, screen.bounds.h}));
         const Session session(std::string_view(aspect) == "16:9" ? "5:4" : "16:9");
-        Launcher page(session.ini, Rows::kDisplay, screen);
+        Launcher page(session.ini, screen);
         page.Pick(page.Aspect(), label, Input::kMouse);
         CHECK(page.Window() == chosen);
         const std::string list = page.Offered(page.Size(), WindowSizeLabel(page.Window()));
@@ -392,10 +523,10 @@ void Resolutions() {
         }
     }
     const Session session; // a display that is not there: nothing to go by
-    Launcher page(session.ini, Rows::kDisplay, std::nullopt);
-    page.Pick(page.Aspect(), "Automatic (Match Display)", Input::kMouse);
-    CHECK(page.Window() == (WindowSize{1920, 1080}));
-    CHECK(Tells(page.Offered(page.Size(), WindowSizeLabel({1920, 1080})), WindowSizeLabel({3840, 2160})));
+    Launcher page(session.ini, std::nullopt);
+    page.Pick(page.Aspect(), "21:9 Ultrawide", Input::kMouse);
+    CHECK(page.Window() == (WindowSize{2560, 1080}));
+    CHECK(Tells(page.Offered(page.Size(), WindowSizeLabel({2560, 1080})), WindowSizeLabel({5120, 2160})));
 }
 
 // ---------------------------------------------------------------------- the game ---
@@ -477,6 +608,18 @@ public:
         }
     }
     bool OnRow(Id id) { return Shows(TsrOptions::SettingOf(id).help); }
+    // Whether the Display page has the row, walking down it.
+    bool HasRow(Id id) {
+        ToPage(TsrOptions::Page::Display);
+        bool found = false;
+        for (size_t i = 0; i < std::size(TsrOptions::kSettings) && !found; ++i) {
+            found = OnRow(id);
+            if (!found) {
+                Press(SDLK_DOWN);
+            }
+        }
+        return found;
+    }
     // The next choice of a setting, chosen as a player does.
     void Next(Id id, Input input) {
         ToPage(TsrOptions::SettingOf(id).page, input);
@@ -568,36 +711,35 @@ bool Runs(std::string_view aspect, bool ultrawide, bool tall) {
 void PutBack(InGame& game) {
     REQUIRE(Runs("16:9", false, false));
     game.Put(Id::AspectRatio, "16:9");
-    game.Put(Id::TrueUltrawide, "0");
-    game.Put(Id::TrueAspectRatio, "0");
     CHECK(!Waits(game));
 }
 
 void ChooseWith(Input input) {
     const Session session;
     {
-        Launcher page(session.ini, Rows::kDisplay, Screen(3440, 1440));
+        Launcher page(session.ini, Screen(3840, 2160));
         for (const auto& [key, label] : kAspects) {
             const About about(label);
             page.Pick(page.Aspect(), label, input);
             CHECK(page.settings.Get(kDisplayAspectKey) == key);
         }
-        page.Pick(page.Aspect(), "Automatic (Match Display)", input);
-        page.Pick(page.Size(), WindowSizeLabel({1720, 720}), input);
-        CHECK(page.Window() == (WindowSize{1720, 720}));
-        CHECK(session.Get(kDisplayAspectKey) == "16:9"); // nothing is stored before the player saves
-        page.Save();
-        CHECK(session.Get(kDisplayAspectKey) == "auto" && session.Get(kWindowWidthKey) == "1720");
-    }
-    {
-        Launcher page(session.ini, Rows::kGraphics, Screen(3440, 1440));
+        page.Pick(page.Aspect(), "21:9 Ultrawide", input);
+        page.Pick(page.Size(), WindowSizeLabel({3440, 1440}), input);
+        CHECK(page.Window() == (WindowSize{3440, 1440}));
         page.Press(page.Toggle(kTrueUltrawideKey, true), input);
         CHECK(page.settings.GetBool(kTrueUltrawideKey, false));
         page.Press(page.Toggle(kTrueUltrawideKey, false), input);
         CHECK(!page.settings.GetBool(kTrueUltrawideKey, true));
         page.Press(page.Toggle(kTrueUltrawideKey, true), input);
+        CHECK(session.Get(kDisplayAspectKey) == "16:9"); // nothing is stored before the player saves
         page.Save();
-        CHECK(session.Choice() == (TsrViewChoice{TSR_ASPECT_AUTOMATIC, 1, 0}));
+        CHECK(session.Get(kDisplayAspectKey) == "21:9" && session.Get(kWindowWidthKey) == "3440");
+        CHECK(session.Choice() == (TsrViewChoice{tsr_aspect_index("21:9"), 1, 0}));
+    }
+    {
+        Launcher page(session.ini, Screen(3840, 2160)); // opened again
+        CHECK(page.Shows("21:9 Ultrawide") && page.Enabled(page.Toggle(kTrueUltrawideKey, true)));
+        CHECK(page.Window() == (WindowSize{3440, 1440}));
     }
     const Session other;
     InGame game(other);
@@ -609,35 +751,36 @@ void ChooseWith(Input input) {
         game.Next(Id::AspectRatio, input);
         CHECK(other.Get(kDisplayAspectKey) == next.value && game.Shows(next.label));
     }
+    game.Next(Id::TrueUltrawide, input); // 16:9 is chosen: the row does nothing
+    CHECK(other.Get(kTrueUltrawideKey) == "0" && !Waits(game));
+    game.Put(Id::AspectRatio, "21:9", input);
     game.Next(Id::TrueUltrawide, input);
     CHECK(other.Get(kTrueUltrawideKey) == "1" && Waits(game));
     CHECK(!TsrSettings::Get().true_ultrawide); // the running game keeps its picture
+    game.Put(Id::AspectRatio, "4:3", input);
     game.Next(Id::TrueAspectRatio, input);
-    CHECK(other.Get(kTrueAspectRatioKey) == "1");
+    CHECK(other.Get(kTrueAspectRatioKey) == "1" && other.Get(kTrueUltrawideKey) == "1");
     PutBack(game);
 }
 void Layout(float scale, std::span<const ImVec2> sizes = kWindowSizes) {
     for (const ImVec2& size : sizes) {
-        for (const char* aspect : {"auto", "5:4", "16:9"}) {
+        for (const char* aspect : {"21:9", "5:4", "16:9"}) {
             const About about(Named(size) + " " + aspect);
             const Session session(aspect);
-            {
-                Launcher page(session.ini, Rows::kDisplay, Screen(3440, 1440), scale, size);
-                const std::string readable = page.Readable();
-                CHECK(page.TextsFit() && Tells(readable, "Aspect Ratio") && Tells(readable, "Window size"));
-                CHECK(Tells(readable, "Applies the next time the game starts.") && Tells(readable, "other window shapes get black bars."));
-                for (const ImGuiID control : page.Controls()) {
-                    CHECK(page.Enabled(control));
-                }
-                page.Pick(page.Aspect(), "32:9 Super Ultrawide", Input::kMouse);
-                page.Pick(page.Aspect(), "16:10", Input::kController);
-                CHECK(page.settings.Get(kDisplayAspectKey) == "16:10" && page.TextsFit());
-            }
-            Launcher page(session.ini, Rows::kGraphics, Screen(3440, 1440), scale, size);
-            CHECK(page.TextsFit() && page.Shows("True Ultrawide") && page.Shows("True Aspect Ratio") && page.Shows(kHelpOfPages));
+            Launcher page(session.ini, Screen(3440, 1440), scale, size);
+            const std::string readable = page.Readable();
+            CHECK(page.TextsFit() && Tells(readable, "Aspect Ratio") && Tells(readable, "Window size"));
+            CHECK(Tells(readable, kAspectHelp) && Tells(readable, "other window shapes get black bars."));
+            float above = 0;
             for (const ImGuiID control : page.Controls()) {
-                CHECK(page.Locate(control).has_value());
+                const float height = page.Height(control);
+                CHECK(height > above);
+                above = height;
             }
+            page.Pick(page.Aspect(), "32:9 Super Ultrawide", Input::kMouse);
+            page.Pick(page.Aspect(), "16:10", Input::kController);
+            CHECK(page.settings.Get(kDisplayAspectKey) == "16:10" && page.TextsFit());
+            CHECK(page.Enabled(page.Toggle(kTrueAspectRatioKey, true)));
         }
     }
 }
@@ -652,7 +795,8 @@ void SmallWindow() {
         const Session session;
         InGame game(session, size);
         game.F1();
-        for (const Id id : {Id::AspectRatio, Id::TrueUltrawide, Id::TrueAspectRatio}) {
+        // 16:10 brings True Aspect Ratio, 21:9 True Ultrawide.
+        for (const Id id : {Id::AspectRatio, Id::TrueAspectRatio, Id::AspectRatio, Id::TrueUltrawide}) {
             game.Next(id, Input::kKeyboard);
             CHECK(game.Shows(TsrOptions::SettingOf(id).label) && game.OnRow(id));
         }
@@ -664,17 +808,16 @@ void ByF1() {
     InGame game(session);
     game.F1();
     REQUIRE(game.Open());
-    CHECK(game.Shows("Aspect Ratio") && game.Shows("16:9 Original") && game.Shows("Aspect Ratio applies after a restart."));
+    CHECK(game.Shows("Aspect Ratio") && game.Shows("16:9 Original") && game.Shows("or True Aspect Ratio apply after a restart."));
+    CHECK(game.HasRow(Id::TrueUltrawide) && !game.HasRow(Id::TrueAspectRatio));
     game.ToPage(TsrOptions::Page::Graphics);
-    CHECK(game.Shows("True Ultrawide") && game.Shows("True Aspect Ratio"));
+    CHECK(game.Shows("Render resolution") && !game.Shows("True Ultrawide") && !game.Shows("True Aspect Ratio"));
     game.F1();
     CHECK(!game.Open());
-    TsrSettings::Get().features = TsrSettings::RenderResolution; // a version without it
+    TsrSettings::Get().features = 0; // the shape alone decides, not the build
     game.F1();
     game.ToPage(TsrOptions::Page::Display);
-    CHECK(!game.Shows("16:9 Original"));
-    game.ToPage(TsrOptions::Page::Graphics);
-    CHECK(game.Shows("Render resolution") && !game.Shows("Shows more of the scenes"));
+    CHECK(game.Shows("16:9 Original") && game.HasRow(Id::TrueUltrawide));
     TsrSettings::Get().features = TsrSettings::AllFeatures;
     game.F1();
     CHECK(!game.Open());
@@ -693,6 +836,9 @@ void ByTheSticks() {
     CHECK(session.Choice() == (TsrViewChoice{tsr_aspect_index("21:9"), 1, 0}));
     game.Press(SDL_GAMEPAD_BUTTON_DPAD_LEFT); // back by a step
     CHECK(session.Get(kTrueUltrawideKey) == "0");
+    game.Put(Id::AspectRatio, "4:3", Input::kController);
+    game.Put(Id::TrueAspectRatio, "1", Input::kController);
+    CHECK(session.Choice() == (TsrViewChoice{tsr_aspect_index("4:3"), 0, 1}));
     PutBack(game);
     game.Button(SDL_GAMEPAD_BUTTON_LEFT_STICK, true);
     game.Button(SDL_GAMEPAD_BUTTON_RIGHT_STICK, true);
@@ -708,47 +854,43 @@ void Kept() {
         std::ofstream(session.ini, std::ios::app) << "aspect_ratio = 32:9\n"; // of an older version
     }
     {
-        Launcher page(session.ini, Rows::kDisplay, Screen(3440, 1440));
+        Launcher page(session.ini, Screen(3440, 1440));
         CHECK(page.Shows("16:9 Original"));
-        page.Pick(page.Aspect(), "Automatic (Match Display)", Input::kKeyboard);
-        page.Save();
-    }
-    {
-        Launcher page(session.ini, Rows::kGraphics, Screen(3440, 1440));
+        page.Pick(page.Aspect(), "21:9 Ultrawide", Input::kKeyboard);
         page.Press(page.Toggle(kTrueUltrawideKey, true), Input::kKeyboard);
         page.Save();
     }
-    CHECK(session.Choice() == (TsrViewChoice{TSR_ASPECT_AUTOMATIC, 1, 0}));
+    CHECK(session.Choice() == (TsrViewChoice{tsr_aspect_index("21:9"), 1, 0}));
     const TsrViewChoice choice = session.Choice();
     const TsrView view = tsr_view_select(&choice, &tsr_resolutions[tsr_resolution_index("native")], {3440, 1440}, {});
     CHECK(view.kind == TSR_ASPECT_WIDER && view.target.width == 2580 && view.target.height == 1080);
     {
         InGame game(session); // started again
-        CHECK(TsrSettings::Get().display_aspect == "auto" && TsrSettings::Get().true_ultrawide);
+        CHECK(TsrSettings::Get().display_aspect == "21:9" && TsrSettings::Get().true_ultrawide);
         game.F1();
-        CHECK(game.Shows("Automatic (Match Display)"));
-        game.Put(Id::AspectRatio, "21:9");
+        CHECK(game.Shows("21:9 Ultrawide"));
         game.Put(Id::TrueUltrawide, "0");
-        CHECK(TsrSettings::Get().display_aspect == "auto" && TsrSettings::Get().true_ultrawide && Waits(game));
+        game.Put(Id::AspectRatio, "32:9");
+        CHECK(TsrSettings::Get().display_aspect == "21:9" && TsrSettings::Get().true_ultrawide && Waits(game));
         TsrSettings::Values next;
-        CHECK(TsrSettings::Read(Utf8(session.ini), next) && next.display_aspect == "21:9" && !next.true_ultrawide);
+        CHECK(TsrSettings::Read(Utf8(session.ini), next) && next.display_aspect == "32:9" && !next.true_ultrawide);
     }
     {
-        Launcher page(session.ini, Rows::kDisplay, Screen(3440, 1440));
-        CHECK(page.Shows("21:9 Ultrawide"));
+        Launcher page(session.ini, Screen(3440, 1440));
+        CHECK(page.Shows("32:9 Super Ultrawide"));
     }
     const std::string text = Read(session.ini);
     CHECK(text.find("# mine") != std::string::npos && text.find("aspect_ratio = 32:9") != std::string::npos);
     {
-        InGame game(session); // 21:9 is what runs now, so 16:9 is the change that waits
+        InGame game(session); // 32:9 is what runs now, so 16:9 is the change that waits
         game.F1();
-        CHECK(Runs("21:9", false, false) && !Waits(game));
+        CHECK(Runs("32:9", false, false) && !Waits(game));
         game.Put(Id::AspectRatio, "16:9");
         CHECK(Waits(game));
-        game.Put(Id::AspectRatio, "21:9");
+        game.Put(Id::AspectRatio, "32:9");
         CHECK(!Waits(game));
         game.Put(Id::AspectRatio, "16:9");
-        CHECK(Waits(game) && Runs("21:9", false, false));
+        CHECK(Waits(game) && Runs("32:9", false, false));
     }
     InGame game(session);
     game.F1();
@@ -758,17 +900,21 @@ void Kept() {
 // ------------------------------------------------- what waits for a restart ---
 
 void NoteAfterAChange() {
-    const Session session;
-    InGame game(session);
-    game.F1();
-    CHECK(Runs("16:9", false, false) && !Waits(game));
-    const std::pair<Id, const char*> changes[] = {{Id::AspectRatio, "21:9"}, {Id::TrueUltrawide, "1"}, {Id::TrueAspectRatio, "1"}};
-    for (const auto& [id, value] : changes) {
+    const struct {
+        const char* running;
+        Id id;
+        const char* value;
+    } cases[] = {{"16:9", Id::AspectRatio, "21:9"}, {"21:9", Id::TrueUltrawide, "1"}, {"16:10", Id::TrueAspectRatio, "1"}};
+    for (const auto& [running, id, value] : cases) {
         const TsrOptions::Setting& setting = TsrOptions::SettingOf(id);
         const About about(setting.label);
+        const Session session(running);
+        InGame game(session);
+        game.F1();
+        CHECK(Runs(running, false, false) && !Waits(game));
         const std::string before = session.Get(setting.key);
         game.Put(id, value);
-        CHECK(session.Get(setting.key) == value && Waits(game) && Runs("16:9", false, false));
+        CHECK(session.Get(setting.key) == value && Waits(game) && Runs(running, false, false));
         for (const TsrOptions::Page page : {TsrOptions::Page::Display, TsrOptions::Page::Gameplay}) {
             game.ToPage(page);
             CHECK(Waits(game)); // whatever page is looked at
@@ -821,51 +967,61 @@ void RevertedBeforeTheRestart() {
             game.Put(Id::TrueUltrawide, "1", input);
             CHECK(Waits(game));
             game.Put(Id::AspectRatio, "16:9", input);
-            CHECK(Waits(game)); // True Ultrawide still does
+            CHECK(!Waits(game) && session.Get(kTrueUltrawideKey) == "1"); // kept, with nothing to apply to
+            game.Put(Id::AspectRatio, "32:9", input);
+            CHECK(Waits(game));
             game.Put(Id::TrueUltrawide, "0", input);
+            game.Put(Id::AspectRatio, "16:9", input);
             CHECK(!Waits(game) && session.Choice() == (TsrViewChoice{TSR_ASPECT_ORIGINAL, 0, 0}));
         }
         InGame game(session);
         game.F1();
         CHECK(Runs("16:9", false, false) && !Waits(game));
     }
-    const Session wide("auto", true);
+    const Session wide("21:9", true);
     InGame game(wide);
     game.F1();
-    CHECK(Runs("auto", true, false) && !Waits(game));
+    CHECK(Runs("21:9", true, false) && !Waits(game));
     game.Put(Id::AspectRatio, "16:9");
     CHECK(Waits(game));
-    game.Put(Id::AspectRatio, "auto");
+    game.Put(Id::AspectRatio, "21:9");
     CHECK(!Waits(game));
 }
 TsrView ViewOn(const Session& session, TsrSize display) {
     const TsrViewChoice choice = session.Choice();
     return tsr_view_select(&choice, &tsr_resolutions[tsr_resolution_index("native")], display, {});
 }
-void AutomaticAfterARestart() {
-    const struct {
-        Id toggle;
-        TsrSize display, target;
-        TsrAspectKind kind;
-    } cases[] = {{Id::TrueUltrawide, {3440, 1440}, {2580, 1080}, TSR_ASPECT_WIDER}, {Id::TrueAspectRatio, {1920, 1200}, {1920, 1200}, TSR_ASPECT_TALLER}};
-    for (const auto& [toggle, display, target, kind] : cases) {
-        const About about(TsrOptions::SettingOf(toggle).label);
-        const Session session;
-        {
-            InGame game(session);
-            game.F1();
-            game.Put(Id::AspectRatio, "auto");
-            game.Put(toggle, "1");
-            CHECK(Waits(game) && Runs("16:9", false, false));
+void AutomaticMigrated() {
+    for (const bool sticks : {false, true}) {
+        const About about(sticks ? "opened with L3 + R3" : "opened with F1");
+        const Session session("auto", true, true);
+        const std::string before = Read(session.ini);
+        CHECK(session.Choice() == (TsrViewChoice{TSR_ASPECT_ORIGINAL, 1, 1}));
+        for (const TsrSize display : {TsrSize{3440, 1440}, TsrSize{1920, 1200}, TsrSize{5120, 1440}}) {
+            CHECK(ViewOn(session, display).kind == TSR_ASPECT_NONE);
         }
         InGame game(session);
-        game.F1();
-        CHECK(Runs("auto", toggle == Id::TrueUltrawide, toggle == Id::TrueAspectRatio) && !Waits(game));
-        CHECK(game.Shows("Automatic (Match Display)"));
-        const TsrView view = ViewOn(session, display);
-        CHECK(view.kind == kind && view.target.width == target.width && view.target.height == target.height);
-        CHECK(ViewOn(session, {2560, 1440}).kind == TSR_ASPECT_NONE);
+        sticks ? game.Sticks() : game.F1();
+        REQUIRE(game.Open());
+        CHECK(Runs("16:9", true, true) && game.Shows("16:9 Original") && !game.Shows("Automatic") && !Waits(game));
+        CHECK(Read(session.ini) == before);
     }
+    // A window shaped for the display gets a size of the original shape; the rest of the file stays.
+    const Session session;
+    Write(session.ini, "# mine\nwindow_width = 2580\nwindow_height = 1080\ndisplay_aspect = auto\nskip_intro = 1\n");
+    {
+        Launcher page(session.ini, Screen(3440, 1440));
+        CHECK(page.Shows("16:9 Original") && !page.Shows("Automatic") && page.Window() == (WindowSize{1920, 1080}));
+        CHECK(page.Disabled(page.Toggle(kTrueUltrawideKey, true)));
+        page.Save();
+    }
+    const std::string text = Read(session.ini);
+    for (const char* line : {"# mine", "skip_intro = 1", "display_aspect = 16:9", "window_width = 1920"}) {
+        CHECK(text.find(line) != std::string::npos);
+    }
+    CHECK(text.find("auto") == std::string::npos);
+    Write(session.ini, "display_aspect = 3:1\ntrue_ultrawide = 1\n"); // not a shape at all
+    CHECK(ViewOn(session, {5120, 1440}).kind == TSR_ASPECT_NONE);
 }
 void OldSettingsKept() {
     constexpr char kOld[] = "# mine\nwindow_width = 1920\nwindow_height = 1080\naspect_ratio = 32:9\nskip_intro = 1\n";
@@ -922,7 +1078,7 @@ void SessionsApart() {
 
 constexpr Scenario kScenarios[] = {
     {146, "Display page", DisplayPage},
-    {147, "Graphics page", GraphicsPage},
+    {147, "one True row for the shape, and none on Graphics", TrueControl},
     {148, "Aspect Ratio options", AspectOptions},
     {149, "filtered window sizes", Resolutions},
     {150, "mouse", [] { ChooseWith(Input::kMouse); }},
@@ -939,9 +1095,10 @@ constexpr Scenario kScenarios[] = {
     {218, "a change waits for a restart, and the menu says so", NoteAfterAChange},
     {219, "nothing waits after the restart", NoteGoneAfterTheRestart},
     {220, "changed back without a restart", RevertedBeforeTheRestart},
-    {221, "Automatic after a restart", AutomaticAfterARestart},
+    {221, "settings that chose Automatic", AutomaticMigrated},
     {222, "settings of an older version kept", OldSettingsKept},
     {223, "sessions apart, and Reset to defaults", SessionsApart},
+    {229, "counterproofs: each fault of the Display page is seen", Counterproofs},
 };
 
 } // namespace

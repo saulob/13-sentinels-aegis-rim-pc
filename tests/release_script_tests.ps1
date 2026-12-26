@@ -1,6 +1,6 @@
 # Static checks of the release and run scripts: which artifacts tools\package.ps1 hashes, that nothing is uploaded or
 # published, that docs\RELEASE_SECURITY.md lists the same files, and that tools\build.ps1 -Run keeps the terminal quiet while
-# the runtime still writes its log file. Nothing is built, packaged, launched or sent.
+# the runtime still writes its log file, named at the end. Nothing is built, packaged, launched or sent.
 [CmdletBinding()]
 param()
 
@@ -22,6 +22,7 @@ $package = Read-Source 'tools\package.ps1'
 $build = Read-Source 'tools\build.ps1'
 $security = Read-Source 'docs\RELEASE_SECURITY.md'
 $runtimeLog = Read-Source 'src\runtime_log.c'
+$runLog = Read-Source 'tools\_run_log.ps1'
 
 # The executables the package script stages at the top of the folder.
 $null = $package -match '(?m)^\$RootFiles = @\((.+)\)\s*$'
@@ -100,14 +101,16 @@ function Test-NothingIsSent {
 function Test-QuietRun {
     Check ($build -match '\[switch\]\$VerboseRuntime') 'build.ps1 has -VerboseRuntime'
     Check ($build.Contains('$quiet = -not ($VerboseRuntime -or $CheckImports -or $TimeoutSeconds -gt 0)')) 'the terminal is quiet unless verbose, import checks or a timed run'
-    Check ($build.Contains("RedirectStandardOutput = 'NUL'")) 'a quiet run sends the inherited stdout to NUL'
-    Check ($build -match 'RedirectStandardError = ''\\\.\\NUL''') 'a quiet run sends stderr to NUL under a spelling Start-Process accepts'
-    Check ($build.Contains('Write-Host "Runtime logs: $logsDir"')) 'the log folder is printed'
-    Check ($build.Contains('Write-Warn "Abnormal exit; see the runtime logs in $logsDir"')) 'an abnormal exit points at the log folder'
-    Check ($build.Contains("'--logs'")) 'a custom --logs folder is the one reported'
-    Check ($build -match 'if \(\$quiet\) \{ \$start\.Redirect') 'only a quiet run redirects'
+    Check ($build.Contains('exit (Invoke-LoaderRun -Loader $loader -Arguments $arguments -Quiet:$quiet -TimeoutSeconds $TimeoutSeconds)')) 'a run goes through the helper that ends it with the log path, and keeps its exit code'
+    Check ($runLog.Contains("RedirectStandardOutput = 'NUL'")) 'a quiet run sends the inherited stdout to NUL'
+    Check ($runLog -match 'RedirectStandardError = ''\\\.\\NUL''') 'a quiet run sends stderr to NUL under a spelling Start-Process accepts'
+    Check ($runLog -match 'if \(\$Quiet\) \{ \$start\.Redirect') 'only a quiet run redirects'
+    Check ($build -notmatch 'Runtime logs' -and $runLog -notmatch 'Runtime logs') 'the log folder alone is no longer what a run prints'
+    Check ($runLog -notmatch 'Get-ChildItem|LastWriteTime|Set-Clipboard') 'the log is not guessed from the folder, and nothing is copied to the clipboard'
     Check ($runtimeLog.Contains('freopen(path, append ? "a" : "w", stdout)')) 'the runtime still writes its log file'
     Check ($runtimeLog.Contains('freopen(path, "a", stderr)')) 'stderr, where errors and crashes go, still reaches the log file'
+    Check ((Read-Source 'src\loader.c').Contains('runtime_log_report(log_path);')) 'the loader names its log to the script'
+    Check ((Read-Source 'tools\build.sh').Contains('run_with_log "$loader" "${loader_args[@]}"')) 'build.sh ends a run the same way'
     Check (-not $build.Contains('-VerboseRuntime') -or $build.Contains('streams the runtime output live')) 'the verbose switch is documented'
 }
 

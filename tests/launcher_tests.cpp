@@ -187,11 +187,11 @@ void TestRenderer(const fs::path& scratch) {
     }
 #ifdef _WIN32
     CHECK(IsValidSetting(kRendererKey, "d3d11"));
-    CHECK(RendererName("d3d11") == "Direct3D 11 (experimental)");
+    CHECK(RendererName("d3d11") == "Direct3D 11");
 #else
     CHECK(!IsValidSetting(kRendererKey, "d3d11"));
 #endif
-    CHECK(RendererName("opengl") == "OpenGL (experimental)");
+    CHECK(RendererName("opengl") == "OpenGL");
     CHECK(RendererName("vulkan") == "Vulkan");
     CHECK(RendererName("bogus") == "Vulkan");
 

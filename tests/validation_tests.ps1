@@ -65,7 +65,7 @@ Set-Alias wsl.exe $env:FAKE_WSL -Scope Script
 foreach ($part in $env:FAKE_PARTS -split ',') { $name, $state = $part -split '='; if ($state -eq 'FAIL') { "  [$name] the expected thing" }; "$(if ($state) { $state } else { 'PASS' }) ${name}: 5 checks" }
 if ($env:FAKE_PARTS -match 'FAIL') { exit 1 }
 '@
-    Write-Script (Join-Path $tree 'tests\worker_script_tests.ps1') "Write-Host 'worker script tests passed (21 checks)'`r`n"
+    Write-Script (Join-Path $tree 'tests\worker_script_tests.ps1') "if (`$env:FAKE_NOTE) { Write-Host `"SKIPPED: `$env:FAKE_NOTE`" }`r`nWrite-Host 'worker script tests passed (21 checks)'`r`n"
     return $tree
 }
 function Get-RunFile([string]$Tree, [string]$File, [string]$Run = 'run_001') { Join-Path $Tree "build\logs\validation\$Run\$File" }
@@ -217,7 +217,25 @@ function Start-Synthetic([string]$Name, [string]$Code, [hashtable]$Environment =
     return @{ Tree = $tree; Run = (Start-Run $shell "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$driver`"" $values) }
 }
 
+# Several runs that start together in one tree, each asking for its folder at the same moment as the others.
+function Get-SimultaneousFolders([string]$Root) {
+    New-Item -ItemType Directory -Path $Root | Out-Null
+    $workers = 8
+    $barrier = New-Object Threading.Barrier($workers)
+    $running = @(for ($i = 0; $i -lt $workers; $i++) {
+        $ps = [powershell]::Create().AddScript({
+            param($tools, $root, $barrier)
+            . "$tools\_validation.ps1"
+            for ($round = 0; $round -lt 40; $round++) { $null = $barrier.SignalAndWait(30000); New-ValidationRunDirectory $root }
+        }).AddArgument($tools).AddArgument($Root).AddArgument($barrier)
+        [pscustomobject]@{ Shell = $ps; Handle = $ps.BeginInvoke() }
+    })
+    foreach ($worker in $running) { $worker.Shell.EndInvoke($worker.Handle); $worker.Shell.Dispose() }
+}
+
 function Test-Runs {
+    $folders = @(Get-SimultaneousFolders (Join-Path $work 'simultaneous'))
+    Check ($folders.Count -eq 320 -and @($folders | Select-Object -Unique).Count -eq 320) "runs that start together never share a folder: $(@($folders | Select-Object -Unique).Count) of $($folders.Count)"
     $two = "Send-Unit 'Windows' 'Windows' 'test' 'one'; Send-Unit 'Linux' 'Windows' 'test' 'two'`n"
     $cases = @{}
     $cases.live = Start-Synthetic 'live' ("Send-Unit 'Windows' 'Windows' 'build' 'build'; $two" + @'
@@ -328,6 +346,8 @@ exit /b 0
         list = @{ Options = '-Issue 7 -List' }
         reports = @{ Options = '-Group BugReportAdmin'; Output = $reports; Node = "$node;$env:PATH" }
         reportsFail = @{ Options = '-Group BugReportAdmin -Platform Windows'; FAKE_NODE = 'a migration that lost a report'; Node = "$node;$env:PATH" }
+        reportsLinux = @{ Options = '-Group BugReportAdmin -Platform Linux'; Output = $reports; Node = "$node;$env:PATH"; FAKE_NOTE = 'a tool that is not here' }
+        reportsList = @{ Options = '-Group BugReportAdmin -List' }
         noNode = @{ Options = '-Group BugReportAdmin -Platform Windows'; Node = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0" }
         reportsMixed = @{ Options = '-Group BugReportAdmin,SaveData -Platform Linux' }
         paths = @{ Options = '-Issue 7 -Platform Linux'; Output = $passed.Replace('167 checks', '0 checks'); Paths = "# this computer`r`nTSR_TEST_MOD_PACKAGE = C:\some where\a b.pkg`r`n" }
@@ -339,7 +359,7 @@ exit /b 0
         $case.Tree = New-Tree $name
         $output = Join-Path $case.Tree 'linux.txt'
         Write-Text $output $(if ($case.ContainsKey('Output')) { $case.Output } else { $passed })
-        $case.Values = @{ FAKE_WSL = $wsl; FAKE_OUTPUT = $output; FAKE_DISTRO = 'UbuntuBuild'; FAKE_LINUX_EXIT = '0'; FAKE_BROKEN = ''; FAKE_CONFIG = ''; FAKE_PARTS = $every; FAKE_NODE = ''; TSR_TEST_IMAGES = ''; TSR_TEST_MOD_PACKAGE = ''; TSR_TEST_GAMES = ''; TSR_PROGRESS = ''; TSR_PROGRESS_WIDTH = '' }
+        $case.Values = @{ FAKE_WSL = $wsl; FAKE_OUTPUT = $output; FAKE_DISTRO = 'UbuntuBuild'; FAKE_LINUX_EXIT = '0'; FAKE_BROKEN = ''; FAKE_CONFIG = ''; FAKE_PARTS = $every; FAKE_NODE = ''; FAKE_NOTE = ''; TSR_TEST_IMAGES = ''; TSR_TEST_MOD_PACKAGE = ''; TSR_TEST_GAMES = ''; TSR_PROGRESS = ''; TSR_PROGRESS_WIDTH = '' }
         foreach ($key in @($case.Keys | Where-Object { $_ -like 'FAKE_*' })) { $case.Values[$key] = $case[$key] }
         if ($case.ContainsKey('Node')) {
             $case.Values.PATH = $case.Node
@@ -355,7 +375,7 @@ exit /b 0
     }
     $end = @{}
     foreach ($name in $cases.Keys) { $end[$name] = Wait-Run $running[$name] }
-    foreach ($name in $cases.Keys) { if ($name -ne 'list') { Check-LastLine $name $end[$name].Out $cases[$name].Tree } }
+    foreach ($name in $cases.Keys) { if ($name -notlike '*list') { Check-LastLine $name $end[$name].Out $cases[$name].Tree } }
 
     foreach ($name in @('both', 'newer' | Where-Object { $cases.Contains($_) })) {
         $out = $end[$name].Out
@@ -390,10 +410,15 @@ exit /b 0
     Check ($end.verbose.Code -eq 0 -and $end.verbose.Out.Contains('==> Mirroring the sources') -and $end.verbose.Out.Contains('167 checks')) '-Verbose shows the whole output'
     Check ($end.list.Code -eq 0 -and $end.list.Out -match '1 issue\(s\), 4 test\(s\)' -and $end.list.Out -notmatch 'Log: ' -and -not (Test-Path -LiteralPath (Join-Path $cases.list.Tree 'build\logs'))) '-List makes no run'
 
-    Check ($end.reports.Code -eq 0 -and $end.reports.Out -match '\| BugReportAdmin\r' -and $end.reports.Out -match '(?m)^Windows    PASS    5/5\r$' -and $end.reports.Out -match '(?m)^Linux      PARTIAL 3/5\r$') "BugReportAdmin runs on both platforms: $($end.reports.Out)"
+    Check ($end.reports.Code -eq 0 -and $end.reports.Out -match '\| BugReportAdmin\r' -and $end.reports.Out -match '(?m)^Windows    PASS    3/3\r$' -and $end.reports.Out -match '(?m)^Linux      PASS    3/3\r$' -and
+        $end.reports.Out -match '(?m)^Shared     PASS    2/2\r$' -and $end.reports.Out -match '(?m)^PASS 8/8 \| 0 failures \|') "BugReportAdmin runs on both platforms: $($end.reports.Out)"
     $log = Read-RunFile $cases.reports.Tree 'validation.log'
-    Check ($end.reports.Out -match 'SKIPPED  Linux \| 2 suites: runs on Windows only' -and $log -match 'RESULT Linux \| worker-script: SKIPPED' -and $log -match 'RESULT Linux \| bug-report-admin-service: SKIPPED' -and
-        $log.Contains('131 checks') -and $log.Contains('21 checks')) 'the service''s and worker.ps1''s tests run on Windows and are said to be left out on Linux'
+    foreach ($script in @('worker-script', '21 checks'), @('bug-report-admin-service', '131 checks')) {
+        Check ([regex]::Matches($log, "RESULT \w+ \| $($script[0]): ").Count -eq 1 -and $log -match "RESULT Windows \| $($script[0]): PASS .*$($script[1])" -and $end.reports.Out -notmatch 'SKIPPED') "$($script[0]) is shared: it ran once and nothing says it was skipped"
+    }
+    Check ($end.reportsLinux.Code -eq 0 -and $end.reportsLinux.Out -match '(?m)^Linux      PASS    3/3\r$' -and $end.reportsLinux.Out -match '(?m)^Shared     PASS    2/2\r$' -and $end.reportsLinux.Out -notmatch '(?m)^Windows  ') "the shared tests also belong to the Linux half: $($end.reportsLinux.Out)"
+    Check ((Read-RunFile $cases.reportsLinux.Tree 'summary.txt').Contains('SKIPPED: a tool that is not here')) 'what a script left out is in the summary'
+    Check ($end.reportsList.Code -eq 0 -and $end.reportsList.Out -match '1 group\(s\), 8 test\(s\)' -and [regex]::Matches($end.reportsList.Out, '\[worker-script\]').Count -eq 1) "-List names a shared test once: $($end.reportsList.Out)"
     Check ($end.reportsFail.Code -eq 1 -and $end.reportsFail.Out -match 'FAIL  Windows \| bug-report-admin-service: .*a migration that lost a report' -and $end.reportsFail.Out -match 'FAIL 4/5') "a failed service test is named and the others still run: $($end.reportsFail.Out)"
     Check ($end.noNode.Code -eq 3 -and $end.noNode.Out -match 'SKIPPED  Windows \| bug-report-admin-service: Node\.js 22 or newer not found' -and $end.noNode.Out -match 'PARTIAL 4/5') "without Node.js the run is PARTIAL: $($end.noNode.Out)"
     Check ($end.reportsMixed.Code -eq 1 -and $end.reportsMixed.Out -match '-Platform needs') 'with other groups -Platform is refused'

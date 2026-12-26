@@ -84,9 +84,9 @@ struct RendererChoice {
 inline constexpr RendererChoice kRendererChoices[] = {
     {"auto", "Auto"},
     {"vulkan", "Vulkan"},
-    {"opengl", "OpenGL (experimental)"},
+    {"opengl", "OpenGL"},
 #ifdef _WIN32
-    {"d3d11", "Direct3D 11 (experimental)"},
+    {"d3d11", "Direct3D 11"},
 #endif
 };
 inline constexpr char kDefaultRenderer[] = "vulkan";
@@ -135,6 +135,7 @@ public:
 
 private:
     bool WriteFile(const Values& changes);
+    void LeaveAutomaticAspect();
 
     std::filesystem::path file_;
     Values saved_;

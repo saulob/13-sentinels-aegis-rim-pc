@@ -16,6 +16,7 @@ typedef struct SDL_GLContextState* SDL_GLContext;
 
 namespace OpenGL {
 
+class PostProcess;
 class Rasterizer;
 struct Capabilities;
 
@@ -54,6 +55,7 @@ private:
     void InitializeOnGpuThread();
     void CheckSwap(bool swapped);
     void CreatePasses();
+    void BindFrame(Frame& frame, int width, int height);
     void Show(const Frame& frame, bool is_game_frame);
     void ApplySwapInterval();
 
@@ -61,6 +63,7 @@ private:
     AmdGpu::Liverpool* liverpool;
     SDL_GLContext context{};
     std::unique_ptr<Rasterizer> rasterizer;
+    std::unique_ptr<PostProcess> post_process;
     std::array<Frame, 3> frames{};
     Frame blank_frame{};
     u32 next_frame{};
@@ -74,6 +77,7 @@ private:
     GLint prepare_gamma = -1;
     GLint prepare_swap = -1;
     GLint prepare_decode = -1;
+    GLint prepare_encode = -1;
     int swap_interval = -1;
     bool first_flip_logged = false;
     bool gles = false;

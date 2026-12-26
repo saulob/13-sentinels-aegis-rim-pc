@@ -3,6 +3,7 @@
 #include "mod_lab.h"
 
 #include <cstdio>
+#include <set>
 #include <tuple>
 
 #include "tool_facts.h"
@@ -290,6 +291,16 @@ std::string Seen(std::string_view text) {
     return seen + ")";
 }
 
+// The languages of a build that have letter tables of their own; one empty name when they share them.
+std::vector<std::string_view> TablesOf(const GameBuild& build) {
+    std::vector<std::string_view> found;
+    std::set<uint64_t> addresses;
+    for (const TextLanguage& language : build.text_languages) {
+        if (const auto address = GlyphPageAddress(build, 0, language.key); address && addresses.insert(*address).second) found.push_back(language.key);
+    }
+    return found.size() > 1 ? found : std::vector<std::string_view>{""};
+}
+
 // The tools' facts.txt against the launcher's own letter tables and ids: a line for each thing that is not the same.
 std::string Differences(std::string_view text) {
     const ToolFacts facts = ReadToolFacts(text);
@@ -315,16 +326,15 @@ std::string Differences(std::string_view text) {
         if (own.texture != font.texture) {
             differs(what + ", texture", Seen(font.texture), Seen(own.texture));
         }
-        if (own.page_sha256 != font.sha256) {
-            differs(what + ", SHA-256", Seen(font.sha256), Seen(own.page_sha256));
-        }
     }
     for (const ToolFacts::Page& page : facts.pages) {
         const auto build = std::find_if(SupportedBuilds().begin(), SupportedBuilds().end(), [&](const GameBuild& b) { return BuildKey(b) == page.build; });
-        const auto address = build == SupportedBuilds().end() ? std::nullopt : GlyphPageAddress(*build, page.font);
+        const std::string what = "page " + std::to_string(page.font) + " of " + std::string(page.build);
+        const auto address = build == SupportedBuilds().end() ? std::nullopt : GlyphPageAddress(*build, page.font, page.language);
         if (address != page.address) {
-            differs("page " + std::to_string(page.font) + " of " + std::string(page.build), std::to_string(page.address),
-                    address ? std::to_string(*address) : "none");
+            differs(what, std::to_string(page.address), address ? std::to_string(*address) : "none");
+        } else if (GlyphPageSha256(*build, page.font, page.language) != page.sha256) {
+            differs(what + ", SHA-256", Seen(page.sha256), Seen(GlyphPageSha256(*build, page.font, page.language)));
         }
     }
     for (const ToolFacts::Id& id : facts.ids) {
@@ -335,9 +345,12 @@ std::string Differences(std::string_view text) {
     if (facts.fonts.size() != GlyphFonts().size()) {
         differs("fonts", std::to_string(facts.fonts.size()), std::to_string(GlyphFonts().size()));
     }
-    const size_t pages = GlyphFonts().size() * size_t(std::count_if(SupportedBuilds().begin(), SupportedBuilds().end(), [](const GameBuild& build) {
-        return GlyphPageAddress(build, 0).has_value();
-    }));
+    size_t pages = 0;
+    for (const GameBuild& build : SupportedBuilds()) {
+        for (const std::string_view language : TablesOf(build)) {
+            for (size_t font = 0; font < GlyphFonts().size(); ++font) pages += GlyphPageAddress(build, font, language).has_value();
+        }
+    }
     if (facts.pages.size() != pages) {
         differs("pages", std::to_string(facts.pages.size()), std::to_string(pages));
     }
@@ -348,12 +361,15 @@ std::string Differences(std::string_view text) {
 std::string OwnFacts() {
     std::string text;
     for (const GlyphFont& font : GlyphFonts()) {
-        text += "font " + std::string(font.name) + " " + std::string(font.texture) + " " + std::string(font.page_sha256) + "\n";
+        text += "font " + std::string(font.name) + " " + std::string(font.texture) + "\n";
     }
     for (const GameBuild& build : SupportedBuilds()) {
-        for (size_t font = 0; font < GlyphFonts().size(); ++font) {
-            if (const auto address = GlyphPageAddress(build, font)) {
-                text += "page " + BuildKey(build) + " " + std::to_string(font) + " " + std::to_string(*address) + "\n";
+        for (const std::string_view language : TablesOf(build)) {
+            for (size_t font = 0; font < GlyphFonts().size(); ++font) {
+                if (const auto address = GlyphPageAddress(build, font, language)) {
+                    text += "page " + BuildKey(build) + " " + (language.empty() ? "-" : std::string(language)) + " " + std::to_string(font) + " " +
+                            std::to_string(*address) + " " + std::string(GlyphPageSha256(build, font, language)) + "\n";
+                }
             }
         }
     }
@@ -377,8 +393,8 @@ void ReadingFacts() {
         crlf += c == '\n' ? "\r\n" : std::string(1, c);
     }
     const GlyphFont& font = GlyphFonts().front();
-    const std::string name(font.name), texture(font.texture), sha(font.page_sha256), last(1, sha.back() == '0' ? '1' : '0');
-    const std::string page = BuildKey(Europe()) + " 0 " + std::to_string(GlyphPageAddress(Europe(), 0).value());
+    const std::string name(font.name), texture(font.texture), sha(GlyphPageSha256(Europe(), 0)), last(1, sha.back() == '0' ? '1' : '0');
+    const std::string page = BuildKey(Europe()) + " - 0 " + std::to_string(GlyphPageAddress(Europe(), 0).value());
     struct Case {
         const char* what;
         std::string text;
@@ -399,9 +415,10 @@ void ReadingFacts() {
         {"another font", Replaced(good, "font " + name + " ", "font " + name + "x "), "no such font"},
         {"another address", Replaced(good, page, page + "0"), "page 0 of"},
         {"no address", Replaced(good, page, page + "x"), "not a number"},
-        {"words the other way round", Replaced(good, name + " " + texture + " " + sha, sha + " " + texture + " " + name), "not a SHA-256"},
-        {"an empty word", Replaced(good, " " + texture + " ", "  "), "not three words"},
-        {"a word too many", Replaced(good, sha, sha + " " + sha), "not three words"},
+        {"words the other way round", Replaced(good, " - 0 ", " 0 - "), "not a number"},
+        {"an empty word", Replaced(good, " " + texture, "  " + texture), "not two words"},
+        {"a word too many", Replaced(good, sha, sha + " " + sha), "not five words"},
+        {"another language's letters", Replaced(good, " tchinese 0 ", " schinese 0 "), "page 0 of CUSA18093-1.00"},
         {"a valid id that is none", Replaced(good, "id 0 two words", "id 1 two words"), "an id, the launcher none"},
         {"an id said to be none", Replaced(good, "id 1 a-mod", "id 0 a-mod"), "none, the launcher an id"},
         {"64 letters", Replaced(good, "id 1 bb", "id 0 bb"), "64 bytes"},

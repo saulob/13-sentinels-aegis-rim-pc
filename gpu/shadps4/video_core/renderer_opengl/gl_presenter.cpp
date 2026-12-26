@@ -19,6 +19,7 @@
 #include "video_core/renderer_opengl/gl_angle.h"
 #endif
 #include "video_core/renderer_opengl/gl_capabilities.h"
+#include "video_core/renderer_opengl/gl_post_process.h"
 #include "video_core/renderer_opengl/gl_presenter.h"
 #include "video_core/renderer_opengl/gl_rasterizer.h"
 
@@ -30,9 +31,6 @@ namespace {
 using PixelFormat = Libraries::VideoOut::PixelFormat;
 
 constexpr u32 MaxPendingShows = 2;
-
-constexpr const char* DesktopVersion = "#version 330 core\n";
-constexpr const char* GlesVersion = "#version 300 es\nprecision highp float;\nprecision highp int;\n";
 
 constexpr const char* FullscreenVertex = R"(
 out vec2 uv;
@@ -52,6 +50,7 @@ uniform sampler2D source;
 uniform float gamma;
 uniform bool swap_red_blue;
 uniform bool decode_input;
+uniform bool encode_output;
 const float cutoff = 0.0031308, a = 1.055, b = 0.055, d = 12.92;
 vec3 encode(vec3 rgb) {
     return mix(a * pow(rgb, vec3(1.0 / (2.4 + 1.0 - gamma))) - b, d * rgb / gamma,
@@ -64,7 +63,7 @@ void main() {
     vec4 texel = texture(source, uv);
     if (swap_red_blue) texel = texel.bgra;
     if (decode_input) texel.rgb = decode(texel.rgb);
-    color = vec4(encode(texel.rgb), 1.0);
+    color = vec4(encode_output ? encode(texel.rgb) : texel.rgb, 1.0);
 }
 )";
 
@@ -106,36 +105,11 @@ bool RunsOnGles() {
     std::_Exit(1);
 }
 
-GLuint BuildProgram(const char* vertex_source, const char* fragment_source) {
-    const auto compile = [](GLenum type, const char* body) {
-        const GLuint shader = gl::CreateShader(type);
-        const std::string text = std::string{RunsOnGles() ? GlesVersion : DesktopVersion} + body;
-        const char* source = text.c_str();
-        gl::ShaderSource(shader, 1, &source, nullptr);
-        gl::CompileShader(shader);
-        GLint compiled = GL_FALSE;
-        gl::GetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
-        if (!compiled) {
-            std::array<GLchar, 1024> log{};
-            gl::GetShaderInfoLog(shader, GLsizei(log.size()), nullptr, log.data());
-            Fatal(std::string{"a presentation shader did not compile: "} + log.data());
-        }
-        return shader;
-    };
-    const GLuint vertex = compile(GL_VERTEX_SHADER, vertex_source);
-    const GLuint fragment = compile(GL_FRAGMENT_SHADER, fragment_source);
-    const GLuint program = gl::CreateProgram();
-    gl::AttachShader(program, vertex);
-    gl::AttachShader(program, fragment);
-    gl::LinkProgram(program);
-    gl::DeleteShader(vertex);
-    gl::DeleteShader(fragment);
-    GLint linked = GL_FALSE;
-    gl::GetProgramiv(program, GL_LINK_STATUS, &linked);
-    if (!linked) {
-        std::array<GLchar, 1024> log{};
-        gl::GetProgramInfoLog(program, GLsizei(log.size()), nullptr, log.data());
-        Fatal(std::string{"a presentation shader did not link: "} + log.data());
+GLuint RequireProgram(const char* vertex_source, const char* fragment_source) {
+    std::string error;
+    const GLuint program = BuildProgram(RunsOnGles(), vertex_source, fragment_source, error);
+    if (!program) {
+        Fatal(error);
     }
     return program;
 }
@@ -282,11 +256,12 @@ void Presenter::InitializeOnGpuThread() {
 
 void Presenter::CreatePasses() {
     gl::GenVertexArrays(1, &vertex_array);
-    prepare_program = BuildProgram(FullscreenVertex, PrepareFragment);
-    show_program = BuildProgram(FullscreenVertex, ShowFragment);
+    prepare_program = RequireProgram(FullscreenVertex, PrepareFragment);
+    show_program = RequireProgram(FullscreenVertex, ShowFragment);
     prepare_gamma = gl::GetUniformLocation(prepare_program, "gamma");
     prepare_swap = gl::GetUniformLocation(prepare_program, "swap_red_blue");
     prepare_decode = gl::GetUniformLocation(prepare_program, "decode_input");
+    prepare_encode = gl::GetUniformLocation(prepare_program, "encode_output");
     for (const GLuint program : {prepare_program, show_program}) {
         rasterizer->State().UseProgram(program);
         gl::Uniform1i(gl::GetUniformLocation(program, "source"), 0);
@@ -297,6 +272,7 @@ void Presenter::CreatePasses() {
     gl::SamplerParameteri(linear_sampler, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     gl::SamplerParameteri(linear_sampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     gl::SamplerParameteri(linear_sampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    post_process = std::make_unique<PostProcess>(rasterizer->State(), gles, vertex_array, linear_sampler);
     for (Frame& frame : frames) {
         gl::GenFramebuffers(1, &frame.framebuffer);
         gl::GenTextures(1, &frame.texture);
@@ -311,6 +287,22 @@ void Presenter::ApplySwapInterval() {
     }
 }
 
+void Presenter::BindFrame(Frame& frame, int width, int height) {
+    GlState& state = rasterizer->State();
+    state.BindFramebuffer(frame.framebuffer);
+    if (int(frame.width) == width && int(frame.height) == height) {
+        return;
+    }
+    frame.width = u32(width);
+    frame.height = u32(height);
+    state.BindForEdit(GL_TEXTURE_2D, frame.texture);
+    gl::TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    gl::TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+    gl::FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, frame.texture, 0);
+    const GLenum attachment = GL_COLOR_ATTACHMENT0;
+    gl::DrawBuffers(1, &attachment);
+}
+
 Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& attribute,
                                VAddr cpu_address) {
     rasterizer->OnFlip();
@@ -318,47 +310,56 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     if (!image) {
         return PrepareBlankFrame(false);
     }
-    Frame& frame = frames[next_frame];
-    next_frame = (next_frame + 1) % u32(frames.size());
-    const u32 width = image->info.size.width, height = image->info.size.height;
+    const int width = int(image->info.size.width), height = int(image->info.size.height);
+    auto& settings = TsrSettings::Get();
+    PostPlan plan = PlanPicture(settings.smaa, settings.fsr1, settings.rcas, width, height, window.GetWidth(),
+                                window.GetHeight());
     GlState& state = rasterizer->State();
     rasterizer->ResetState();
-    state.BindFramebuffer(frame.framebuffer);
-    if (frame.width != width || frame.height != height) {
-        frame.width = width;
-        frame.height = height;
-        state.BindForEdit(GL_TEXTURE_2D, frame.texture);
-        gl::TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, GLsizei(width), GLsizei(height), 0, GL_RGBA,
-                       GL_UNSIGNED_BYTE, nullptr);
-        gl::TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
-        gl::FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, frame.texture,
-                                 0);
-        const GLenum attachment = GL_COLOR_ATTACHMENT0;
-        gl::DrawBuffers(1, &attachment);
+    if (plan.Any() && !post_process->Begin(plan, width, height)) {
+        plan = {.width = width, .height = height};
     }
-    state.Viewport(0, 0, GLsizei(width), GLsizei(height));
+    Frame& frame = frames[next_frame];
+    next_frame = (next_frame + 1) % u32(frames.size());
+    if (!plan.Any()) {
+        BindFrame(frame, width, height);
+    }
+    const auto pixel_format = attribute.attrib.pixel_format;
+    const bool image_blue_first = StoresBlueFirst(*image->format);
     state.BindVertexArray(vertex_array);
-    state.UseProgram(prepare_program);
     state.BindTexture(0, GL_TEXTURE_2D, image->handle);
     state.BindSampler(0, linear_sampler);
     rasterizer->GetTextureCache().ApplyView(*image, 0, SampledView{});
-    const auto pixel_format = attribute.attrib.pixel_format;
-    const bool image_blue_first = StoresBlueFirst(*image->format);
+    state.UseProgram(prepare_program);
+    state.Viewport(0, 0, width, height);
     gl::Uniform1f(prepare_gamma, gamma.load(std::memory_order_relaxed));
     gl::Uniform1i(prepare_swap, DisplayStoresBlueFirst(pixel_format) != image_blue_first);
     gl::Uniform1i(prepare_decode, DisplayIsSrgb(pixel_format) && !image->is_srgb);
+    gl::Uniform1i(prepare_encode, !plan.Any());
     gl::DrawArrays(GL_TRIANGLES, 0, 3);
+    if (plan.Any()) {
+        const GLuint picture = post_process->Run(plan, TsrGraphics::RcasAttenuation(settings.rcas_strength));
+        BindFrame(frame, plan.width, plan.height);
+        state.BindVertexArray(vertex_array);
+        state.BindTexture(0, GL_TEXTURE_2D, picture);
+        state.BindSampler(0, linear_sampler);
+        state.UseProgram(prepare_program);
+        state.Viewport(0, 0, plan.width, plan.height);
+        gl::Uniform1i(prepare_swap, false);
+        gl::Uniform1i(prepare_decode, false);
+        gl::Uniform1i(prepare_encode, true);
+        gl::DrawArrays(GL_TRIANGLES, 0, 3);
+    }
     state.Enable(GlState::Cap::FramebufferSrgb, true);
 
-    auto& settings = TsrSettings::Get();
-    settings.image_width = int(width);
-    settings.image_height = int(height);
+    settings.image_width = width;
+    settings.image_height = height;
     settings.window_width = window.GetWidth();
     settings.window_height = window.GetHeight();
-    settings.rcas_applied = false;
+    settings.rcas_applied = plan.rcas;
     if (!first_flip_logged) {
         first_flip_logged = true;
-        std::printf("OpenGL: first guest frame presented (%ux%u, display buffer %#llx)\n", width,
+        std::printf("OpenGL: first guest frame presented (%dx%d, display buffer %#llx)\n", width,
                     height, static_cast<unsigned long long>(cpu_address));
     }
     last_frame.store(&frame, std::memory_order_release);

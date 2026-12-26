@@ -4,15 +4,22 @@ How the port shows more of the game on displays that are not 16:9 ([#1](https://
 How to turn it on: [README](../README.md#ultrawide-and-aspect-ratios).
 
 **State:** the code is complete for all nine supported builds and was checked against their real executables. It has not been seen
-on a screen yet, so the options are experimental and off by default. See [Not verified yet](#not-verified-yet).
+on a screen yet, and the options are off by default. See [Not verified yet](#not-verified-yet).
 
 ## Settings
 
 | `tsr.ini` | Values | Meaning |
 | --- | --- | --- |
-| `display_aspect` | `16:9` (default), `auto`, `16:10`, `21:9`, `32:9`, `4:3`, `5:4` | the picture's shape |
+| `display_aspect` | `16:9` (default), `16:10`, `21:9`, `32:9`, `4:3`, `5:4` | the picture's shape |
 | `true_ultrawide` | `0` (default), `1` | wider than 16:9: more to the left and right |
 | `true_aspect_ratio` | `0` (default), `1` | taller than 16:9: more above and below |
+
+The launcher and the Options menu show them on their Display page: Aspect Ratio and, right under it, True Ultrawide (disabled
+at 16:9) or, for a taller shape, True Aspect Ratio. Only the shape decides what can be chosen, never the build or its region. A
+choice the shape cannot use is kept and does not apply.
+
+Nothing chooses the shape on its own. `auto` (Automatic, Match Display) of an earlier build reads as `16:9`: the launcher
+gives a window shaped for it a 16:9 size, and the two `true_` choices are kept.
 
 All three are read when the game starts. `aspect_ratio` belonged to a development build that only made the render target wider,
 which stretched the interface; it is never read, so an old file turns nothing on.
@@ -21,8 +28,7 @@ which stretched the interface; it is never read, so an old file turns nothing on
 
 `launcher/aspect.c` (`tsr_view_select`) chooses the shape and the render target:
 
-- **Automatic** takes the display's own shape. A named shape takes the window's, or the display's, when it is within 3% of the
-  named one, so **21:9 Ultrawide** is 43:18 on a 3440 × 1440 display and 64:27 on a 2560 × 1080 one.
+- A shape takes the window's proportions, or the display's, when they are within 3% of the named ones, so **21:9 Ultrawide** is 43:18 on a 3440 × 1440 display and 64:27 on a 2560 × 1080 one.
 - Within 0.5% of 16:9 the picture is the original one. Wider than 32:9 it is 32:9. Narrower than 5:4 it stays the original one.
 - A wider picture keeps the height of the render resolution, a taller one its width: the 16:9 part has the size it always had.
 - The target has to fit the memory the game has for its own 4K target (3840 × 2176 texels, counted with the PS4 Pro's blocks of

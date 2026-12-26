@@ -299,7 +299,7 @@ function global:ninja {
         'issueList', 'issueLinux', 'issueUnknown', 'issueGroup', 'issueEmpty', 'platformAlone') { $runs[$name] = Wait-Hidden $running["run $name"] }
     Check ($runs.list.Code -eq 0 -and $runs.list.Text -match '(?m)^UbuntuBuild\s*$' -and $runs.list.Text -match '1 group\(s\), 11 step\(s\)') '-Group UbuntuBuild -List lists the group'
     Check ($runs.list.Text -notmatch 'tsr-|(?m)^(Runtime|Packages|Launcher|Imports)\s*$') 'and no other group or test program'
-    $groups = 'Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner'
+    $groups = 'Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner', 'DisplayRuntimeLogs', 'FeatureParity'
     Check ($runs.listAll.Code -eq 0 -and -not @($groups | Where-Object { $runs.listAll.Text -notmatch "(?m)^$_\s*$" }).Count) '-List lists every group'
     Check ($runs.pass.Code -eq 0 -and $runs.pass.Text -match 'PASS 11/11 \| 0 failures \|') 'the group runs without a build folder, toolchain or download'
     Check ($runs.pass.Text -notmatch 'WANTED|ninja|Building' -and [IO.File]::ReadAllText((Join-Path $bare 'build\logs\validation\latest\validation.log')) -notmatch 'ninja') 'and starts none of them'
@@ -314,7 +314,7 @@ function global:ninja {
     Check ($runs.issueList.Code -eq 0 -and $list.Count -eq 4 -and (@($list | Sort-Object -Unique) -join ' ') -eq 'tsr-save-image-tests tsr-save-thumbnail-tests') '-Issue 7 -List names only its two test programs, for Windows and Linux'
     Check ($runs.issueList.Text -match '(?m)^Windows\s*$' -and $runs.issueList.Text -match '(?m)^Linux\s*$') 'under each platform'
     Check ($runs.issueLinux.Code -eq 0 -and (& $named $runs.issueLinux.Text).Count -eq 2 -and $runs.issueLinux.Text -notmatch '(?m)^Windows\s*$') '-Platform limits the list, and a repeated issue counts once'
-    Check ($runs.issueUnknown.Code -eq 1 -and $runs.issueUnknown.Text -match "Issue '99' has no tests" -and $runs.issueUnknown.Text -notmatch 'PASS|WANTED|100%') 'an unknown issue is refused and nothing runs'
+    Check ($runs.issueUnknown.Code -eq 1 -and $runs.issueUnknown.Text -match "Issue '99' has no tests" -and $runs.issueUnknown.Text -notmatch 'PASS|WANTED|100%') "an unknown issue is refused and nothing runs (exit $($runs.issueUnknown.Code)): $($runs.issueUnknown.Text)"
     foreach ($name in 'issueGroup', 'issueEmpty', 'platformAlone') { Check ($runs[$name].Code -eq 1 -and $runs[$name].Text -match 'error: -' -and $runs[$name].Text -notmatch 'PASS|WANTED') "$($name): refused" }
 
     $ends = @{}

@@ -20,6 +20,7 @@
 #include "utf8.h"
 #include "language_support.h"
 #include "mods/mod_manifest.h"
+#include "options.h"
 
 namespace tsr {
 namespace {
@@ -170,6 +171,22 @@ LauncherSettings::LauncherSettings(std::filesystem::path file) : file_(std::move
         }
     }
     pending_ = saved_;
+    LeaveAutomaticAspect();
+}
+
+// Automatic (Match Display) was removed: such a file gets the original picture, in a window of that shape.
+void LauncherSettings::LeaveAutomaticAspect() {
+    const auto aspect = pending_.find(kDisplayAspectKey);
+    if (aspect == pending_.end() || aspect->second != "auto") {
+        return;
+    }
+    aspect->second = kOriginalAspect;
+    const WindowSize current = SavedWindowSize(*this);
+    const WindowSize window = WindowSizeFor(TSR_ASPECT_ORIGINAL, nullptr, current);
+    if (window != current) {
+        SetInt(kWindowWidthKey, window.width);
+        SetInt(kWindowHeightKey, window.height);
+    }
 }
 
 std::string LauncherSettings::Get(std::string_view key, std::string_view def) const {

@@ -30,6 +30,8 @@ import fmsb  # noqa: E402
 import glyphs  # noqa: E402
 import localize  # noqa: E402
 import markup  # noqa: E402
+from game import LANGUAGES, archives_of  # noqa: E402
+from game_profiles import PROFILES  # noqa: E402
 
 BASE, UPDATE = 'CUSA19620-1.00', 'CUSA19620-1.01'
 LETTERS = 'áàâãéêíóôõúüçÁÀÂÃÉÊÍÓÔÕÚÜÇ'
@@ -115,9 +117,12 @@ MARKS = {'\u0303': box(12, 22, 6, 9), '\u0302': box(14, 20, 5, 9), '\u0301': box
 OUT_OF_PLACE = 'ÿ'  # drawn among the cells that new letters are given
 
 
+FREE_ROW = glyphs.WESTERN.free_row
+
+
 def font(absent):
     """(texture, first page) of a font that draws every Latin-1 letter except these."""
-    width, height = glyphs.COLUMNS * glyphs.CELL_WIDTH + 24, 640
+    width, height = glyphs.TEXTURE_SIDE, 640
     entry = b'made-up.gnf'.ljust(32, b'\0') + bytes(16)
     descriptor = [0, glyphs.BC4 << 20, (width - 1) | (height - 1) << 14, 13 << 20, (width - 1) << 13, 0, 0, 0]
     pixels = width // 4 * (height // 4) * 8
@@ -136,7 +141,7 @@ def font(absent):
         if len(parts) == 2 and parts[1] in MARKS:
             shift = 0 if top == 12 else 8
             drawn.update({(x, y + (shift if y < 20 else 0) - (2 if shift == 0 and y < 20 else 0)): v for (x, y), v in MARKS[parts[1]].items()})
-        at = glyphs.FIRST_FREE_ROW * glyphs.COLUMNS + 2 if letter == OUT_OF_PLACE else cell
+        at = FREE_ROW * glyphs.COLUMNS + 2 if letter == OUT_OF_PLACE else cell
         atlas.write(at, drawn)
         first, last = min(y for _, y in drawn), max(y for _, y in drawn)
         struct.pack_into('<HBbBBBB', page, code * glyphs.RECORD_SIZE, at, 20, 0, 1, first, last - first + 1, 0)
@@ -152,8 +157,9 @@ NO_MOD_IDS = ('', ' ', ' a', 'a ', 'a b', '-a', 'a-', '-', 'Made-Up', 'a.b', 'a.
 
 def facts():
     """What the tools and the launcher have to agree on, one fact a line."""
-    lines = ['font %s %s %s' % entry for entry in glyphs.FONTS]
-    lines += ['page %s %d %d' % (build, index, at + index * glyphs.PAGE_STRIDE) for build, at in glyphs.PAGES.items() for index in range(3)]
+    lines = ['font %s %s' % entry for entry in glyphs.FONTS]
+    lines += ['page %s %s %d %d %s' % (build, language or '-', index, at, font.sha256)
+              for (build, language), (edition, addresses) in glyphs.TABLES.items() for index, (at, font) in enumerate(zip(addresses, edition.fonts))]
     return lines + ['id %d %s' % (valid, text) for valid, texts in ((1, MOD_IDS), (0, NO_MOD_IDS)) for text in texts]
 
 
@@ -177,14 +183,15 @@ class World:
         punctuation = bytearray(glyphs.PAGE_SIZE)
         for code in (0x13, 0x14, 0x18, 0x19, 0x1c, 0x1d, 0x26):
             struct.pack_into('<HB', punctuation, code * glyphs.RECORD_SIZE, 200 + code, 12)
-        image = bytearray(0x100 + 3 * glyphs.PAGE_STRIDE)
-        for index, (_, page) in enumerate(drawn):
-            at = 0x100 + index * glyphs.PAGE_STRIDE
+        stride, after = 0x7800, glyphs.WESTERN.punctuation_offset
+        addresses = tuple(0x100 + index * stride for index in range(3))
+        image = bytearray(0x100 + 3 * stride)
+        for at, (_, page) in zip(addresses, drawn):
             image[at:at + glyphs.PAGE_SIZE] = page
-            image[at + glyphs.PUNCTUATION_OFFSET:at + glyphs.PUNCTUATION_OFFSET + glyphs.PAGE_SIZE] = punctuation
-        glyphs.FONTS = tuple((name, path, hashlib.sha256(page).hexdigest()) for (name, path, _), (_, page) in zip(glyphs.FONTS, drawn))
-        glyphs.PAGES = {BASE: 0x100, UPDATE: 0x100}
-        glyphs.PUNCTUATION = (hashlib.sha256(punctuation).hexdigest(),) * 2
+            image[at + after:at + after + glyphs.PAGE_SIZE] = punctuation
+        fonts = tuple(glyphs.Font(hashlib.sha256(page).hexdigest(), hashlib.sha256(punctuation).hexdigest() if index < 2 else None, 56)
+                      for index, (_, page) in enumerate(drawn))
+        glyphs.TABLES = dict.fromkeys(((BASE, None), (UPDATE, None)), (glyphs.Edition(fonts, after, FREE_ROW), addresses))
         self.pages = [page for _, page in drawn]
         self.image = folder / 'boot.bin'
         self.image.write_bytes(b'TSRBOOT1' + struct.pack('<Q', len(image)) + b'relocations' + image)
@@ -397,7 +404,7 @@ def brazilian_letters():
     mod = portuguese_mod('mod-every-letter')
     manifest = json.loads((mod / 'manifest.json').read_text(encoding='utf-8'))
     game = localize.open_target([BASE, str(world.base)])
-    for (name, path, _), page in zip(glyphs.FONTS, world.pages):
+    for (name, path), page in zip(glyphs.FONTS, world.pages):
         records = {chr(g['code']): bytes.fromhex(g['record']) for g in manifest['glyphs'] if g['font'] == name}
         check(set(records) == (set() if name == 'fontdigi' else set(ABSENT)), name + ' gets the letters it lacks and no other')
         if not records:
@@ -812,10 +819,68 @@ def facts_for_the_launcher():
     lines = data.decode('utf-8').split('\n')
     check(lines.pop() == '' and lines == world.told and not data.startswith(b'\xef\xbb\xbf'), 'one fact a line, as it is')
     fonts = [line.split(' ') for line in lines if line.startswith('font ')]
-    check(len(fonts) == len(glyphs.FONTS) and all(len(font) == 4 and len(font[3]) == 64 and not set(font[3]) - set('0123456789abcdef') for font in fonts),
-          'the SHA-256 of a page is 64 digits: %s' % fonts)
+    check(len(fonts) == len(glyphs.FONTS) and all(len(font) == 3 for font in fonts), 'the fonts: %s' % fonts)
+    pages = [line.split(' ') for line in lines if line.startswith('page ')]
+    check(all(len(page) == 6 and len(page[5]) == 64 and not set(page[5]) - set('0123456789abcdef') for page in pages),
+          'the SHA-256 of a page is 64 digits: %s' % pages)
+    builds = {'%s-%s' % (title, version) for title, profile in PROFILES.items() for version in profile['versions']}
+    check(len(builds) == 9 and {page[1] for page in pages} == builds, 'every supported build has letter tables')
     for valid, texts in (('1', MOD_IDS), ('0', NO_MOD_IDS)):
         check(tuple(line[5:] for line in lines if line.startswith('id %s ' % valid)) == texts, 'ids that are %s' % valid)
+
+
+MARKED = 'áàâãäåçéíîïñóõúüýÁÂÃÇÉÍÕÚÑ'
+
+
+def plain_font(cell_height, textures, used):
+    """(texture, first page) of a font with ASCII letters alone, whose records name no rows, as in Japan and Asia."""
+    side = glyphs.TEXTURE_SIDE
+    descriptor = [0, glyphs.BC4 << 20, (side - 1) | (side - 1) << 14, 13 << 20, (side - 1) << 13, 0, 0, 0]
+    gnf = (b'GNF ' + bytes(12) + struct.pack('<8I', *descriptor)).ljust(0x100, b'\0') + bytes(side * side // 2)
+    section = struct.pack('<4sII', b'FTX0', len(gnf), 0x40).ljust(0x40, b'\0') + gnf
+    names = b''.join((b'made-up-%d.gnf' % index).ljust(32, b'\0') + bytes(16) for index in range(textures))
+    first = 0x20 + len(names)
+    blob = struct.pack('<4sIII', b'FTEX', 0, first, textures).ljust(0x20, b'\0') + names + section * textures
+    atlas, page = glyphs.Atlas(blob, cell_height), bytearray(glyphs.PAGE_SIZE)
+    for cell, code in enumerate(range(0x21, 0x7f), 1):
+        letter = chr(code)
+        drawn = box(6, 24, 8 if letter.isupper() else 18, cell_height - 3)
+        if letter in 'ij':
+            drawn = {**box(12, 16, 18, cell_height - 3), **box(12, 16, 10, 14)}
+        atlas.write(cell, drawn)
+        struct.pack_into('<HBbBBBB', page, code * glyphs.RECORD_SIZE, cell, 28, 0, 7, 0, 0, 0)
+    atlas.write(used, box(4, 40, 4, 40))
+    return bytes(atlas.blob), bytes(page)
+
+
+def every_edition():
+    for (build, language_), (edition, addresses) in world.tables.items():
+        languages = [language_] if language_ else [name for name in LANGUAGES if archives_of(build, name)]
+        check(len(addresses) == len(edition.fonts) and languages, '%s has fonts and a language: %s' % (build, languages))
+    check(archives_of('CUSA10602-1.03', 'japanese') == ['ROBO.CPK', 'ROBO_PATCH.CPK', 'ROBO_PATCH2.CPK'], 'the Japanese archives')
+    check(archives_of('CUSA18093-1.00', 'tchinese') == ['ROBO_CN.CPK', 'ROBO_TW.CPK'], 'Traditional Chinese is laid over Simplified Chinese')
+    check(archives_of('CUSA18093-1.00', 'schinese') == ['ROBO_CN.CPK'], 'which is read alone')
+    check(archives_of('CUSA10602-1.00', 'english') == [] and archives_of('CUSA19610-1.00', 'japanese') == [], 'no language a build does not have')
+
+    for name, edition in (('Japan', glyphs.JAPANESE), ('Simplified Chinese', glyphs.SIMPLIFIED), ('Traditional Chinese', glyphs.TRADITIONAL)):
+        for font_, textures in zip(edition.fonts, (2, 3 if edition is glyphs.JAPANESE else 2)):
+            used = edition.free_row * glyphs.COLUMNS
+            blob, page = plain_font(font_.cell_height, textures, used)
+            made, records = glyphs.compose(blob, page, MARKED, font_.cell_height, edition.free_row)
+            check(set(records) == set(MARKED) and len(made) == len(blob), name + ' gets every letter')
+            atlas, whole = glyphs.Atlas(made, font_.cell_height), glyphs.apply_records(page, records)
+            cells = [glyphs.record(whole, letter)[0] for letter in MARKED]
+            check(len(set(cells)) == len(cells) and min(cells) > used, name + ' uses blank cells only')
+            check(atlas.read(used) == box(4, 40, 4, 40), 'what was drawn there stays')
+            for letter in MARKED:
+                cell, width, _, top, height = glyphs.record(whole, letter)
+                base = atlas.read(glyphs.record(whole, unicodedata.normalize('NFD', letter)[0])[0])
+                drawn = atlas.read(cell)
+                check(drawn and drawn != base and (width, top, height) == (28, 0, 0), '%s of %s has its mark and its letter\'s record' % (letter, name))
+                if letter not in 'çÇ':
+                    check(max(y for _, y in drawn) == max(y for _, y in base), '%s of %s stands on the line' % (letter, name))
+    wide = markup.width('ab\u3042', {'a': 10, 'b': 12})
+    check(wide == 22 + markup.FULL_WIDTH, 'ideographs and kana are counted: %d' % wide)
 
 
 def shared_rules(folder):
@@ -848,6 +913,7 @@ SCENARIOS = (
     (210, 'a build that fails leaves the earlier mod and nothing else', failing_builds),
     (211, 'these tests at once, again, in other places', runs_of_these_tests),
     (216, 'what the launcher\'s tests are told', facts_for_the_launcher),
+    (244, 'the letters of the Japanese and Asian editions', every_edition),
 )
 
 
@@ -869,10 +935,10 @@ def new_folder(given):
 
 def run_scenarios(folder, scenarios):
     global world
-    told = facts()  # of the game's own letters, not of the made-up ones
+    told, tables = facts(), glyphs.TABLES  # of the game's own letters, not of the made-up ones
     write_lines(folder / 'facts.txt', told)
     world = World(folder)
-    world.told = told
+    world.told, world.tables = told, tables
     shared_rules(folder)
     for number, name, scenario in scenarios:
         checks_before, failures_before = checks, failures

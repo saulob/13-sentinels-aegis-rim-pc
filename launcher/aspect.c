@@ -4,7 +4,6 @@
 
 const TsrAspect tsr_aspects[TSR_ASPECT_COUNT] = {
     {"16:9", "16:9 Original", 16, 9, {{1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3200, 1800}, {3840, 2160}}},
-    {"auto", "Automatic (Match Display)", 0, 0, {{0, 0}}},
     {"16:10", "16:10", 16, 10, {{1280, 800}, {1920, 1200}, {2560, 1600}, {3840, 2400}}},
     {"21:9", "21:9 Ultrawide", 64, 27, {{2560, 1080}, {3440, 1440}, {3840, 1600}, {5120, 2160}}},
     {"32:9", "32:9 Super Ultrawide", 32, 9, {{3840, 1080}, {5120, 1440}, {7680, 2160}}},
@@ -38,10 +37,6 @@ TsrSize tsr_aspect_shape(int aspect, TsrSize display, TsrSize window, const char
     const char *unused;
     if (!source) source = &unused;
     if (aspect < 0 || aspect >= TSR_ASPECT_COUNT) aspect = TSR_ASPECT_ORIGINAL;
-    if (aspect == TSR_ASPECT_AUTOMATIC) {
-        *source = "display";
-        return display;
-    }
     const TsrSize nominal = {tsr_aspects[aspect].width, tsr_aspects[aspect].height};
     if (aspect != TSR_ASPECT_ORIGINAL) {
         if (close_to(ratio(window), ratio(nominal), kSameClass)) {
@@ -78,7 +73,6 @@ TsrView tsr_view_select(const TsrViewChoice *choice, const TsrResolution *resolu
     const TsrSize shape = tsr_aspect_shape(choice->aspect, display, window, &source);
     const double most = 32.0 / 9.0, least = 5.0 / 4.0;
     double wanted = ratio(shape);
-    if (wanted <= 0) return original(resolution, shape, source, "the display's size is not known");
     const TsrAspectKind kind = tsr_aspect_kind(shape.width, shape.height);
     if (kind == TSR_ASPECT_NONE) return original(resolution, shape, source, "the picture is 16:9");
     if (wanted < least * (1 - kSameShape)) return original(resolution, shape, source, "the display is narrower than 5:4");

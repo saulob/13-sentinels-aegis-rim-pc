@@ -15,8 +15,7 @@ namespace TsrSettings {
 
 enum Feature : unsigned {
     RenderResolution = 1u << 0,
-    WideView = 1u << 1,
-    AllFeatures = (1u << 2) - 1,
+    AllFeatures = RenderResolution,
 };
 
 struct Values {

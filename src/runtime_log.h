@@ -42,6 +42,9 @@ void runtime_log_mark_crash(void);
 /* Records the file this run writes; called by runtime_log_start. */
 void runtime_log_set_session_path(const char *path);
 
+/* Names this run's log in the file TSR_RUN_LOG_REPORT points at, and keeps it for the script that asked. */
+void runtime_log_report(const char *path);
+
 /* Idempotent: discards this run's log when the decision above says so. Registered by
  * runtime_log_install_cleanup for normal exits and called explicitly before hard exits. */
 void runtime_log_finalize(void);

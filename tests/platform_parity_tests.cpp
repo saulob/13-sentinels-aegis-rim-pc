@@ -257,7 +257,7 @@ void TestWindowsOnly() {
     CHECK(Has(launcher, "if (kSeparateGameProcessAvailable) {\n            ui.Toggle(\"Allow overlay programs\""));
     // The Direct3D 11 entry of the launcher's and the in-game menu's renderer lists sits inside #ifdef _WIN32.
     const auto windows_only_entry = [](const std::string& text) {
-        const size_t entry = text.find("{\"d3d11\", \"Direct3D 11 (experimental)\"}");
+        const size_t entry = text.find("{\"d3d11\", \"Direct3D 11\"}");
         if (entry == std::string::npos) return false;
         const size_t opened = text.rfind("#ifdef _WIN32", entry), closed = text.rfind("#endif", entry);
         return opened != std::string::npos && (closed == std::string::npos || closed < opened) &&

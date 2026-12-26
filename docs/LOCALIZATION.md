@@ -104,8 +104,11 @@ cell of the player's own font, from the font's letter and the accent of another 
 Every other letter keeps its picture and record.
 
 Of the 26 letters Brazilian Portuguese needs, `font` and `fontbt` lack six: `ã õ Ã Ê Ô Õ`. `fontdigi` has them all.
-Dashes, curved quotes and the ellipsis are in the fonts. This is known for the American and European versions. The
-Japanese and Asian ones have other fonts and are not supported by these tools.
+Dashes, curved quotes and the ellipsis are in the fonts.
+
+The Japanese and Asian versions have `font` and `fontbt` only: there is no `fontdigi`. In the Asian version Traditional
+and Simplified Chinese each have a texture and records of their own. The tools draw the missing letters into the font of
+the language the texts came from, so such a mod is for that version and language only.
 
 **Pictures with text** are in textures, such as the title menu, the battle interface and the built-in manual. The tools
 count them but do not edit them. `scripts/prompts/ftex.py` shows them as PNG.

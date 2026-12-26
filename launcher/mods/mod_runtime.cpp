@@ -18,17 +18,17 @@ namespace {
 
 namespace fs = std::filesystem;
 
-std::string GlyphProblem(const InstalledMod& mod, const GameBuild& build, const SessionOptions& options) {
+std::string GlyphProblem(const InstalledMod& mod, const GameBuild& build, std::string_view language, const SessionOptions& options) {
     constexpr char kOther[] = "the installed game's letter tables are not the ones it changes";
     const std::span<const uint8_t> image = options.image;
-    if (image.empty()) return mod.manifest.glyphs.empty() || !ReadGlyphPages(options.image_dir, build).empty() ? "" : kOther;
+    if (image.empty()) return mod.manifest.glyphs.empty() || !ReadGlyphPages(options.image_dir, build, language).empty() ? "" : kOther;
     std::optional<uint8_t> checked;
     for (const GlyphRecord& glyph : mod.manifest.glyphs) {
         if (checked == glyph.font) continue;
         checked = glyph.font;
-        const std::optional<uint64_t> address = GlyphPageAddress(build, glyph.font);
+        const std::optional<uint64_t> address = GlyphPageAddress(build, glyph.font, language);
         if (!address || *address > image.size() || image.size() - *address < kGlyphPageSize ||
-            !IsOriginalGlyphPage(image.subspan(size_t(*address), kGlyphPageSize), glyph.font)) {
+            !IsOriginalGlyphPage(image.subspan(size_t(*address), kGlyphPageSize), build, glyph.font, language)) {
             return kOther;
         }
     }
@@ -59,7 +59,7 @@ std::string UseProblem(const InstalledMod& mod, const fs::path& mods, const Game
         }
         if (!fingerprint.empty()) cache.SetGameVerified(key, fingerprint);
     }
-    return GlyphProblem(mod, build, options);
+    return GlyphProblem(mod, build, session.language->key, options);
 }
 
 } // namespace
@@ -143,7 +143,7 @@ int StartMods(const TsrModsStart& start) {
         return -1;
     }
     for (const GlyphRecord& glyph : overlay.glyphs) {
-        std::memcpy(start.image + *GlyphPageAddress(*build, glyph.font) + size_t(glyph.code) * kGlyphRecordSize, glyph.data.data(), kGlyphRecordSize);
+        std::memcpy(start.image + *GlyphPageAddress(*build, glyph.font, session->language->key) + size_t(glyph.code) * kGlyphRecordSize, glyph.data.data(), kGlyphRecordSize);
     }
     for (const InstalledMod* mod : session->plan.applied) {
         std::printf("Mods: in use: %s %s, %zu files, %zu letter records%s\n", mod->id.c_str(), mod->manifest.version.c_str(),

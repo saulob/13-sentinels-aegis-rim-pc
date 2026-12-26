@@ -20,6 +20,7 @@
 #include "tsr_launcher.h"
 #include "tsr_options_menu.h"
 #include "tsr_resolution.h"
+#include "../gpu/shadps4/video_core/renderer_opengl/gl_post_plan.h"
 
 namespace fs = std::filesystem;
 using namespace tsr;
@@ -317,7 +318,7 @@ void TestOriginalPicture() {
     const TsrSize displays[] = {{0, 0}, {1280, 720}, {1366, 768}, {1920, 1080}, {3840, 2160}, {3440, 1440}, {5120, 1440}, {1280, 800}, {1280, 1024}};
     for (const TsrResolution& resolution : tsr_resolutions) {
         for (const TsrSize display : displays) {
-            for (const TsrViewChoice& choice : {TsrViewChoice{TSR_ASPECT_ORIGINAL, 0, 0}, {TSR_ASPECT_ORIGINAL, 1, 1}, {TSR_ASPECT_AUTOMATIC, 0, 0}}) {
+            for (const TsrViewChoice& choice : {TsrViewChoice{TSR_ASPECT_ORIGINAL, 0, 0}, {TSR_ASPECT_ORIGINAL, 1, 1}, {tsr_aspect_index("21:9"), 0, 0}}) {
                 const TsrView view = tsr_view_select(&choice, &resolution, display, display);
                 CHECK(view.kind == TSR_ASPECT_NONE && view.target.width == resolution.width && view.target.height == resolution.height);
                 CHECK(view.pro_memory == resolution.pro_memory && !view.reduced);
@@ -388,7 +389,13 @@ void TestMenusAgree() {
     const Setting& aspect = SettingOf(Id::AspectRatio);
     CHECK(aspect.choices.size() == TSR_ASPECT_COUNT && aspect.choices[0].value == kOriginalAspect);
     for (const Id id : {Id::AspectRatio, Id::TrueUltrawide, Id::TrueAspectRatio}) {
-        CHECK(SettingOf(id).apply == Apply::Restart && SettingOf(id).feature == TsrSettings::WideView);
+        CHECK(SettingOf(id).apply == Apply::Restart && SettingOf(id).feature == 0 && SettingOf(id).page == Page::Display);
+    }
+    // Display's order: Aspect Ratio, then the row that depends on it, then VSync. The launcher's choices, in its order.
+    CHECK(int(Id::DisplayMode) < int(Id::AspectRatio) && int(Id::TrueUltrawide) == int(Id::AspectRatio) + 1 &&
+          int(Id::TrueAspectRatio) == int(Id::AspectRatio) + 2 && int(Id::VSync) > int(Id::TrueAspectRatio));
+    for (size_t i = 0; i < aspect.choices.size() && i < TSR_ASPECT_COUNT; ++i) {
+        CHECK(aspect.choices[i].value == tsr_aspects[i].key && aspect.choices[i].label == tsr_aspects[i].name);
     }
     CHECK(std::string_view(aspect.key) == kDisplayAspectKey && std::string_view(SettingOf(Id::TrueUltrawide).key) == kTrueUltrawideKey &&
           std::string_view(SettingOf(Id::TrueAspectRatio).key) == kTrueAspectRatioKey);
@@ -487,6 +494,36 @@ void TestBackends() {
           std::string::npos);
 }
 
+// OpenGL and Direct3D 11 choose the passes and sizes the Vulkan presenter does.
+void TestPicturePasses() {
+    const OpenGL::PostPlan off = OpenGL::PlanPicture(false, false, false, 1920, 1080, 3840, 2160);
+    CHECK(!off.Any() && !off.rcas && off.width == 1920 && off.height == 1080);
+    const OpenGL::PostPlan smaa = OpenGL::PlanPicture(true, false, false, 1920, 1080, 3840, 2160);
+    CHECK(smaa.Any() && smaa.smaa && !smaa.fsr && smaa.width == 1920 && smaa.height == 1080);
+    const OpenGL::PostPlan enlarged = OpenGL::PlanPicture(false, true, true, 1920, 1080, 3840, 2160);
+    CHECK(enlarged.fsr && enlarged.rcas && enlarged.width == 3840 && enlarged.height == 2160);
+    const OpenGL::PostPlan boxed = OpenGL::PlanPicture(false, true, false, 1280, 720, 1920, 1200);
+    CHECK(boxed.fsr && !boxed.rcas && boxed.width == 1920 && boxed.height == 1080);
+    const OpenGL::PostPlan reduced = OpenGL::PlanPicture(true, true, false, 3840, 2160, 1920, 1080);
+    CHECK(reduced.smaa && !reduced.fsr && reduced.width == 3840 && reduced.height == 2160);
+    const OpenGL::PostPlan hidden = OpenGL::PlanPicture(false, true, true, 1920, 1080, 0, 0);
+    CHECK(!hidden.fsr && hidden.width == 1920 && hidden.height == 1080);
+    for (const auto& [width, height] : {std::pair{1920, 1080}, {2560, 1080}, {3840, 2160}, {1440, 1080}}) {
+        for (const bool fsr1 : {false, true}) {
+            for (const bool rcas : {false, true}) {
+                const OpenGL::PostPlan plan = OpenGL::PlanPicture(false, fsr1, rcas, width, height, 2560, 1440);
+                const TsrPicture::Area shown = TsrPicture::Fit(width, height, 2560, 1440);
+                CHECK(plan.fsr == TsrGraphics::FsrPassRuns(fsr1, rcas, width, height, shown.width, shown.height));
+            }
+        }
+    }
+    const fs::path video = fs::path(TSR_SOURCE_DIR) / "gpu" / "shadps4" / "video_core";
+    CHECK(ReadText(video / "renderer_vulkan" / "host_passes" / "fsr_pass.cpp").find("TsrGraphics::FsrPassRuns(") !=
+          std::string::npos);
+    const std::string opengl = ReadText(video / "renderer_opengl" / "gl_presenter.cpp");
+    CHECK(opengl.find("PlanPicture(") != std::string::npos);
+}
+
 } // namespace
 
 int main() {
@@ -500,6 +537,7 @@ int main() {
     TestSettings();
     TestMenusAgree();
     TestBackends();
+    TestPicturePasses();
     std::printf("graphics: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

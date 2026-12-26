@@ -70,9 +70,9 @@ constexpr const char* PageNote(Page page) {
     switch (page) {
     case Page::Display:
         return "Window size, Monitor and Graphics card are launcher-only: change them before pressing Play. Aspect Ratio "
-               "applies after a restart.";
+               "and True Ultrawide or True Aspect Ratio apply after a restart.";
     case Page::Graphics:
-        return "Renderer, render resolution, True Ultrawide, True Aspect Ratio and texture filtering apply after a restart.";
+        return "Renderer, render resolution and texture filtering apply after a restart.";
     case Page::Gameplay:
         return "Language is launcher-only.";
     case Page::Cheats:
@@ -98,25 +98,20 @@ inline constexpr Choice kHiddenShown[] = {{"0", "Hidden"}, {"1", "Shown"}};
 inline constexpr Choice kRenderers[] = {
     {"auto", "Auto"},
     {"vulkan", "Vulkan"},
-    {"opengl", "OpenGL (experimental)"},
+    {"opengl", "OpenGL"},
 #ifdef _WIN32
-    {"d3d11", "Direct3D 11 (experimental)"},
+    {"d3d11", "Direct3D 11"},
 #endif
 };
-#ifdef _WIN32
 inline constexpr char kRendererHelp[] =
-    "Vulkan is the supported renderer. OpenGL and Direct3D 11 are experimental. Direct3D 11 is intended mainly for "
-    "Windows systems where Vulkan or OpenGL has problems. Auto uses OpenGL only when Vulkan cannot run.";
-#else
-inline constexpr char kRendererHelp[] =
-    "Vulkan is the supported renderer. OpenGL is experimental. Auto uses OpenGL only when Vulkan cannot run.";
-#endif
+    "Selects the graphics API used to render the game. Changes take effect the next time the game starts.";
 inline constexpr Choice kRenderResolutions[] = {{"480p", "480p"},   {"720p", "720p"},   {"native", "Native (1080p)"},
                                                 {"1440p", "1440p"}, {"1800p", "1800p"}, {"4K", "4K"}};
-inline constexpr Choice kDisplayAspects[] = {{"16:9", "16:9 Original"},        {"auto", "Automatic (Match Display)"},
-                                             {"16:10", "16:10"},               {"21:9", "21:9 Ultrawide"},
-                                             {"32:9", "32:9 Super Ultrawide"}, {"4:3", "4:3"},
-                                             {"5:4", "5:4"}};
+inline constexpr Choice kDisplayAspects[] = {{"16:9", "16:9 Original"},        {"16:10", "16:10"},
+                                             {"21:9", "21:9 Ultrawide"},       {"32:9", "32:9 Super Ultrawide"},
+                                             {"4:3", "4:3"},                   {"5:4", "5:4"}};
+constexpr bool WiderAspect(std::string_view aspect) { return aspect == "21:9" || aspect == "32:9"; }
+constexpr bool TallerAspect(std::string_view aspect) { return aspect == "16:10" || aspect == "4:3" || aspect == "5:4"; }
 inline constexpr Choice kUpscaling[] = {{"0", "Off"}, {"1", "FSR 1"}};
 inline constexpr Choice kAntiAliasing[] = {{"0", "Off"}, {"1", "SMAA"}};
 inline constexpr Choice kDisplayModes[] = {{"windowed", "Windowed"}, {"borderless", "Borderless Fullscreen"}};
@@ -133,11 +128,11 @@ inline constexpr Choice kStrengths[] = {
 enum class Id {
     DisplayMode,
     AspectRatio,
+    TrueUltrawide,
+    TrueAspectRatio,
     VSync,
     Renderer,
     RenderResolution,
-    TrueUltrawide,
-    TrueAspectRatio,
     Presentation,
     Upscaling,
     Sharpening,
@@ -164,8 +159,13 @@ inline constexpr Setting kSettings[] = {
     {Id::DisplayMode, Page::Display, "display_mode", "Display mode",
      "Borderless Fullscreen fills the monitor. F11 also switches it.", Apply::Live, kDisplayModes},
     {Id::AspectRatio, Page::Display, "display_aspect", "Aspect Ratio",
-     "The shape True Ultrawide and True Aspect Ratio show the game in. Automatic uses the display's own.", Apply::Restart,
-     kDisplayAspects, TsrSettings::WideView},
+     "Sets the game's target rendering format and the Window size choices.", Apply::Restart, kDisplayAspects},
+    {Id::TrueUltrawide, Page::Display, "true_ultrawide", "True Ultrawide",
+     "Expands the horizontal view while preserving the original proportions. Available with 21:9 and 32:9.",
+     Apply::Restart, kOffOn},
+    {Id::TrueAspectRatio, Page::Display, "true_aspect_ratio", "True Aspect Ratio",
+     "Expands the vertical view while preserving the original proportions. Available with 16:10, 4:3 and 5:4.",
+     Apply::Restart, kOffOn},
     {Id::VSync, Page::Display, "vsync", "VSync",
      "On prevents tearing. Off allows it, for the lowest latency and G-Sync/FreeSync.", Apply::Live, kOffOn},
     {Id::Renderer, Page::Graphics, "renderer", "Renderer", kRendererHelp, Apply::Restart, kRenderers},
@@ -173,12 +173,6 @@ inline constexpr Setting kSettings[] = {
      "The size of the game's own render targets, scaled to the window. Above 1080p the game uses its PS4 Pro path; "
      "1440p and above need a powerful graphics card.",
      Apply::Restart, kRenderResolutions, TsrSettings::RenderResolution},
-    {Id::TrueUltrawide, Page::Graphics, "true_ultrawide", "True Ultrawide",
-     "Shows more of the scenes to the left and right when Aspect Ratio is wider than 16:9. Experimental.", Apply::Restart,
-     kOffOn, TsrSettings::WideView},
-    {Id::TrueAspectRatio, Page::Graphics, "true_aspect_ratio", "True Aspect Ratio",
-     "Shows more of the scenes above and below when Aspect Ratio is taller than 16:9. Experimental.", Apply::Restart,
-     kOffOn, TsrSettings::WideView},
     {Id::Presentation, Page::Graphics, "presentation", "Presentation",
      "How the picture fits a window or display with a different aspect ratio.", Apply::Live, kPresentations},
     {Id::Upscaling, Page::Graphics, "fsr1", "Upscaling",
@@ -290,7 +284,26 @@ class Options {
 public:
     explicit Options(TsrSettings::Values& values) : values_(values) {}
 
+    // Aspect Ratio has one row under it: True Aspect Ratio for a taller shape, else True Ultrawide.
+    bool Listed(Id id) const {
+        if (id != Id::TrueUltrawide && id != Id::TrueAspectRatio) {
+            return true;
+        }
+        return (id == Id::TrueAspectRatio) == TallerAspect(Shown(Id::AspectRatio));
+    }
+
+    // False when the chosen shape gives the setting nothing to do: it then shows Off and keeps its saved value.
+    bool Applies(Id id) const {
+        if (id == Id::TrueUltrawide) {
+            return WiderAspect(Shown(Id::AspectRatio));
+        }
+        return id != Id::TrueAspectRatio || TallerAspect(Shown(Id::AspectRatio));
+    }
+
     std::string Shown(Id id) const {
+        if (!Applies(id)) {
+            return "0";
+        }
         const std::string& pending = pending_[size_t(id)];
         return pending.empty() ? Current(values_, id) : pending;
     }
@@ -301,8 +314,8 @@ public:
     void Restarted() { pending_ = {}; }
 
     bool RestartPending() const {
-        for (const std::string& pending : pending_) {
-            if (!pending.empty()) {
+        for (size_t i = 0; i < pending_.size(); ++i) {
+            if (!pending_[i].empty() && Applies(Id(i))) {
                 return true;
             }
         }
@@ -311,7 +324,7 @@ public:
 
     Outcome Choose(Id id, std::string_view value) {
         const Setting& setting = SettingOf(id);
-        if (ChoiceIndex(setting, value) < 0 || Shown(id) == value) {
+        if (!Applies(id) || ChoiceIndex(setting, value) < 0 || Shown(id) == value) {
             return {};
         }
         if (setting.apply == Apply::Live) {

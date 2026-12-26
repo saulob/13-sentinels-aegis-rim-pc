@@ -307,19 +307,23 @@ private:
         }
         if (identity_.kind != FileKind::kUnknown) return Fail(ImportStatus::kUnknownExecutable, "", identity_.problem);
         SelfImage image = ReadSelf(executable_);
-        std::vector<Bytes> original;
-        for (const InstalledBuild& installed : installed_) {
-            original = ReadGlyphPages(BuildPaths(roots_, *installed.build).image_dir, *installed.build);
-            if (!original.empty()) break;
-        }
-        for (size_t font = 0; font < original.size(); ++font) {
-            const std::optional<uint64_t> address = GlyphPageAddress(*named_, font);
-            const std::optional<size_t> at = address ? PageInElf(image, *address) : std::nullopt;
-            if (!at) return Fail(ImportStatus::kUnknownExecutable, "", "the font tables are not where the build has them");
-            const std::span<uint8_t> page(image.elf.data() + *at, kGlyphPageSize);
-            const std::vector<GlyphRecord> changed = ChangedGlyphs(font, original[font], page);
-            glyphs_.insert(glyphs_.end(), changed.begin(), changed.end());
-            std::copy(original[font].begin(), original[font].end(), page.begin());
+        for (const TextLanguage& language : named_->text_languages) {
+            std::vector<Bytes> original;
+            for (const InstalledBuild& installed : installed_) {
+                original = ReadGlyphPages(BuildPaths(roots_, *installed.build).image_dir, *installed.build, language.key);
+                if (!original.empty()) break;
+            }
+            for (size_t font = 0; font < original.size(); ++font) {
+                const std::optional<uint64_t> address = GlyphPageAddress(*named_, font, language.key);
+                const std::optional<size_t> at = address ? PageInElf(image, *address) : std::nullopt;
+                if (!at) return Fail(ImportStatus::kUnknownExecutable, "", "the font tables are not where the build has them");
+                const std::span<uint8_t> page(image.elf.data() + *at, kGlyphPageSize);
+                // Empty when another language shares the page: it is restored already.
+                const std::vector<GlyphRecord> changed = ChangedGlyphs(font, original[font], page);
+                if (!changed.empty()) glyph_pages_.push_back(*address);
+                glyphs_.insert(glyphs_.end(), changed.begin(), changed.end());
+                std::copy(original[font].begin(), original[font].end(), page.begin());
+            }
         }
         const CanonicalIdentity restored = CanonicalIdentityOf(executable_, image);
         if (glyphs_.empty() || !IsBuildCanonical(*named_, restored.sha256)) {
@@ -342,6 +346,11 @@ private:
             language_ = language;
         }
         if (!language_) language_ = LanguageOfArchive(*named_, archives_.front()->name);
+        for (const uint64_t page : glyph_pages_) {
+            bool shown = false;
+            for (size_t font = 0; font < GlyphFonts().size(); ++font) shown = shown || GlyphPageAddress(*named_, font, language_->key) == page;
+            if (!shown) return Fail(ImportStatus::kIncompatible, "It changes the letters of more than one language of the game.");
+        }
         return true;
     }
 
@@ -687,6 +696,7 @@ private:
     std::vector<std::unique_ptr<PackageArchive>> archives_;
     std::vector<Candidate> changes_;
     std::vector<GlyphRecord> glyphs_;
+    std::vector<uint64_t> glyph_pages_; // addresses of the pages those records change
     std::map<std::string, std::string> excluded_; // build key: why it cannot use the mod
     std::vector<std::string> content_;
     ModManifest manifest_;
@@ -697,7 +707,7 @@ private:
 
 } // namespace
 
-std::vector<Bytes> ReadGlyphPages(const fs::path& image_dir, const GameBuild& build) {
+std::vector<Bytes> ReadGlyphPages(const fs::path& image_dir, const GameBuild& build, std::string_view language) {
     std::ifstream in(installfs::Extended(image_dir / "boot.bin"), std::ios::binary | std::ios::ate);
     const std::streamoff file_size = in ? std::streamoff(in.tellg()) : 0;
     uint8_t head[16];
@@ -711,11 +721,12 @@ std::vector<Bytes> ReadGlyphPages(const fs::path& image_dir, const GameBuild& bu
     if (image_size > uint64_t(file_size) - sizeof(head)) return {};
     std::vector<Bytes> pages;
     for (size_t font = 0; font < GlyphFonts().size(); ++font) {
-        const std::optional<uint64_t> address = GlyphPageAddress(build, font);
-        if (!address || *address + kGlyphPageSize > image_size) return {};
+        const std::optional<uint64_t> address = GlyphPageAddress(build, font, language);
+        if (!address) continue;
+        if (*address + kGlyphPageSize > image_size) return {};
         Bytes page(kGlyphPageSize);
         in.seekg(file_size - std::streamoff(image_size) + std::streamoff(*address));
-        if (!in.read(reinterpret_cast<char*>(page.data()), std::streamsize(page.size())) || !IsOriginalGlyphPage(page, font)) return {};
+        if (!in.read(reinterpret_cast<char*>(page.data()), std::streamsize(page.size())) || !IsOriginalGlyphPage(page, build, font, language)) return {};
         pages.push_back(std::move(page));
     }
     return pages;

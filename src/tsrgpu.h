@@ -20,7 +20,6 @@ typedef struct {
 /* The game window's title in every region, never the localized param.sfo TITLE. */
 #define TSR_WINDOW_TITLE "13 Sentinels: Aegis Rim"
 #define TSR_GPU_FEATURE_RENDER_RESOLUTION (1u << 0)
-#define TSR_GPU_FEATURE_WIDE_VIEW (1u << 1)
 /* 1 when a video core is linked in, 0 for the stub. */
 int tsrgpu_available(void);
 /* Registers kernel event queues (needed with or without graphics). */

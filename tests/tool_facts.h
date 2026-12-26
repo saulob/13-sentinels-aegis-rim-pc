@@ -1,7 +1,7 @@
 // facts.txt of tests/localization_tests.py: what the localization tools know and the launcher has to know as well. UTF-8
 // without a byte order mark, one fact a line, LF or CRLF:
-//   font NAME TEXTURE SHA256
-//   page BUILD FONT ADDRESS
+//   font NAME TEXTURE
+//   page BUILD LANGUAGE FONT ADDRESS SHA256    the language is - when the build has one table for all of its languages
 //   id 1|0 TEXT             whether a mod can have it as its id; the text goes on to the end of the line
 #pragma once
 
@@ -13,11 +13,12 @@
 
 struct ToolFacts {
     struct Font {
-        std::string_view name, texture, sha256;
+        std::string_view name, texture;
     };
     struct Page {
-        std::string_view build;
+        std::string_view build, language; // no language: every one of the build
         uint64_t font = 0, address = 0;
+        std::string_view sha256;
     };
     struct Id {
         bool valid = false;
@@ -76,23 +77,27 @@ constexpr std::string_view AddFact(std::string_view line, ToolFacts& facts) {
     }
     const size_t space = std::min(line.find(' '), line.size());
     const std::string_view kind = line.substr(0, space), rest = line.substr(std::min(space + 1, line.size()));
-    if (std::array<std::string_view, 3> words; kind == "font") {
+    if (kind == "font") {
+        std::array<std::string_view, 2> words;
         if (!Words(rest, words)) {
-            return "not three words";
+            return "not two words";
         }
-        if (!IsSha256(words[2])) {
-            return "not a SHA-256";
-        }
-        facts.fonts.push_back({words[0], words[1], words[2]});
+        facts.fonts.push_back({words[0], words[1]});
     } else if (kind == "page") {
+        std::array<std::string_view, 5> words;
         ToolFacts::Page page;
         if (!Words(rest, words)) {
-            return "not three words";
+            return "not five words";
         }
-        if (!Number(words[1], page.font) || !Number(words[2], page.address)) {
+        if (!Number(words[2], page.font) || !Number(words[3], page.address)) {
             return "not a number";
         }
+        if (!IsSha256(words[4])) {
+            return "not a SHA-256";
+        }
         page.build = words[0];
+        page.language = words[1] == "-" ? std::string_view() : words[1];
+        page.sha256 = words[4];
         facts.pages.push_back(page);
     } else if (kind == "id") {
         if (!rest.starts_with("1 ") && !rest.starts_with("0 ")) {

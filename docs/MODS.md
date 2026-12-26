@@ -95,7 +95,7 @@ off too.
 | `resources[].size`, `sha256` | Of the mod's file, at most 64 MB |
 | `resources[].builds` | Optional: the versions this file is for, when not all of the mod's |
 | `resources[].sources` | Optional: SHA-256 of the game's own file it was made from, by version. The mod is then only used with exactly that file |
-| `glyphs` | Optional: letter records of the game's fonts, `{"font": "font", "code": 227, "record": "<16 hex digits>"}`. `font` is `font`, `fontbt` or `fontdigi`; `code` is 32 to 255 |
+| `glyphs` | Optional: letter records of the game's fonts, `{"font": "font", "code": 227, "record": "<16 hex digits>"}`. `font` is `font`, `fontbt` or `fontdigi` (not in the Japanese and Asian versions); `code` is 32 to 255. In the Asian version each language has letter records of its own, and a translation changes those of the language it replaces |
 
 A manifest is only what a mod says of itself, so everything in it is checked against the files and the game:
 

@@ -9,6 +9,7 @@ FORMAT = re.compile(r'%(?:%|[-+#0]*\d*(?:\.\d*)?[lh]{0,2}[diouxXcsfFeEgG])')
 MARKUP = re.compile(r'@(?:[#csXY]\([^()]*\)|/[a-zA-Z]|[a-zA-Z])')
 
 ERROR, WARNING = 'error', 'warning'
+FULL_WIDTH = 44  # how far an ideograph moves the next character
 
 
 def formats(text):
@@ -27,6 +28,8 @@ def visible(text):
 def width(text, widths):
     """The widest line of a text; an accented letter the font lacks is as wide as the letter it is composed on."""
     def of(letter):
+        if unicodedata.east_asian_width(letter) in 'WF':
+            return FULL_WIDTH
         return widths.get(letter) or widths.get(unicodedata.normalize('NFD', letter)[0], 0)
     return max(sum(map(of, line)) for line in visible(text).split('\n'))
 

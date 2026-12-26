@@ -96,10 +96,12 @@ function New-ValidationRunDirectory([string]$Root) {
     }
     for ($number = $last + 1; $number -lt $last + 1000; $number++) {
         $path = Join-Path $Root ('run_{0:D3}' -f $number)
-        try {
-            New-Item -ItemType Directory -Path $path -ErrorAction Stop | Out-Null
-            return $path
-        } catch { if (-not (Test-Path -LiteralPath $path)) { throw } }
+        if (Test-Path -LiteralPath $path) { continue }
+        New-Item -ItemType Directory -Force -Path $path -ErrorAction Stop | Out-Null
+        # Two runs can both make the folder; only one can create the file.
+        $file = Join-Path $path 'validation.log'
+        try { [IO.File]::Open($file, [IO.FileMode]::CreateNew).Dispose() } catch { if (Test-Path -LiteralPath $file) { continue }; throw }
+        return $path
     }
     throw "no free run folder under $Root"
 }

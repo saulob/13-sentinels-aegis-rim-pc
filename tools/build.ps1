@@ -10,7 +10,8 @@
 .PARAMETER Run
   Launches the loader that was just built and stays attached until the game is closed. The launcher opens first
   when its rules say so (docs\LAUNCHER.md). Logs to build\logs\13_sentinels_aegis_rim_NNN.log. The terminal stays
-  concise: the complete run output goes to that log only, and an abnormal exit prints the log folder.
+  concise: the complete run output goes to that log only. However the run ends, the last line is "Full log: <path>",
+  and that log is kept even with Detailed logging off.
 .PARAMETER VerboseRuntime
   With -Run, streams the runtime output live into the terminal as well (it is always in the log).
 .PARAMETER Clean
@@ -37,6 +38,7 @@ param(
 )
 
 . (Join-Path $PSScriptRoot '_common.ps1')
+. (Join-Path $PSScriptRoot '_run_log.ps1')
 $version = 'CUSA19610-1.00'
 $config = 'RelWithDebInfo'
 $root = $script:RepoRoot
@@ -45,7 +47,6 @@ $loader = Join-Path $buildDir 'bin\13_sentinels_aegis_rim.exe'
 $view = Join-Path $root "game\prepared\$version"
 $marker = Join-Path $view '.tsr_view.json'
 $image = Join-Path $root "build\image\$version"
-$loadExecExit = 30 # 13_sentinels_aegis_rim: sceSystemServiceLoadExec ended the process
 
 # Rebuilt when the game was installed again or the boot image builder changed.
 function Test-ImageCurrent {
@@ -110,45 +111,6 @@ if ($CheckImports) { $arguments += '--check-imports' }
 if ($TimeoutSeconds -gt 0) { $arguments += '--tsr-skip-launcher' }
 $arguments += $LoaderArgs
 $quiet = -not ($VerboseRuntime -or $CheckImports -or $TimeoutSeconds -gt 0)
-function Get-LogsDirectory {
-    $index = [array]::LastIndexOf($LoaderArgs, '--logs')
-    if ($index -lt 0 -or $index + 1 -ge $LoaderArgs.Count) { return Join-Path $root 'build\logs' }
-    $dir = $LoaderArgs[$index + 1]
-    if (-not [System.IO.Path]::IsPathRooted($dir)) { $dir = Join-Path (Split-Path $loader -Parent) $dir }
-    return [System.IO.Path]::GetFullPath($dir)
-}
-$logsDir = Get-LogsDirectory
 Write-Step 'Starting 13_sentinels_aegis_rim.exe'
-Write-Host "Runtime logs: $logsDir"
-if ($quiet) { Write-Host 'Run output goes to the log only; -VerboseRuntime streams it here.' }
-Push-Location (Split-Path $loader -Parent)
-try {
-    if ($TimeoutSeconds -gt 0) {
-        $process = Start-Process -FilePath $loader -ArgumentList $arguments -NoNewWindow -PassThru
-        $null = $process.Handle # keeps the exit code readable after the process ends
-        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
-            Write-Warn "Stopping 13_sentinels_aegis_rim.exe after $TimeoutSeconds seconds"
-            $process.Kill()
-            $process.WaitForExit()
-        }
-        $code = $process.ExitCode
-    }
-    else {
-        # A Windows-subsystem program is not waited for by the call operator.
-        $start = @{ FilePath = $loader; NoNewWindow = $true; Wait = $true; PassThru = $true }
-        # The runtime echoes its log to the stdout it inherits; NUL keeps that out of the terminal. Start-Process rejects
-        # the same path for both streams, hence the second spelling.
-        if ($quiet) { $start.RedirectStandardOutput = 'NUL'; $start.RedirectStandardError = '\.\NUL' }
-        if ($arguments.Count -gt 0) { $start.ArgumentList = $arguments }
-        $code = (Start-Process @start).ExitCode
-    }
-}
-finally {
-    Pop-Location
-}
-Write-Host "13_sentinels_aegis_rim.exe exit code $code"
-if ($code -eq $loadExecExit) {
-    Write-Host ('The game requested sceSystemServiceLoadExec' + $(if ($quiet) { ' (see the runtime log).' } else { ' (see the LoadExec lines above).' }))
-}
-elseif ($code -ne 0 -and $quiet) { Write-Warn "Abnormal exit; see the runtime logs in $logsDir" }
-exit $code
+if ($quiet) { Write-Host 'Run output goes to the log only. -VerboseRuntime streams it here.' }
+exit (Invoke-LoaderRun -Loader $loader -Arguments $arguments -Quiet:$quiet -TimeoutSeconds $TimeoutSeconds)

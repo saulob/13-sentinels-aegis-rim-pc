@@ -302,7 +302,16 @@ public:
     Game(const Game&) = delete;
     Game& operator=(const Game&) = delete;
 
-    // As the loader does it; the number of cheats that are available.
+    // A start of the port in the loader's order: the stored choices, then the image. The number of cheats that are available.
+    int Start(const int* stored = nullptr) {
+        cheats_start(stored);
+        return Install();
+    }
+    int StartAs(const char* build, const int* stored = nullptr) {
+        cheats_start(stored);
+        return InstallAs(build);
+    }
+    // The image alone: until cheats_start() has been called every cheat stays unavailable.
     int Install() {
         const int available = InstallAs(form.build);
         as_the_port_ = true;

@@ -1,6 +1,7 @@
 # The release's local inputs (tools\release-inputs.ps1) on a scratch tree: where the nine real boot images are found,
 # and that only the AppImage runtime with the pinned SHA-256 is ever used. Also that tools\package-release.ps1 needs no
-# argument and names no temporary or other project's path. Nothing is built, packaged, launched or sent.
+# argument and names no temporary or other project's path, and that cache\, which holds game code, never reaches the Linux
+# mirror or a package. Nothing is built, packaged, launched or sent.
 [CmdletBinding()]
 param()
 
@@ -25,6 +26,35 @@ function Write-Image([string]$Folder, [string]$Key) {
     [IO.File]::WriteAllText((Join-Path $Folder "$Key\boot.bin"), "TSRBOOT1 $Key")
 }
 
+
+# mirror_checkout of the given _linux_env.sh, by the real rsync of the build distribution, over a made-up checkout. Both
+# folders are in the scratch folder of this drive. Returns the mirror, or nothing where that cannot run.
+function Invoke-Mirror([string]$Name, [string]$Environment) {
+    $folder = Join-Path $scratch "mirror $Name"
+    $tree = Join-Path $folder 'checkout'
+    foreach ($file in 'CMakeLists.txt', 'src\loader.c', 'launcher\cache\kept.h', 'tools\a.sh', 'packaging\linux\a.sh', 'packaging\linux\AppRun',
+        'cache\test-images\CUSA19610-1.00\boot.bin', 'cache\appimage-runtime\runtime-x86_64') {
+        $null = New-Item -ItemType Directory -Force (Split-Path (Join-Path $tree $file))
+        [IO.File]::WriteAllText((Join-Path $tree $file), $file)
+    }
+    [IO.File]::WriteAllText((Join-Path $folder 'env.sh'), $Environment.Replace("`r`n", "`n"))
+    [IO.File]::WriteAllText((Join-Path $folder 'run.sh'), "cd -- `"`$(dirname -- `"`$0`")`" || exit 4`n. ./env.sh`nTSR_WSL_BUILD_DIR=`$PWD/mirror mirror_checkout `"`$PWD/checkout`"`n")
+    $path = & wsl.exe -d UbuntuBuild --exec /usr/bin/wslpath -a -u (Join-Path $folder 'run.sh').Replace('\', '/') 2>$null | Out-String
+    $null = & wsl.exe -d UbuntuBuild --exec /bin/bash $path.Trim() 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "mirror_checkout failed with exit code $LASTEXITCODE" }
+    return Join-Path $folder 'mirror'
+}
+function Test-MirrorPossible {
+    if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) { return $false }
+    try { $null = & wsl.exe -d UbuntuBuild --exec /bin/sh -c 'command -v rsync' 2>&1 } catch { return $false }
+    return $LASTEXITCODE -eq 0
+}
+function Test-WithoutCache([string]$Mirror) {
+    (Test-Path -LiteralPath (Join-Path $Mirror 'src\loader.c')) -and (Test-Path -LiteralPath (Join-Path $Mirror 'launcher\cache\kept.h')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Mirror 'cache'))
+}
+
+$skipped = ''
 try {
     New-Item -ItemType Directory -Force $scratch | Out-Null
 
@@ -109,9 +139,27 @@ try {
     Check ($import -match 'has_sha256 "\$candidate" "\$sha256"' -and $import -match 'copy_pinned "\$candidate" "\$target" "\$sha256"') 'the WSL import checks the hash before and after copying'
     $build = Get-Content -LiteralPath (Join-Path $root 'tools\build-appimage-runtime.sh') -Raw
     Check ($build -match 'not the reviewed \$RUNTIME_SHA256') 'a runtime built or given with another hash is refused'
-    foreach ($file in 'tools\package-linux.sh', 'tools\package-release-linux.sh') {
-        Check ((Get-Content -LiteralPath (Join-Path $root $file) -Raw) -match "--exclude '/cache'|\|cache\|") "$file keeps cache\ out of the mirror and the package"
+
+    # cache\ and the Linux mirror. What is built and packaged there comes from the mirror alone.
+    $environment = Get-Content -LiteralPath (Join-Path $root 'tools\_linux_env.sh') -Raw
+    $exclusion = " --exclude '/cache'"
+    Check ($environment.Contains($exclusion)) 'tools\_linux_env.sh excludes cache\ from the mirror'
+    foreach ($file in 'tools\package-release-linux.sh', 'tools\test-linux.sh') {
+        $text = Get-Content -LiteralPath (Join-Path $root $file) -Raw
+        Check ($text -match '(?m)^\. "\$source/tools/_linux_env\.sh"' -and $text -match '(?m)^\s*mirror_checkout "\$source"' -and $text -notmatch 'rsync -') "$file mirrors the checkout with it and in no other way"
     }
+    if (Test-MirrorPossible) {
+        Check (Test-WithoutCache (Invoke-Mirror 'real' $environment)) 'the mirror has the sources and nothing of cache\'
+        Check (-not (Test-WithoutCache (Invoke-Mirror 'broken' $environment.Replace($exclusion, '')))) 'counterproof: without the exclusion cache\ reaches the mirror and is noticed'
+    }
+    else { $skipped = 'the mirror itself: WSL with UbuntuBuild and rsync is not available' }
+
+    # cache\ and the packages: both packagers refuse a staged file or folder of that name.
+    $linuxNames = [regex]::Match((Get-Content -LiteralPath (Join-Path $root 'tools\package-linux.sh') -Raw), "(?m)^forbidden_names='([^']+)'").Groups[1].Value
+    $windowsNames = [regex]::Match((Get-Content -LiteralPath (Join-Path $root 'tools\package.ps1') -Raw), '(?s)\$ForbiddenNames = @\((.+?)\)').Groups[1].Value
+    Check ($linuxNames -and 'cache' -match $linuxNames -and 'cached' -notmatch $linuxNames) 'tools\package-linux.sh refuses a file or folder named cache'
+    Check ('cache' -notmatch $linuxNames.Replace('|cache|', '|')) 'counterproof: without the name it would not'
+    Check ($windowsNames -match "'cache'") 'tools\package.ps1 refuses a file or folder named cache'
 } finally {
     Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
 }
@@ -120,5 +168,6 @@ if ($script:failures) {
     Write-Host "FAILED: $script:failures of $script:checks checks" -ForegroundColor Red
     exit 1
 }
+if ($skipped) { Write-Host "SKIPPED: $skipped" -ForegroundColor Yellow }
 Write-Host "release inputs: $script:checks checks passed (nine real images from the cache, the pinned AppImage runtime only, one command)"
 exit 0

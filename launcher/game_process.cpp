@@ -1,6 +1,8 @@
 #include "game_process.h"
 
+#include <cstdint>
 #include <cstdio>
+#include <cwchar>
 #include <iterator>
 #include <system_error>
 
@@ -57,6 +59,27 @@ std::wstring Quote(const std::wstring& argument) {
 }
 
 PROCESS_INFORMATION g_game{};
+
+// This process ends before the game does, so the script that waits for the game's exit code gets a handle of its own.
+void HandOverToRunScript(HANDLE game) {
+    const wchar_t* const report = _wgetenv(L"TSR_RUN_GAME_REPORT");
+    const wchar_t* const owner = _wgetenv(L"TSR_RUN_GAME_OWNER");
+    if (!report || !*report) {
+        return;
+    }
+    HANDLE shared = nullptr;
+    if (const HANDLE script = owner ? OpenProcess(PROCESS_DUP_HANDLE, FALSE, wcstoul(owner, nullptr, 10)) : nullptr) {
+        if (!DuplicateHandle(GetCurrentProcess(), game, script, &shared,
+                             SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, FALSE, 0)) {
+            shared = nullptr;
+        }
+        CloseHandle(script);
+    }
+    if (FILE* const file = _wfopen(report, L"wb")) {
+        std::fprintf(file, "%llu", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(shared)));
+        std::fclose(file);
+    }
+}
 #endif
 
 } // namespace
@@ -208,6 +231,7 @@ extern "C" int tsr_resume_game_process(void) {
     if (!g_game.hProcess) {
         return 0;
     }
+    tsr::HandOverToRunScript(g_game.hProcess);
     const bool resumed = ResumeThread(g_game.hThread) != static_cast<DWORD>(-1);
     if (!resumed) {
         TerminateProcess(g_game.hProcess, 1);

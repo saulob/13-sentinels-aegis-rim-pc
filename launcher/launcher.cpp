@@ -114,16 +114,8 @@ constexpr char kShowLauncherHelp[] =
 constexpr char kGraphicsCardHelp[] =
     "Selects which graphics card renders the game. If the selected card is no longer available, the first available "
     "card is used.";
-#ifdef _WIN32
 constexpr char kRendererHelp[] =
-    "Vulkan is the supported renderer. OpenGL and Direct3D 11 are experimental and not yet verified with this game. "
-    "Direct3D 11 is intended mainly for Windows systems where Vulkan or OpenGL has problems. Auto uses Vulkan, and "
-    "OpenGL when this system cannot run Vulkan. It takes effect the next time the game starts.";
-#else
-constexpr char kRendererHelp[] =
-    "Vulkan is the supported renderer. OpenGL is experimental and not yet verified with this game. Auto uses Vulkan, "
-    "and OpenGL when this system cannot run Vulkan. It takes effect the next time the game starts.";
-#endif
+    "Selects the graphics API used to render the game. Changes take effect the next time the game starts.";
 constexpr char kMonitorHelp[] = "The display the game opens on.";
 constexpr char kVSyncHelp[] = "On prevents tearing. Off allows it, for the lowest latency and G-Sync/FreeSync.";
 constexpr char kPresentationHelp[] =
@@ -717,7 +709,7 @@ private:
             return {name, "Window, aspect ratio, monitor, scaling and presentation.", [this](trg::Ui& ui) { PageDisplay(ui); },
                     nullptr, nullptr};
         case PageId::kGraphics:
-            return {name, "Resolution, True Ultrawide, anti-aliasing and texture filtering.", [this](trg::Ui& ui) { PageGraphics(ui); },
+            return {name, "Resolution, anti-aliasing and texture filtering.", [this](trg::Ui& ui) { PageGraphics(ui); },
                     nullptr, nullptr};
         case PageId::kGameplay:
             return {name, "Language, voices, intro and frame rate readouts.", [this](trg::Ui& ui) { PageGameplay(ui); }, nullptr, nullptr};
@@ -958,10 +950,11 @@ private:
     void PageDisplay(trg::Ui& ui) {
         ui.Choice("Display mode", "Borderless Fullscreen fills the monitor. F11 switches while playing.", kDisplayModeKey,
                   "windowed", {{"windowed", "Windowed"}, {"borderless", "Borderless Fullscreen"}}, 2);
-        AspectRatioRow(ui, SelectedDisplay());
         WindowSizeRow(ui, SelectedDisplay());
         ui.Row("Monitor", kMonitorHelp);
         MonitorCombo();
+        AspectRatioRow(ui, SelectedDisplay());
+        TrueViewRow(ui);
         std::vector<trg::Option> renderers;
         for (const RendererChoice& choice : kRendererChoices) {
             renderers.push_back({std::string(choice.key), std::string(choice.name)});
@@ -1006,9 +999,6 @@ private:
             for (int i = 1; i <= static_cast<int>(displays_.size()); ++i) {
                 if (ImGui::Selectable(MonitorLabel(i, displays_).c_str(), i == current) && i != current) {
                     settings_.SetInt(kMonitorKey, i);
-                    if (settings_.Get(kDisplayAspectKey, kOriginalAspect) != kOriginalAspect) {
-                        MatchWindowSize(settings_, SelectedDisplay());
-                    }
                 }
             }
             ImGui::EndCombo();
@@ -1030,7 +1020,6 @@ private:
             options.push_back({resolution->key, ResolutionLabel(*resolution)});
         }
         ui.Combo("Render resolution", kRenderResolutionHelp, kRenderResolutionKey, kNativeResolution, options);
-        TrueViewRows(ui, SelectedDisplay(), custom);
         ui.Toggle("Anti-aliasing", kAntiAliasingHelp, kAntiAliasingKey, false, "Off", "SMAA");
         ui.Combo("Texture filtering", kAnisotropyHelp, kAnisotropyKey, "0",
                  {{"0", "Game"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}, {"16", "16x"}});
@@ -1346,7 +1335,7 @@ private:
 #ifdef _WIN32
         const char* platform = "Windows x64";
 #else
-        const char* platform = "Linux x86-64 (experimental)";
+        const char* platform = "Linux x86-64";
 #endif
         ui.InfoGrid({{"Port version", TSR_PORT_VERSION},
                      {"Game", InstalledGameName(files_, build_)},

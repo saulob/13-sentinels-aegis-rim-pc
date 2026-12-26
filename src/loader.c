@@ -552,6 +552,7 @@ int main(int argc, char **argv) {
         char stamp[32];
         strftime(stamp,sizeof(stamp),"%Y-%m-%dT%H:%M:%S",localtime(&now));
         printf("[run] %s\n[run] %s\n[run] log %s\n[run] prepared root %s\n",stamp,command_line(argc,argv),log_path,app0);
+        runtime_log_report(log_path);
         atexit(runtime_log_flush);
         runtime_log_set_detailed(tsr_detailed_logging(settings_file));
         runtime_log_install_cleanup();
@@ -812,7 +813,6 @@ int main(int argc, char **argv) {
         if (procparam) memcpy(&sdk,image+procparam+16,8); /* procparam: size, magic, count, sdk_version */
         uint32_t features=0;
         if (known_build && game_build.resolution_site_count) features|=TSR_GPU_FEATURE_RENDER_RESOLUTION;
-        if (known_build && game_build.resolution_site_count && wide_view_known(code_key)) features|=TSR_GPU_FEATURE_WIDE_VIEW;
         char running[48], app_ver[16]="";
         if (known_build) snprintf(running,sizeof(running),"%s %s",game_build.title_id,game_build.version);
         else {

@@ -277,6 +277,13 @@ target_compile_definitions(tsr-ultrawide-presentation-tests PRIVATE NOMINMAX WIN
 target_link_libraries(tsr-ultrawide-presentation-tests PRIVATE tsr_launcher_core fmt::fmt magic_enum)
 tsr_add_test(tsr-regional-edition-tests tests/regional_edition_tests.cpp)
 target_link_libraries(tsr-regional-edition-tests PRIVATE tsr_launcher_core)
+# The matrix of every feature in every supported build, from the tables to the real boot images, and its counterproofs.
+tsr_add_test(tsr-feature-parity-tests tests/feature_parity_tests.cpp tests/cheat_guest.c)
+target_link_libraries(tsr-feature-parity-tests PRIVATE tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
+# The "Full log" line of the run scripts, over a stand-in loader with the runtime's log code.
+tsr_add_test(tsr-run-log-tests tests/run_log_tests.cpp src/runtime_session_log.c
+    $<IF:$<BOOL:${WIN32}>,src/runtime_log.c,src/runtime_log_posix.c> ${TSR_TEST_UTF8_PATHS})
+target_link_libraries(tsr-run-log-tests PRIVATE tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
 # Windows and Linux offer the same features: the shared feature contract of the nine builds and the platform matrix.
 tsr_add_test(tsr-platform-parity-tests tests/platform_parity_tests.cpp ${TSR_HOOK_SOURCES} src/lzcnt_compat.c src/isa_emulate.c
     launcher/update_config.cpp launcher/updater/update_platform.cpp launcher/updater/update_paths.cpp

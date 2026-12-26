@@ -219,7 +219,6 @@ static void SelectRenderer() {
 }
 
 static_assert(TSR_GPU_FEATURE_RENDER_RESOLUTION == TsrSettings::RenderResolution);
-static_assert(TSR_GPU_FEATURE_WIDE_VIEW == TsrSettings::WideView);
 
 extern "C" int tsrgpu_init(const TsrGpuConfig* config) {
     TsrSettings::Load(config->settings_file);

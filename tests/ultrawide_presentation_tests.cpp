@@ -39,9 +39,15 @@ bool Near(double value, double wanted, double tolerance) { return std::abs(value
 
 constexpr u32 kBlack = 0xFF000000u, kWhite = 0xFFFFFFFFu, kLeftover = 0xFF0000FFu, kPaper = 0xFF808080u, kInk = 0xFF20C020u;
 
-// What the game renders for a display with both choices on.
+// What the game renders for a display with both choices on and the Aspect Ratio of its shape (16:9 if none).
 TsrSize TargetFor(TsrSize display, const char* resolution = "native") {
-    const TsrViewChoice choice{TSR_ASPECT_AUTOMATIC, 1, 1};
+    TsrViewChoice choice{TSR_ASPECT_ORIGINAL, 1, 1};
+    for (int i = 0; i < TSR_ASPECT_COUNT; ++i) {
+        if (Near(Shape(display) * tsr_aspects[i].height / tsr_aspects[i].width, 1, 0.03)) {
+            choice.aspect = i;
+            break;
+        }
+    }
     return tsr_view_select(&choice, &tsr_resolutions[tsr_resolution_index(resolution)], display, {}).target;
 }
 

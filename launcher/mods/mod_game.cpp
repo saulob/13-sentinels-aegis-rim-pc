@@ -128,7 +128,10 @@ std::string FitProblem(const InstalledMod& mod, const GameBuild& build, const La
     if (!mod.manifest.Supports(build)) return std::string("it is not for ") + build.label;
     const std::vector<const ModResource*> resources = mod.manifest.ResourcesFor(build);
     if (resources.empty()) return std::string("it has nothing for ") + build.label;
-    if (!mod.manifest.glyphs.empty() && !GlyphPageAddress(build, 0)) return std::string("the letters it adds are not possible in ") + build.label;
+    if (std::any_of(mod.manifest.glyphs.begin(), mod.manifest.glyphs.end(),
+                    [&](const GlyphRecord& glyph) { return !GlyphPageAddress(build, glyph.font, mod.manifest.replaces_language); })) {
+        return std::string("it changes letters of a font that is not in ") + build.label;
+    }
     for (const ModResource* resource : resources) {
         if (std::string problem = EntryProblem(mod, *resource, game); !problem.empty()) return problem;
     }

@@ -102,7 +102,7 @@ std::vector<Info> Hotkeys() {
 }
 
 bool Offered(const TsrOptions::Setting& setting) {
-    return TsrOptions::Available(setting, TsrSettings::Get());
+    return TsrOptions::Available(setting, TsrSettings::Get()) && Model().Listed(setting.id);
 }
 
 std::vector<RowRef> RowsOf(Page page) {
@@ -382,17 +382,20 @@ std::optional<RowClick> DrawRows(const std::vector<RowRef>& rows, int visible, c
         bool lit = selected;
         bool warn = false;
         bool steppable = false;
+        const bool disabled = row.kind == Kind::Setting && !Model().Applies(TsrOptions::Id(row.index));
         const std::string label = Label(row);
-        draw->AddText(ImVec2(min.x + pad, y), ImGui::GetColorU32(ImGuiCol_Text), label.c_str());
+        draw->AddText(ImVec2(min.x + pad, y), disabled ? ImGui::GetColorU32(kDim) : ImGui::GetColorU32(ImGuiCol_Text), label.c_str());
         switch (row.kind) {
         case Kind::Setting: {
             const TsrOptions::Setting& setting = TsrOptions::kSettings[row.index];
             const std::string shown = Model().Shown(TsrOptions::Id(row.index));
             const int index = TsrOptions::ChoiceIndex(setting, shown);
-            value = index >= 0 ? std::string(kArrowLeft) + "  " + std::string(tsr::Tr(std::string(setting.choices[size_t(index)].label))) +
-                                     "  " + kArrowRight
-                               : shown;
-            steppable = true;
+            value = index >= 0 ? std::string(tsr::Tr(std::string(setting.choices[size_t(index)].label))) : shown;
+            if (index >= 0 && !disabled) {
+                value = std::string(kArrowLeft) + "  " + value + "  " + kArrowRight;
+            }
+            steppable = !disabled;
+            lit = selected && !disabled;
             if (setting.apply == TsrOptions::Apply::Restart) {
                 const float label_w = ImGui::CalcTextSize(label.c_str()).x;
                 draw->AddText(ImVec2(min.x + pad + label_w + em * 0.5f, y), ImGui::GetColorU32(kDim), tsr::Tr("(restart)"));
@@ -503,6 +506,11 @@ void Draw(const TsrOptions::PageList& pages, int page_index, float em, float sca
         note_capacity = std::max(note_capacity, WrappedHeight(NoteOf(candidate), wrap_width));
         for (const RowRef& row : rows) {
             help_capacity = std::max(help_capacity, WrappedHeight(Help(row), wrap_width));
+        }
+        for (const TsrOptions::Setting& setting : TsrOptions::kSettings) { // unlisted ones too: the panel keeps its size
+            if (setting.page == candidate && !Model().Listed(setting.id) && TsrOptions::Available(setting, TsrSettings::Get())) {
+                help_capacity = std::max(help_capacity, WrappedHeight(Help({Kind::Setting, size_t(setting.id)}), wrap_width));
+            }
         }
     }
     note_capacity += em * 0.2f;

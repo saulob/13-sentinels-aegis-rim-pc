@@ -18,6 +18,14 @@
 #include "shader_recompiler/profile.h"
 #include "shader_recompiler/recompiler.h"
 #include "video_core/amdgpu/tiling.h"
+#include "video_core/host_shaders/gl_fsr_easu_frag.h"
+#include "video_core/host_shaders/gl_fsr_rcas_frag.h"
+#include "video_core/host_shaders/gl_smaa_0_frag.h"
+#include "video_core/host_shaders/gl_smaa_0_vert.h"
+#include "video_core/host_shaders/gl_smaa_1_frag.h"
+#include "video_core/host_shaders/gl_smaa_1_vert.h"
+#include "video_core/host_shaders/gl_smaa_2_frag.h"
+#include "video_core/host_shaders/gl_smaa_2_vert.h"
 #include "video_core/renderer_opengl/gl_capabilities.h"
 #include "video_core/renderer_opengl/gl_detile.h"
 #include "video_core/renderer_opengl/gl_format.h"
@@ -795,6 +803,22 @@ void TestRefusesWhatGlsl330Lacks() {
     CHECK(stage.error.find("StoreBufferU32") != std::string::npos);
 }
 
+// The headers gl_post_process.cpp compiles at run time, with the same first lines, for OpenGL and for Direct3D 11.
+void TestPictureShaders(const std::filesystem::path& folder) {
+    const std::pair<const char*, const char*> shaders[] = {
+        {"smaa_0.vert", GL_SMAA_0_VERT}, {"smaa_0.frag", GL_SMAA_0_FRAG}, {"smaa_1.vert", GL_SMAA_1_VERT},
+        {"smaa_1.frag", GL_SMAA_1_FRAG}, {"smaa_2.vert", GL_SMAA_2_VERT}, {"smaa_2.frag", GL_SMAA_2_FRAG},
+        {"easu.frag", GL_FSR_EASU_FRAG}, {"rcas.frag", GL_FSR_RCAS_FRAG}};
+    for (const auto& [name, body] : shaders) {
+        CHECK(std::strstr(body, "#include") == nullptr);
+        Write(folder / (std::string{"picture_"} + name), std::string{"#version 330 core\n"} + body);
+        Compile(folder, std::string{"picture_"} + name);
+        Write(folder / (std::string{"picture_gles_"} + name),
+              std::string{"#version 300 es\nprecision highp float;\nprecision highp int;\n"} + body);
+        Compile(folder, std::string{"picture_gles_"} + name);
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -813,6 +837,7 @@ int main(int argc, char** argv) {
     TestRefusesWhatGlsl330Lacks();
     TestGlesShaders(folder);
     TestGlesRefusesOneDimensionalImages();
+    TestPictureShaders(folder);
     TestQuadExpansion();
     TestRectAssembly();
     TestIndexBounds();

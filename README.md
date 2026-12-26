@@ -2,11 +2,11 @@
 
 # 13 Sentinels: Aegis Rim - PC Port
 
-### 13 Sentinels: Aegis Rim for PlayStation 4, running natively on Windows, and experimentally on Linux and Steam Deck, with the TRG launcher and modern PC options
+### 13 Sentinels: Aegis Rim for PlayStation 4, running natively on Windows, Linux and Steam Deck, with the TRG launcher and modern PC options
 
 [![Latest release](https://img.shields.io/github/v/release/saulob/13-sentinels-aegis-rim-pc?style=for-the-badge&label=release&color=4f7fd7&labelColor=07101f&include_prereleases&cacheSeconds=300)](https://github.com/saulob/13-sentinels-aegis-rim-pc/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/saulob/13-sentinels-aegis-rim-pc/total?style=for-the-badge&color=4f7fd7&labelColor=07101f&cacheSeconds=300)](https://github.com/saulob/13-sentinels-aegis-rim-pc/releases)
-![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20experimental%20%7C%20Steam%20Deck%20experimental-00acc1?style=for-the-badge&labelColor=07101f)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20Steam%20Deck-00acc1?style=for-the-badge&labelColor=07101f)
 
 <sub>The original PS4 x86-64 game code runs directly on the PC through replacement PS4 system libraries, with a Vulkan renderer derived from <a href="https://github.com/shadps4-emu/shadPS4">shadPS4</a>. <b>No game files included</b>: bring your own legally obtained, supported 13 Sentinels: Aegis Rim PS4 package.</sub>
 
@@ -15,8 +15,8 @@
 <img width="1281" height="762" alt="2026-11-08_19-05" src="https://github.com/user-attachments/assets/8925d899-5758-47c0-89a2-402e7531b96c" />
 
 > **Version 0.1.0, the first release**, for Windows (ZIP) and Linux (AppImage) together. The game installs, boots and
-> plays on Windows with the Vulkan renderer. The Linux AppImage has the same applicable feature set and is
-> **experimental**: it is built and checked headlessly but has not been played through yet. See [docs/LINUX.md](docs/LINUX.md).
+> plays on Windows with the Vulkan renderer. The Linux AppImage has the same applicable feature set; it is
+> built and checked headlessly and has not been played through yet. See [docs/LINUX.md](docs/LINUX.md).
 >
 > **Compatibility note:** CUSA19610 USA is the primary development build and has received the most gameplay testing. The
 > Europe, Japan and Asia builds have been verified to install, boot, start the game and pass the port's focused
@@ -204,19 +204,21 @@ what looks wrong. How they work: [docs/CHEATS.md](docs/CHEATS.md).
 
 ## Ultrawide and aspect ratios
 
-Experimental ([#1](https://github.com/saulob/13-sentinels-aegis-rim-pc/issues/1)): checked against the code of all nine
-supported versions, **not yet played on a real ultrawide display**. Everything is off until you turn it on.
+Available in all nine supported versions ([#1](https://github.com/saulob/13-sentinels-aegis-rim-pc/issues/1)) and checked
+against the code of each, but not yet played on a real ultrawide display. Everything is off until you turn it on.
 
 | Your display | Do this |
 | --- | --- |
-| 21:9 or 32:9, such as 2560 × 1080, 3440 × 1440, 3840 × 1600, 5120 × 2160, 3840 × 1080 or 5120 × 1440 | **Display** page: **Aspect Ratio** on **Automatic (Match Display)**. **Graphics** page: **True Ultrawide** on **On** |
-| 16:10, 4:3 or 5:4, such as a Steam Deck (1280 × 800), 1920 × 1200 or 1280 × 1024 | **Display** page: **Aspect Ratio** on **Automatic (Match Display)**. **Graphics** page: **True Aspect Ratio** on **On** |
+| 21:9 or 32:9, such as 2560 × 1080, 3440 × 1440, 3840 × 1600, 5120 × 2160, 3840 × 1080 or 5120 × 1440 | **Aspect Ratio** on **21:9 Ultrawide** or **32:9 Super Ultrawide**, then **True Ultrawide** on **On** |
+| 16:10, 4:3 or 5:4, such as a Steam Deck (1280 × 800), 1920 × 1200 or 1280 × 1024 | **Aspect Ratio** on **16:10**, **4:3** or **5:4**, then **True Aspect Ratio** on **On** |
 
-Then start the game, in **Borderless Fullscreen** to fill the display. The in-game Options menu (F1, or L3 + R3) has the same
-three settings; a change there applies the next time the game starts.
+Both are on the **Display** page of the launcher and of the in-game Options menu (F1, or L3 + R3). Then start the game, in
+**Borderless Fullscreen** to fill the display. A change in the game applies the next time the game starts.
 
-- **Aspect Ratio** is the shape of the picture and of the window sizes on offer. Alone it shows no more of the game: the
-  scenes stay 16:9 with black bars.
+- **Aspect Ratio** is the shape of the picture and of the window sizes on offer. You choose it: changing the monitor does not.
+  Alone it shows no more of the game: the scenes stay 16:9 with black bars.
+- The row under it is **True Ultrawide** (disabled at 16:9) or, for 16:10, 4:3 and 5:4, **True Aspect Ratio**. Each choice is
+  remembered and only applies with a shape of its own.
 - **True Ultrawide** shows more of the scenes to the left and right. **True Aspect Ratio** shows more above and below. The
   scenes are not stretched, zoomed or cropped, and characters keep their size and shape.
 - **Stretch** (Presentation) is something else: it pulls the picture over the whole window and shows nothing more.
@@ -243,9 +245,9 @@ controllers, controller icons, keyboard bindings, port hotkeys), **Mods** (insta
 translations), **Trophies** (kept on this PC), **Bug Report**, **About** (folders, logs, diagnostics, sponsor). There is no
 Online page.
 
-**Renderer** (Display page, also in the in-game Options menu): Vulkan is the default and the supported renderer. OpenGL
-and Direct3D 11 (OpenGL ES through ANGLE, Windows only) are experimental and not yet verified with this game; Auto uses
-Vulkan, and OpenGL when Vulkan cannot run. See [docs/RENDERERS.md](docs/RENDERERS.md).
+**Renderer** (Display page, also in the in-game Options menu): Vulkan is the default, and the one the game has been played
+with. OpenGL and Direct3D 11 (OpenGL ES through ANGLE, Windows only) have the same features and have not been played with yet;
+Auto uses Vulkan, and OpenGL when Vulkan cannot run. See [docs/RENDERERS.md](docs/RENDERERS.md).
 
 **Render resolution** (Graphics page, also in the in-game Options menu; applies at the next start).
 Render resolution (480p, 720p, Native 1080p, 1440p, 1800p, 4K) sets the size of the game's own render targets: the loader
@@ -255,7 +257,7 @@ and above 1080p answers PS4 Pro so the game takes the path it was built to run a
 its original instruction nothing is written and the game renders at Native, with the reason in the log. The log's
 `Render resolution:` lines show what was requested and used.
 
-**Ultrawide and other aspect ratios (experimental).** The game shows its original 16:9 picture until you choose otherwise:
+**Ultrawide and other aspect ratios.** The game shows its original 16:9 picture until you choose otherwise:
 see [Ultrawide and aspect ratios](#ultrawide-and-aspect-ratios).
 
 **Bug reports** are sent only when you press Send report and confirm. The page builds a privacy-filtered report from one
@@ -328,6 +330,9 @@ Linux (Ubuntu 20.04, the release baseline: the WSL2 distribution `UbuntuBuild`, 
 `packaging/linux/ci-deps.sh`): `tools/build.sh`, `tools/build.sh --test` and `tools/package-linux.sh`. A release of both
 platforms is prepared on Windows by `.\tools\package-release.ps1`, which builds the AppImage in WSL2; it publishes
 nothing ([docs/LINUX.md](docs/LINUX.md), [docs/RELEASE_SECURITY.md](docs/RELEASE_SECURITY.md)).
+
+With `-Run` (`--run` on Linux) the build scripts start the game and end with `Full log: <full path>` of that run's log,
+also after a crash. That log is kept even with Detailed logging off.
 
 ## Layout
 

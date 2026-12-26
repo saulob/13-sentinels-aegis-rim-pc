@@ -2,7 +2,7 @@
 
 The loader, runtime and video core run natively on Linux x86-64 as on Windows: the game's own code executes on the host
 CPU, the PS4 system libraries are replaced by `src/runtime_*.c`, and the renderer is the same Vulkan video core. The
-Linux release is an AppImage, **experimental**: built and checked headlessly, not yet played through. This page lists
+Linux release is an AppImage: built and checked headlessly, not yet played through. This page lists
 how it is built and packaged, what differs from Windows, and what has been verified.
 
 ## Running the AppImage
@@ -28,9 +28,9 @@ L3 + R3) changes them for the session ([README](../README.md#cheats), [CHEATS.md
 with both sticks pressed in, like on any controller.
 
 Ultrawide and other aspect ratios are the same as well ([README](../README.md#ultrawide-and-aspect-ratios),
-[ULTRAWIDE.md](ULTRAWIDE.md)). For the 1280 × 800 screen of a Steam Deck, set **Aspect Ratio** to **Automatic (Match Display)** on
-the **Display** page and turn on **True Aspect Ratio** on the **Graphics** page: the scenes then show more above and below
-instead of black bars. It is experimental and has not been tried on a Steam Deck yet.
+[ULTRAWIDE.md](ULTRAWIDE.md)). For the 1280 × 800 screen of a Steam Deck, set **Aspect Ratio** to **16:10** and turn on
+**True Aspect Ratio** under it, both on the **Display** page: the scenes then show more above and below instead of black
+bars. This has not been tried on a Steam Deck yet.
 
 A version that is not supported is refused with a technical report, as on Windows: **View diagnostics**, **Save report**
 (into `logs/reports/`) and **Open Bug Report** on the Play page. That report is all that is needed, never the game's files
@@ -65,6 +65,7 @@ pins change.
 | Command | Result |
 | --- | --- |
 | `tools/build.sh` | fetches `gpu/deps.txt`, builds FFmpeg once, builds `build/cmake/linux/bin/13_sentinels_aegis_rim` |
+| `tools/build.sh --run [args...]` | builds, starts that loader and ends with `Full log: <full path>` of the run's log, kept even with Detailed logging off |
 | `tools/build.sh --test` | also builds and runs the 38 headless Linux tests (`TSR_TEST_IMAGES`: the real boot images of the nine builds) |
 | `tools/test-linux.sh TEST...` | brings a Linux mirror of the checkout up to date and builds and runs only those tests there |
 | `tools/package-linux.sh` | `dist/13SentinelsAegisRimPC-v<version>-x86_64.AppImage` and `.sha256`; debug symbols in `dist/<name>-symbols/` |
@@ -221,7 +222,7 @@ contracts to be identical.
 | Aspect Ratio, True Ultrawide, True Aspect Ratio, on the launcher's pages and in the Options menu | same code and site tables |
 | Saves per TITLE_ID, prologue demo transfer, trophies | same code; files under `user/` |
 | Window title with build, resolution and frame rate, frame counter, Options menu | same code |
-| Vulkan, OpenGL (experimental) | same video core |
+| Vulkan, OpenGL | same video core |
 | Bug Report | same client and privacy filter; HTTPS through OpenSSL with the distribution's CA bundle instead of WinHTTP; still sent only from **Send report** |
 | Hashes and ciphers (PKG, trophies) | `launcher/crypto_openssl.cpp` instead of CNG, identical results |
 | Guest memory, faults, threads, fibers | `memfd` and `mmap` below 1 TiB, `SIGSEGV`, `arch_prctl` (the same as Dragon's Crown Pro PC) |

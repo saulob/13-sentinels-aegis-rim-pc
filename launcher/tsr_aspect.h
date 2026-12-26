@@ -21,13 +21,12 @@ typedef struct {
 typedef struct {
     const char *key;  /* display_aspect in tsr.ini */
     const char *name; /* launcher label */
-    int width, height; /* nominal shape; 0: the display's own */
+    int width, height; /* nominal shape */
     TsrSize sizes[TSR_ASPECT_SIZES]; /* common displays of the shape; ends at a 0 */
 } TsrAspect;
 
-#define TSR_ASPECT_COUNT 7
+#define TSR_ASPECT_COUNT 6
 #define TSR_ASPECT_ORIGINAL 0
-#define TSR_ASPECT_AUTOMATIC 1
 extern const TsrAspect tsr_aspects[TSR_ASPECT_COUNT];
 
 /* Index of the key, TSR_ASPECT_ORIGINAL when it is not listed. */

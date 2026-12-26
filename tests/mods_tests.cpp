@@ -581,6 +581,23 @@ void UnfitMods() {
     mod = MadeUpTranslation("letters-too");
     mod.manifest.glyphs = {{0, 0xE3, {1}}};
     CHECK(Has(reason(mod), "letter tables")); // the made-up boot image has none
+    // Japan and Asia draw their texts with two of the three fonts.
+    for (const GameBuild& build : SupportedBuilds()) {
+        const std::string_view title(build.title_id);
+        const bool western = title == "CUSA19610" || title == "CUSA19620";
+        for (const TextLanguage& language : build.text_languages) {
+            ModSource letters = EmptyMod("letters", ModType::kTranslation, {BuildKey(build)});
+            letters.manifest.replaces_language = std::string(language.key);
+            AddFile(letters, "fms/other.fms", Table(Tips("x")));
+            for (size_t font = 0; font < GlyphFonts().size(); ++font) {
+                InstalledMod installed;
+                installed.manifest = letters.manifest;
+                installed.manifest.glyphs = {{uint8_t(font), 0xE3, {1}}};
+                const bool refused = Has(FitProblem(installed, build, LanguageArchives()), "letters of a font that is not in");
+                CHECK(refused == (GlyphFonts()[font].name == "fontdigi" && !western));
+            }
+        }
+    }
     mod = EmptyMod("english-only");
     mod.manifest.replaces_language = "english";
     AddFile(mod, kTips, Table(Tips("Synthetic")));

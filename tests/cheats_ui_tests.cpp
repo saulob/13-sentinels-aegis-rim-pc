@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -34,6 +35,8 @@ using namespace fixture;
 using namespace tsr;
 
 namespace {
+
+using TsrOptions::Id;
 
 enum class Input { kMouse, kKeyboard, kController };
 constexpr Input kInputs[] = {Input::kMouse, Input::kKeyboard, Input::kController};
@@ -540,11 +543,16 @@ template <typename Run> void Part(const std::string& name, Run&& run) {
 // The running game around the menu: its settings file, its cheats and its window's events.
 class InGame {
 public:
-    explicit InGame(const fs::path& ini, ImVec2 size = {1920, 1080}, bool available = true) : stage_(size), ui_(size), ini_(ini) {
+    explicit InGame(const fs::path& ini, ImVec2 size = {1920, 1080}, bool available = true, float scale = 1.0f)
+        : stage_({size.x * scale, size.y * scale}), ui_(size, scale), ini_(ini), scale_(scale) {
         const std::string font = Utf8(PathFromUtf8(TSR_SOURCE_DIR) / "gpu" / "third_party" / "fonts" / "DejaVuSans.ttf");
         REQUIRE(ImGui::GetIO().Fonts->AddFontFromFileTTF(font.c_str()) != nullptr);
-        TsrSettings::Get().circle_confirms = false;
+        TsrSettings::Values& running = TsrSettings::Get();
+        running.circle_confirms = running.true_ultrawide = running.true_aspect_ratio = false;
+        running.vsync = true;
+        running.display_aspect = "16:9";
         TsrSettings::Load(Utf8(ini));
+        TsrOptionsUi::SettingsLoaded();
         cheats_start(StoredIn(ini).data());
         for (int id = 0; available && id < CHEAT_COUNT; ++id) {
             cheat_set_unavailable(CheatId(id), nullptr);
@@ -726,7 +734,7 @@ public:
         char clicks[160];
         std::snprintf(clicks, sizeof clicks, "\nlast click at %.0f,%.0f, %.4f s after the one before; double click %.3f s by the test, %.3f s by the system",
                       io.MouseClickedPos[0].x, io.MouseClickedPos[0].y, click_ - click_before_, double_click_, system_double_click_);
-        return std::string("menu ") + (open() ? "open" : "closed") + ", request " + kRequest[max_chips_state()] + ", " + Availability() + ", in effect: " + Effective() + mouse +
+        return InputState() + "\nmenu " + (open() ? "open" : "closed") + ", request " + kRequest[max_chips_state()] + ", " + Availability() + ", in effect: " + Effective() + mouse +
                clicks + "\nframe " + std::to_string(read_at_) + " read: " + text;
     }
     std::optional<int> Highlighted() {
@@ -838,6 +846,52 @@ public:
         REQUIRE(at != places.end());
         ClickAgain();
     }
+    // The setting whose help is shown, which is the chosen row.
+    const TsrOptions::Setting* Chosen() {
+        Shows(TsrOptions::kTitle);
+        return SettingIn(read_);
+    }
+    struct NamedRow {
+        ImVec2 at;
+        std::string label;
+    };
+    // The settings of the page as the mouse meets them.
+    const std::vector<NamedRow>& NamedRows() {
+        named_.clear();
+        for (const ImVec2& place : Middles()) {
+            Point(place);
+            const TsrOptions::Setting* const setting = Chosen();
+            named_.push_back({place, setting ? setting->label : "no setting"});
+        }
+        return named_;
+    }
+    ImVec2 PlaceOf(Id id) {
+        wanted_ = TsrOptions::SettingOf(id).label;
+        const std::vector<NamedRow>& rows = NamedRows();
+        const auto row = std::ranges::find(rows, wanted_, &NamedRow::label);
+        REQUIRE(row != rows.end());
+        return row->at;
+    }
+    void ClickSetting(Id id) {
+        Point(PlaceOf(id));
+        const TsrOptions::Setting* const met = Chosen();
+        REQUIRE(met && met->id == id);
+        ClickAgain();
+    }
+    // The next choice of a setting, taken as a player does.
+    void Change(Id id, Input input) {
+        ToPage(TsrOptions::SettingOf(id).page);
+        if (input == Input::kMouse) {
+            return ClickSetting(id);
+        }
+        const bool pad = input == Input::kController;
+        wanted_ = TsrOptions::SettingOf(id).label;
+        for (size_t i = 0; !Chosen() || Chosen()->id != id; ++i) {
+            REQUIRE(i < std::size(TsrOptions::kSettings));
+            pad ? Press(int(kDown)) : Press(ImGuiKey_DownArrow);
+        }
+        pad ? Press(int(kA)) : Press(ImGuiKey_Enter);
+    }
     // The same place clicked twice, the second time `gap + after` seconds after the first: these add up exactly. Returns what
     // the second click counts as.
     int TwoClicks(ImVec2 at, float gap, float after = 0) {
@@ -886,6 +940,38 @@ private:
         Stage& operator=(const Stage&) = delete;
     };
 
+    static const TsrOptions::Setting* SettingIn(std::string_view letters) {
+        const auto setting = std::ranges::find_if(TsrOptions::kSettings, [&](const TsrOptions::Setting& each) { return Tells(letters, each.help); });
+        return setting == std::end(TsrOptions::kSettings) ? nullptr : &*setting;
+    }
+    static std::string OneLine(std::string text) {
+        std::replace(text.begin(), text.end(), '\n', '|');
+        return text.empty() ? "nothing" : text;
+    }
+    // Where the last input went, from the frame drawn last.
+    std::string InputState() const {
+        const std::string letters = Window() ? LettersInView(*Window()) : "";
+        const auto page = std::ranges::find_if(TsrOptions::kPages, [&](TsrOptions::Page each) { return Tells(letters, TsrOptions::PageNote(each)); });
+        const TsrOptions::Setting* const chosen = SettingIn(letters);
+        std::string under = ui_.context().HoveredId ? "a row without a name" : "nothing", rows;
+        float nearest = ImGui::GetFrameHeight();
+        for (const NamedRow& row : named_) {
+            rows += (rows.empty() ? "" : ", ") + row.label + " at " + std::to_string(int(row.at.y));
+            if (ui_.context().HoveredId && std::abs(row.at.y - mouse_.y) < nearest) {
+                nearest = std::abs(row.at.y - mouse_.y);
+                under = row.label;
+            }
+        }
+        const auto shown = [](bool on) { return on ? "On" : "Off"; };
+        const int clicks = ImGui::GetIO().MouseClickedLastCount[0];
+        return std::string("page ") + (page == TsrOptions::kPages.end() ? "none" : TsrOptions::PageName(*page)) + "; row expected: " +
+               (wanted_.empty() ? "none" : wanted_) + "; row found: " + (chosen ? chosen->label : "no setting") + " (has the focus); under the mouse: " +
+               under + " at " + std::to_string(int(mouse_.x)) + "," + std::to_string(int(mouse_.y)) + "\nrows: " + (rows.empty() ? "not looked for" : rows) + "\nVSync " + shown(vsync_before_) + " before, " +
+               shown(TsrSettings::Get().vsync) + " now; " + stage_.size + " at " + std::to_string(int(scale_ * 100 + 0.5f)) + "%; the last click counts as " +
+               std::to_string(clicks) + (clicks > 1 ? ", part of a double click" : "") + "\nlast event: " + (event_.empty() ? "none" : event_) +
+               "; settings file before it: " + OneLine(saved_before_) + "; now: " + OneLine(Read(ini_));
+    }
+
     static std::string Availability() {
         std::string reason;
         int available = 0;
@@ -914,6 +1000,11 @@ private:
     // Before every input: the frame drawn last and the input, and then a dot after each of the first frames that see it.
     void Note(const std::string& input) {
         const std::string where = Where();
+        if (input != "let go" && !input.ends_with(" up")) {
+            event_ = input;
+            vsync_before_ = TsrSettings::Get().vsync;
+            saved_before_ = Read(ini_);
+        }
         if (const std::string available = Availability(); available != noted_available_) {
             StepLine(stage_.size + ": " + available);
             noted_available_ = available;
@@ -937,11 +1028,39 @@ private:
     Stage stage_;
     HeadlessUi ui_;
     fs::path ini_;
-    float double_click_ = 0.5f, system_double_click_ = 0;
+    float double_click_ = 0.5f, system_double_click_ = 0, scale_ = 1;
+    std::string wanted_, event_, saved_before_;
+    bool vsync_before_ = false;
+    std::vector<NamedRow> named_;
     ImVec2 mouse_;
     int read_at_ = 0;
     std::string read_;
 };
+
+// Each setting of the menu the file has, by its label.
+using Saved = std::map<std::string, std::string>;
+Saved SavedIn(const fs::path& ini) {
+    Saved saved;
+    std::istringstream lines(Read(ini));
+    for (std::string line, key, value; std::getline(lines, line);) {
+        const auto setting = TsrSettings::ParseLine(line, key, value)
+                                 ? std::ranges::find_if(TsrOptions::kSettings, [&](const TsrOptions::Setting& each) { return key == each.key; })
+                                 : std::end(TsrOptions::kSettings);
+        if (setting != std::end(TsrOptions::kSettings)) {
+            saved[setting->label] = value;
+        }
+    }
+    return saved;
+}
+std::set<std::string> Changed(const Saved& before, const Saved& after) {
+    std::set<std::string> changed;
+    for (const auto& [label, value] : after) {
+        if (const auto old = before.find(label); old == before.end() || old->second != value) {
+            changed.insert(label);
+        }
+    }
+    return changed;
+}
 
 struct Session {
     TempFolder temp;
@@ -1981,10 +2100,10 @@ void AskedAgain() {
         game.F1();
         game.Frames(2);
         REQUIRE(game.On(TsrOptions::Page::Display));
-        const ImVec2 vsync = game.Middles()[1];
         const bool before = TsrSettings::Get().vsync;
-        game.Click(vsync);
-        CHECK(TsrSettings::Get().vsync != before);
+        game.ClickSetting(Id::VSync);
+        REQUIRE(TsrSettings::Get().vsync != before);
+        CHECK(Changed({}, SavedIn(session.ini)) == std::set<std::string>{"VSync"});
         for (int toggle = 0; toggle < 2; ++toggle) { // no time passes in a menu that is closed
             game.F1();
             game.Frames(2);
@@ -1993,7 +2112,132 @@ void AskedAgain() {
         game.ClickAgain();
         CHECK(ImGui::GetIO().MouseClickedLastCount[0] == 2);
         CHECK(TsrSettings::Get().vsync == before);
+        CHECK(Read(session.ini).find("vsync = 1") != std::string::npos && Read(session.ini).find("display_aspect") == std::string::npos);
     });
+}
+
+// ---------------------------------------------------------------- the Display page ---
+
+constexpr float kScales[] = {1.0f, 1.5f, 2.25f};
+constexpr const char* kInputNames[] = {"mouse", "keyboard", "controller"};
+
+// Only VSync may change, in the running game, in the file and for the next start.
+void OnlyVSync(InGame& game, Input input) {
+    const bool before = TsrSettings::Get().vsync;
+    const Saved saved = SavedIn(game.ini());
+    game.Change(Id::VSync, input);
+    CHECK(TsrSettings::Get().vsync != before);
+    CHECK(Changed(saved, SavedIn(game.ini())) == std::set<std::string>{"VSync"});
+    TsrSettings::Values next;
+    CHECK(TsrSettings::Read(Utf8(game.ini()), next) && next.vsync != before);
+}
+template <typename Run> void OnDisplay(Run&& run) {
+    for (const float scale : kScales) {
+        for (const Input input : kInputs) {
+            Part(std::string(kInputNames[int(input)]) + " at " + std::to_string(int(scale * 100)) + "%", [&] {
+                const Session session("vsync = 1\ndisplay_aspect = 16:9\n");
+                InGame game(session.ini, {1280, 720}, true, scale);
+                const About about("the menu", [&game] { return game.LastRead(); });
+                game.F1();
+                game.Frames(2);
+                run(game, input);
+            });
+        }
+    }
+}
+void VSyncByEveryInput() {
+    OnDisplay([](InGame& game, Input input) {
+        OnlyVSync(game, input);
+        OnlyVSync(game, input);
+    });
+}
+void VSyncAfterAspectRatio() {
+    OnDisplay([](InGame& game, Input input) {
+        for (size_t i = 1; i <= std::size(TsrOptions::kDisplayAspects); ++i) {
+            const TsrOptions::Choice& aspect = TsrOptions::kDisplayAspects[i % std::size(TsrOptions::kDisplayAspects)];
+            const About about{std::string(aspect.label)};
+            const bool wide = TsrOptions::WiderAspect(aspect.value), tall = TsrOptions::TallerAspect(aspect.value);
+            Saved saved = SavedIn(game.ini());
+            game.Change(Id::AspectRatio, input);
+            CHECK(Changed(saved, SavedIn(game.ini())) == std::set<std::string>{"Aspect Ratio"});
+            CHECK(SavedIn(game.ini()).at("Aspect Ratio") == aspect.value);
+
+            const Id view = tall ? Id::TrueAspectRatio : Id::TrueUltrawide;
+            const std::string label = TsrOptions::SettingOf(view).label;
+            saved = SavedIn(game.ini());
+            game.Change(view, input);
+            CHECK(game.Chosen() && game.Chosen()->id == view); // also where the shape leaves it disabled
+            CHECK(Changed(saved, SavedIn(game.ini())) == (wide || tall ? std::set<std::string>{label} : std::set<std::string>{}));
+            OnlyVSync(game, input);
+        }
+    });
+}
+void VSyncAfterTheQuestion() {
+    AtSizes(kGameSizes, [](InGame& game) {
+        const Answers answers = FindAnswers(game);
+        const ImVec2 display = game.Tabs().front();
+        game.ToPage(TsrOptions::Page::Display);
+        const ImVec2 vsync = game.PlaceOf(Id::VSync);
+        for (const bool twice : {false, true}) {
+            const About about(twice ? "closed by a double click" : "closed by one click");
+            game.ToPage(TsrOptions::Page::Cheats);
+            game.Ask();
+            game.DoubleClickTime();
+            twice ? DoubleClick(game, answers.cancel) : game.Click(answers.cancel);
+            CHECK(!game.Asking() && Requests(game, 0.05) == 0);
+            const bool before = TsrSettings::Get().vsync;
+            game.Click(display);
+            CHECK(game.On(TsrOptions::Page::Display) && TsrSettings::Get().vsync == before);
+            game.Click(vsync);
+            CHECK(ImGui::GetIO().MouseClickedLastCount[0] == 1);
+            CHECK(TsrSettings::Get().vsync != before);
+            CHECK(Changed({}, SavedIn(game.ini())) == std::set<std::string>{"VSync"});
+            CHECK(InEffect() == Stored{});
+        }
+    });
+}
+// The place VSync had before Aspect Ratio was listed above it. What the checks above ask has to tell the difference.
+void AnotherRowClicked() {
+    const Session session;
+    InGame game(session.ini);
+    const About about("the menu", [&game] { return game.LastRead(); });
+    game.F1();
+    game.Frames(2);
+    const std::vector<InGame::NamedRow> rows = game.NamedRows();
+    REQUIRE(rows.size() == 4);
+    CHECK(rows[1].label == "Aspect Ratio" && rows[3].label == "VSync");
+    const bool before = TsrSettings::Get().vsync;
+    game.Click(rows[1].at);
+    CHECK(TsrSettings::Get().vsync == before);
+    CHECK(Changed({}, SavedIn(session.ini)) == std::set<std::string>{"Aspect Ratio"});
+    CHECK(game.LastRead().find("row found: Aspect Ratio") != std::string::npos);
+    CHECK(game.LastRead().find("under the mouse: Aspect Ratio") != std::string::npos);
+}
+void RowsThatMoved() {
+    struct Features {
+        const unsigned before = TsrSettings::Get().features;
+        ~Features() { TsrSettings::Get().features = before; }
+    } const features;
+    const Session session;
+    InGame game(session.ini);
+    const About about("the menu", [&game] { return game.LastRead(); });
+    game.F1();
+    game.ToPage(TsrOptions::Page::Graphics);
+    TsrSettings::Get().features = 0;
+    game.Frames(2);
+    const ImVec2 without = game.PlaceOf(Id::Presentation);
+    TsrSettings::Get().features = TsrSettings::RenderResolution; // one more row above it
+    game.Frames(2);
+    const ImVec2 with = game.PlaceOf(Id::Presentation);
+    CHECK(with.y > without.y);
+    game.Point(without);
+    CHECK(game.Chosen() && game.Chosen()->id != Id::Presentation);
+    const int before = TsrSettings::Get().presentation;
+    game.ClickSetting(Id::Presentation);
+    CHECK(TsrSettings::Get().presentation != before);
+    CHECK(Changed({}, SavedIn(session.ini)) == std::set<std::string>{"Presentation"});
+    game.ClickSetting(Id::Presentation);
+    CHECK(TsrSettings::Get().presentation == before);
 }
 // Two clicks that do not count as a double click are what the menu took them for before: the checks above have to notice.
 void DoubleClickNotKnown() {
@@ -2723,6 +2967,11 @@ constexpr Scenario kScenarios[] = {
     {241, "the launcher and the menu: cheats the version does not have", [] { Unavailable(); NotAvailableInGame(); }},
     {242, "closed and opened again: cheats, availability and double-click time kept", NothingLostOnReopening},
     {243, "counterproof: a run that is not ready takes no cheat", RunNotReady},
+    {245, "in the game: VSync by mouse, keyboard and controller at 100, 150 and 225%", VSyncByEveryInput},
+    {246, "in the game: VSync after every Aspect Ratio and its True row", VSyncAfterAspectRatio},
+    {247, "in the game: VSync at once after the question is closed", VSyncAfterTheQuestion},
+    {248, "counterproof: the click on another row than VSync", AnotherRowClicked},
+    {249, "counterproof: a row that moved", RowsThatMoved},
     {235, "190 after all the others", HeldNeverConfirms},
 };
 
