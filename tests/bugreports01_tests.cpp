@@ -12,6 +12,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -47,6 +48,7 @@
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 
 #include "announced.h"
+#include "bugreports01_refusals.h"
 #include "incident_report.h"
 #include "log_scrubber.h"
 
@@ -855,6 +857,12 @@ private:
     mutable std::map<u32, Entry> known_; // what Fill left here
 };
 
+// Windows refuses to describe a file while it is being removed: until that ends, it is not gone.
+bool InPlace(const fs::path& file) {
+    std::error_code error;
+    return fs::status(file, error).type() != fs::file_type::not_found;
+}
+
 bool WaitFor(const std::function<bool()>& reached, std::string_view what = "a condition", std::chrono::nanoseconds patience = kPatience) {
     const auto deadline = std::chrono::steady_clock::now() + patience;
     while (!reached()) {
@@ -1099,7 +1107,7 @@ void Fill(const Store& store, const Gpu& gpu, const std::vector<Entry>& entries,
         Vulkan::RegisterPipelineData(key, data);
         files.push_back(store.File(fmt::format("c_{:#018x}.key", key.value)));
     }
-    REQUIRE(WaitFor([&] { return std::ranges::all_of(files, [](const fs::path& file) { return fs::exists(file); }); }, "the files of a new store"));
+    REQUIRE(WaitFor([&] { return std::ranges::all_of(files, [](const fs::path& file) { return InPlace(file); }); }, "the files of a new store"));
 }
 
 Answer Refuse(VkResult result) { return {result, Answer::Null}; }
@@ -1847,7 +1855,7 @@ Warmed WarmUpFailure(const std::function<Answer(const Compile&)>& answers, const
         warmed.failed = session.Counts().failed;
         warmed.attempts = driver.Attempts(2);
         if (then) {
-            REQUIRE(WaitFor([&] { return !fs::exists(store.KeyFile({.id = 2})); }, "the removal of the refused entry"));
+            REQUIRE(WaitFor([&] { return !InPlace(store.KeyFile({.id = 2})); }, "the removal of the refused entry"));
             then(session);
         }
     }
@@ -2156,7 +2164,7 @@ void StoreOfAnotherDriver() {
         driver.Release();
         session.Finish();
         CHECK(session.Counts().loaded == 12 && Probe::Serial(session.Cache()));
-        REQUIRE(WaitFor([&] { return fs::exists(record); }));
+        REQUIRE(WaitFor([&] { return InPlace(record); }));
     }
     {
         Session session(kRx580);
@@ -2172,7 +2180,7 @@ void StoreOfAnotherDriver() {
     CHECK(!Probe::Serial(session.Cache()));
     session.Finish();
     CHECK(session.Counts().loaded == 12);
-    CHECK(WaitFor([&] { return !fs::exists(record); }));
+    CHECK(WaitFor([&] { return !InPlace(record); }));
 }
 void CutFiles() {
     const Store store;
@@ -2211,7 +2219,7 @@ void CorruptFiles() {
     session.Finish();
     CHECK(session.Counts().loaded == 3 && session.Counts().rejected == 3);
     CHECK(driver.Attempts(1) == 0 && driver.Attempts(2) == 0 && driver.Attempts(3) == 0);
-    CHECK(WaitFor([&] { return !fs::exists(key) && !fs::exists(meta) && !fs::exists(spirv); }));
+    CHECK(WaitFor([&] { return !InPlace(key) && !InPlace(meta) && !InPlace(spirv); }));
     CHECK(store.Count(".key") == 5);
 }
 void OldFormat() {
@@ -2293,7 +2301,7 @@ void ConsecutiveSessions() {
         for (size_t permutation = 0; permutation < 3; ++permutation) {
             StoreShader(Shader::HwStage::Vertex, Shader::SwStage::Vertex, kShader, 0, permutation);
         }
-        REQUIRE(WaitFor([&] { return fs::exists(store.File(fmt::format("{:#018x}_2.spv", kShader))); }));
+        REQUIRE(WaitFor([&] { return InPlace(store.File(fmt::format("{:#018x}_2.spv", kShader))); }));
     }
     Session session;
     session.Start();
@@ -2843,6 +2851,142 @@ void WritersOfOneKey() {
     CHECK(bytes.front() >= 1 && bytes.front() <= 4 && bytes == Payload(20000, bytes.front()));
     CHECK_IS(std::distance(fs::directory_iterator(folder.path()), fs::directory_iterator()), 1);
 }
+#ifdef _WIN32
+constexpr bool kRefuses = true;
+constexpr unsigned long kDenied = ERROR_ACCESS_DENIED;
+#else
+constexpr bool kRefuses = false; // a rename replaces any file here
+constexpr unsigned long kDenied = 5;
+#endif
+// Refuses to put anything in the place of an existing `file`, as Windows does while it still works on that file.
+struct RefusedReplacement {
+    explicit RefusedReplacement(const fs::path& file) {
+        refusing::answer = [this, file](const fs::path& to) { return to == file && fs::exists(file) ? (++refused, kDenied) : 0ul; };
+    }
+    ~RefusedReplacement() { refusing::answer = nullptr; }
+    std::atomic<u32> refused{0};
+};
+size_t FilesIn(const fixture::TempFolder& folder) { return size_t(std::distance(fs::directory_iterator(folder.path()), fs::directory_iterator())); }
+void RefusedReplacementWritten() {
+    const fixture::TempFolder folder;
+    const auto file = folder.path() / "entry.key";
+    REQUIRE(!refusing::Write(file, Payload(20000, 1)));
+    const RefusedReplacement refusal(file);
+    for (u8 version = 2; version < 6; ++version) {
+        CHECK_IS(refusing::Write(file, Payload(20000 + version, version)).value(), 0);
+        CHECK(Contents(file) == Payload(20000 + version, version));
+        CHECK_IS(FilesIn(folder), 1);
+    }
+    CHECK_IS(refusal.refused.load(), kRefuses ? 4 : 0);
+}
+void RefusedForGoodKeepsFile() {
+    const fixture::TempFolder folder;
+    const auto file = folder.path() / "entry.key";
+    const auto valid = Payload(20000, 1);
+    REQUIRE(!refusing::Write(file, valid));
+    if (kRefuses) {
+        refusing::answer = [&](const fs::path&) { return kDenied; }; // nor may the old file be renamed
+        CHECK_IS(refusing::Write(file, Payload(30000, 2)).value(), int(kDenied));
+        CHECK(Contents(file) == valid && FilesIn(folder) == 1);
+        u32 placed = 0;
+        refusing::answer = [&](const fs::path& to) { return to == file && (++placed == 1 || placed % 2 == 0) ? kDenied : 0ul; }; // only the old file may come back
+        CHECK_IS(refusing::Write(file, Payload(30000, 2)).value(), int(kDenied));
+        CHECK_IS(placed, 7); // three turns, each of which gives the old file its name back
+        CHECK(Contents(file) == valid && FilesIn(folder) == 1);
+        refusing::answer = nullptr;
+#ifdef _WIN32
+        REQUIRE(SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_READONLY));
+        CHECK_IS(refusing::Write(file, Payload(30000, 2)).value(), ERROR_ACCESS_DENIED); // someone chose that
+        REQUIRE(SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_NORMAL));
+        CHECK(Contents(file) == valid && FilesIn(folder) == 1);
+#endif
+    }
+    const auto in_the_way = folder.path() / "folder.key";
+    fs::create_directories(in_the_way / "content");
+    CHECK(static_cast<bool>(refusing::Write(in_the_way, valid)));
+    CHECK(fs::is_directory(in_the_way / "content") && FilesIn(folder) == 2);
+}
+void ReadersDuringRefusals() {
+    const fixture::TempFolder folder;
+    const auto file = folder.path() / "entry.key";
+    REQUIRE(!refusing::Write(file, Payload(20000, 1)));
+    std::atomic<u32> reads{0};
+    std::atomic<int> read_error{0};
+    std::atomic<bool> torn{false}, writing{true};
+    const RefusedReplacement refusal(file);
+    {
+        std::vector<std::jthread> readers;
+        for (int reader = 0; reader < 3; ++reader) {
+            readers.emplace_back([&] {
+                Bytes bytes;
+                do {
+                    if (const auto error = refusing::Read(file, bytes)) {
+                        read_error = error.value();
+                    } else if (bytes.size() != 20000 || std::ranges::count(bytes, bytes.front()) != 20000) {
+                        torn = true;
+                    }
+                    ++reads;
+                } while (writing);
+            });
+        }
+        for (u32 version = 0; version < 200; ++version) {
+            CHECK_IS(refusing::Write(file, Payload(20000, u8(version))).value(), 0);
+        }
+        writing = false;
+    }
+    CHECK_IS(read_error, 0);
+    CHECK(!torn && reads > 0);
+    CHECK_IS(refusal.refused.load(), kRefuses ? 200 : 0);
+}
+void OnlyItsReadersWait() {
+    const fixture::TempFolder folder;
+    const auto file = folder.path() / "entry.key";
+    const auto valid = Payload(20000, 2);
+    REQUIRE(!refusing::Write(file, Payload(20000, 1)));
+    const auto read = [](const fs::path& path) {
+        Bytes bytes;
+        const auto error = refusing::Read(path, bytes);
+        return std::pair{error.value(), bytes};
+    };
+    std::future<std::pair<int, Bytes>> other, own;
+    bool other_waited = false, own_waited = false;
+    refusing::answer = [&](const fs::path& to) {
+        if (to != file) {
+            return 0ul;
+        }
+        if (fs::exists(file)) {
+            other = std::async(std::launch::async, read, folder.path() / "missing.key");
+            other_waited = other.wait_for(std::chrono::seconds{10}) != std::future_status::ready;
+            return kDenied;
+        }
+        own = std::async(std::launch::async, read, file); // it has no name now
+        own_waited = own.wait_for(std::chrono::milliseconds{50}) != std::future_status::ready;
+        return 0ul;
+    };
+    CHECK_IS(refusing::Write(file, valid).value(), 0);
+    refusing::answer = nullptr;
+    CHECK(Contents(file) == valid);
+    CHECK_IS(other.valid(), kRefuses);
+    CHECK_IS(own.valid(), kRefuses);
+    if (kRefuses) {
+        CHECK(!other_waited);
+        CHECK(own_waited);
+        CHECK(other.get().first != 0);
+        CHECK(own.get() == (std::pair{0, valid}));
+    }
+}
+void RefusalLosesTheEntry() {
+    const fixture::TempFolder folder;
+    const auto file = folder.path() / "entry.key";
+    const auto entry_kept = [&](auto write, u8 version) {
+        REQUIRE(!refusing::Write(file, Payload(100, 1)));
+        const RefusedReplacement refusal(file);
+        return !write(file, Payload(200, version)) && Contents(file) == Payload(200, version);
+    };
+    CHECK(entry_kept(refusing::Write, 2));
+    CHECK_IS(entry_kept(refusing::WriteWithoutSettingAside, 3), !kRefuses);
+    CHECK(entry_kept(refusing::Write, 4));
+}
 void FileFailureReported() {
     const Store store;
     const auto blocked = store.KeyFile({.id = 1});
@@ -3265,7 +3409,7 @@ void NineBuildsOn(const Gpu& gpu) {
             session.Finish();
             CHECK_IS(session.Counts().read, stored);
             CHECK_IS(session.Counts().loaded, stored - 1);
-            CHECK(WaitFor([&] { return !fs::exists(store.KeyFile({.id = 3})); }, "the removal of the refused entry"));
+            CHECK(WaitFor([&] { return !InPlace(store.KeyFile({.id = 3})); }, "the removal of the refused entry"));
             CHECK_COMPILED(session, 3);
         }
         CHECK_IS(store.Count(".key"), stored);
@@ -3951,6 +4095,11 @@ constexpr Scenario kScenarios[] = {
     {165, "counterproof: another file is named", Evident<AnotherFileNamed>},
     {166, "counterproof: a separator is lost in the extended form", Evident<SeparatorLost>},
     {167, "counterproof: an earlier error is blamed on this scenario", Evident<EarlierErrorsBlamed>},
+    {168, "a refused replacement is still written", Evident<RefusedReplacementWritten>},
+    {169, "a replacement refused for good keeps the valid file", Evident<RefusedForGoodKeepsFile>},
+    {170, "reads while replacements are refused", Evident<ReadersDuringRefusals>},
+    {171, "counterproof: a refused replacement loses the entry", Evident<RefusalLosesTheEntry>},
+    {172, "a reader waits only for the replacement of its own file", Evident<OnlyItsReadersWait>},
 };
 
 } // namespace

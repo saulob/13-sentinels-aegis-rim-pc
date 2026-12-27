@@ -108,6 +108,10 @@ GraphicsPipeline::GraphicsPipeline(
             const auto& vs_info = runtime_infos[u32(Shader::SwStage::Vertex)].sw.vs;
             GetVertexInputs(sdata.vertex_attributes, sdata.vertex_bindings, sdata.divisors,
                             guest_buffers, vs_info.step_rate_0, vs_info.step_rate_1);
+            // The pipeline is filed under the formats of the key, read earlier.
+            for (u32 i = 0; i < sdata.vertex_attributes.size(); ++i) {
+                sdata.vertex_attributes[i].format = key.vertex_buffer_formats[i];
+            }
         }
     }
 

@@ -5,6 +5,7 @@
 
 #include "common/types.h"
 #include "shader_recompiler/ir/type.h"
+#include "video_core/amdgpu/guest_descriptor.h"
 #include "video_core/amdgpu/resource.h"
 
 #include <boost/container/static_vector.hpp>
@@ -101,6 +102,10 @@ struct BufferResource {
         if (!buffer.Valid()) {
             return AmdGpu::Buffer::Null();
         }
+        if (is_formatted) {
+            AmdGpu::GuestDescriptors::CheckBufferConversion(buffer, info.pgm_hash,
+                                                            reinterpret_cast<uintptr_t>(this));
+        }
         return buffer;
     }
 };
@@ -136,6 +141,11 @@ struct ImageResource {
             image.depth = (image.depth + 1) * 6 - 1;
         }
         if (!image.Valid()) {
+            image = AmdGpu::Image::Null(is_depth);
+        } else if (!AmdGpu::HasNumberConversion(AmdGpu::NumberFormat(image.num_format),
+                                                AmdGpu::DataFormat(image.data_format))) {
+            AmdGpu::GuestDescriptors::RejectImage(image.Address(), image.GetDataFmt(),
+                                                  image.GetNumberFmt());
             image = AmdGpu::Image::Null(is_depth);
         } else if (is_depth) {
             const auto data_fmt = image.GetDataFmt();
@@ -195,6 +205,8 @@ struct SamplerResource {
             sampler.max_aniso.Assign(AmdGpu::AnisoRatio::One);
             sampler.aniso_threshold.Assign(0);
         }
+        AmdGpu::GuestDescriptors::CheckSampler(sampler, info.pgm_hash,
+                                               reinterpret_cast<uintptr_t>(this));
         return sampler;
     }
 };

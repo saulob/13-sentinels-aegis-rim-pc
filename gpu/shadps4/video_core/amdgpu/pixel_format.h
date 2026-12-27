@@ -314,6 +314,21 @@ constexpr CompMapping RemapSwizzle(const DataFormat format, const CompMapping sw
     }
 }
 
+/// False for the pair MapNumberConversion has no answer for: SnormNz of anything but 8 or 16 bits.
+constexpr bool HasNumberConversion(const NumberFormat num_fmt, const DataFormat data_fmt) {
+    switch (data_fmt) {
+    case DataFormat::Format8:
+    case DataFormat::Format8_8:
+    case DataFormat::Format8_8_8_8:
+    case DataFormat::Format16:
+    case DataFormat::Format16_16:
+    case DataFormat::Format16_16_16_16:
+        return true;
+    default:
+        return num_fmt != NumberFormat::SnormNz;
+    }
+}
+
 constexpr NumberConversion MapNumberConversion(const NumberFormat num_fmt,
                                                const DataFormat data_fmt) {
     switch (num_fmt) {

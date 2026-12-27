@@ -99,24 +99,9 @@ inline AmdGpu::CbDbExtent Rasterizer::DbExtent() const {
 }
 
 namespace {
-/// magic_enum::enum_contains, from a table: it scans every enumerator (per texture per draw).
+/// ImageInfo asserts on a T# format pair without a host format.
 bool IsKnownFormat(AmdGpu::DataFormat data_fmt, AmdGpu::NumberFormat num_fmt) {
-    static const auto tables = [] {
-        std::pair<std::array<bool, 256>, std::array<bool, 256>> t{};
-        for (const auto value : magic_enum::enum_values<AmdGpu::DataFormat>()) {
-            if (static_cast<u32>(value) < 256) {
-                t.first[static_cast<u32>(value)] = true;
-            }
-        }
-        for (const auto value : magic_enum::enum_values<AmdGpu::NumberFormat>()) {
-            if (static_cast<u32>(value) < 256) {
-                t.second[static_cast<u32>(value)] = true;
-            }
-        }
-        return t;
-    }();
-    const u32 d = static_cast<u32>(data_fmt), n = static_cast<u32>(num_fmt);
-    return d < 256 && n < 256 && tables.first[d] && tables.second[n];
+    return AmdGpu::GuestDescriptors::HasHostFormat(data_fmt, num_fmt);
 }
 } // namespace
 
@@ -2072,11 +2057,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
 
         if (!memory->IsValidGpuMapping(tsharp.Address(), 0) ||
             !IsKnownFormat(data_fmt, num_fmt)) {
-            LOG_WARNING(Render_Vulkan,
-                        "Rejecting invalid T# address={:#x}, pitch={}, width={}, "
-                        "data_format={}, num_format={}",
-                        tsharp.Address(), tsharp.pitch, tsharp.width, static_cast<u32>(data_fmt),
-                        static_cast<u32>(num_fmt));
+            AmdGpu::GuestDescriptors::RejectImage(tsharp.Address(), data_fmt, num_fmt);
             image_bindings.emplace_back(VideoCore::ImageId{}, &image_desc_storage.emplace_back());
             image_binding_entries.push_back(nullptr);
             binding_proxy_ok.push_back(false);

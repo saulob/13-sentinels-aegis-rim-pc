@@ -3,7 +3,10 @@
 
 #pragma once
 
+#include <algorithm>
 #include <bitset>
+#include <cstddef>
+#include <type_traits>
 
 #include "common/types.h"
 #include "shader_recompiler/backend/bindings.h"
@@ -13,13 +16,21 @@
 
 namespace Shader {
 
+// Stored as raw bytes: no padding, and the same layout as before num_conversion took its place.
 struct VsAttribSpecialization {
+    static constexpr u8 UnknownConversion = 0xFF; ///< Equal to no conversion of a V#
+
     u32 divisor{};
     AmdGpu::NumberClass num_class{};
     AmdGpu::CompMapping dst_select{};
+    u8 num_conversion{}; ///< AmdGpu::NumberConversion
+    u8 reserved[2]{};
 
     bool operator==(const VsAttribSpecialization&) const = default;
 };
+static_assert(sizeof(VsAttribSpecialization) == 12 &&
+              offsetof(VsAttribSpecialization, num_conversion) == 9 &&
+              std::has_unique_object_representations_v<VsAttribSpecialization>);
 
 struct BufferSpecialization {
     u32 stride : 14;
@@ -98,20 +109,22 @@ struct StageSpecialization {
         fetch_shader_data = Gcn::ParseFetchShader(info_);
         if (info_.sw_stage == SwStage::Vertex && fetch_shader_data) {
             // Specialize shader on VS input number types to follow spec.
-            ForEachSharp(vs_attribs, fetch_shader_data->attributes,
-                         [this](auto& spec, const auto& desc, AmdGpu::Buffer sharp) {
-                             using InstanceIdType = Shader::Gcn::VertexAttribute::InstanceIdType;
-                             if (const auto step_rate = desc.GetStepRate();
-                                 step_rate != InstanceIdType::None) {
-                                 spec.divisor = step_rate == InstanceIdType::OverStepRate0
-                                                    ? runtime_info.sw.vs.step_rate_0
-                                                    : (step_rate == InstanceIdType::OverStepRate1
-                                                           ? runtime_info.sw.vs.step_rate_1
-                                                           : 1);
-                             }
-                             spec.num_class = AmdGpu::GetNumberClass(sharp.GetNumberFmt());
-                             spec.dst_select = sharp.DstSelect();
-                         });
+            // The fetch is compiled from null V#s as well.
+            for (const auto& desc : fetch_shader_data->attributes) {
+                using InstanceIdType = Shader::Gcn::VertexAttribute::InstanceIdType;
+                const auto sharp = desc.GetSharp(info_);
+                auto& spec = vs_attribs.emplace_back();
+                if (const auto step_rate = desc.GetStepRate(); step_rate != InstanceIdType::None) {
+                    spec.divisor = step_rate == InstanceIdType::OverStepRate0
+                                       ? runtime_info.sw.vs.step_rate_0
+                                       : (step_rate == InstanceIdType::OverStepRate1
+                                              ? runtime_info.sw.vs.step_rate_1
+                                              : 1);
+                }
+                spec.num_class = AmdGpu::GetNumberClass(sharp.GetNumberFmt());
+                spec.dst_select = sharp.DstSelect();
+                spec.num_conversion = static_cast<u8>(sharp.GetNumberConversion());
+            }
         }
         u32 binding{};
         ForEachSharp(binding, buffers, info->buffers,
@@ -190,6 +203,22 @@ struct StageSpecialization {
 
     [[nodiscard]] bool Valid() const {
         return info != nullptr;
+    }
+
+    /// For stores that kept no conversions: only a float input with a swizzle tells it had none.
+    void InferConversions() {
+        for (auto& attrib : vs_attribs) {
+            const bool none = attrib.num_class == AmdGpu::NumberClass::Float &&
+                              attrib.dst_select != AmdGpu::CompMapping{};
+            attrib = {attrib.divisor, attrib.num_class, attrib.dst_select,
+                      none ? u8{0} : VsAttribSpecialization::UnknownConversion};
+        }
+    }
+
+    [[nodiscard]] bool HasUnknownConversions() const {
+        return std::ranges::any_of(vs_attribs, [](const auto& attrib) {
+            return attrib.num_conversion == VsAttribSpecialization::UnknownConversion;
+        });
     }
 
     bool operator==(const StageSpecialization& other) const {

@@ -3,16 +3,19 @@
 
 #include <cstring>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include "tsr_toggles.h"
 #include "common/assert.h"
 #include "shader_recompiler/frontend/decode.h"
 #include "shader_recompiler/frontend/fetch_shader.h"
+#include "video_core/amdgpu/guest_descriptor.h"
 
 namespace Shader::Gcn {
 
 namespace {
 thread_local const FetchShaderSnapshot* compiler_snapshot = nullptr;
+thread_local FetchShaderSnapshot* uncaptured_snapshot = nullptr;
 }
 
 AmdGpu::Buffer VertexAttribute::GetSharp(const Shader::Info& info) const noexcept {
@@ -31,6 +34,7 @@ AmdGpu::Buffer VertexAttribute::GetSharp(const Shader::Info& info) const noexcep
         buffer.data_format = data_format;
         buffer.num_format = num_format;
     }
+    AmdGpu::GuestDescriptors::CheckVertexBuffer(buffer, info.pgm_hash, semantic);
     return buffer;
 }
 
@@ -52,6 +56,18 @@ ScopedFetchShaderSnapshot::ScopedFetchShaderSnapshot(const FetchShaderSnapshot& 
 
 ScopedFetchShaderSnapshot::~ScopedFetchShaderSnapshot() {
     compiler_snapshot = previous;
+}
+
+StableFetchInputs::StableFetchInputs(const Info& info, FetchShaderSnapshot captured)
+    : snapshot{std::move(captured)}, previous{compiler_snapshot}, previous_uncaptured{uncaptured_snapshot} {
+    snapshot.info = &info;
+    compiler_snapshot = &snapshot;
+    uncaptured_snapshot = snapshot.fetch ? nullptr : &snapshot;
+}
+
+StableFetchInputs::~StableFetchInputs() {
+    compiler_snapshot = previous;
+    uncaptured_snapshot = previous_uncaptured;
 }
 
 /**
@@ -94,6 +110,12 @@ const u32* GetFetchShaderCode(const Info& info, u32 sgpr_base) {
 
 std::optional<FetchShaderData> ParseFetchShader(const Shader::Info& info) {
     if (compiler_snapshot && compiler_snapshot->info == &info) {
+        if (uncaptured_snapshot == compiler_snapshot && info.has_fetch_shader) {
+            auto* snapshot = std::exchange(uncaptured_snapshot, nullptr);
+            compiler_snapshot = nullptr;
+            snapshot->Capture(info);
+            compiler_snapshot = snapshot;
+        }
         return compiler_snapshot->fetch;
     }
     if (!info.has_fetch_shader) {

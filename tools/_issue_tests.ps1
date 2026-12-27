@@ -1,4 +1,4 @@
-# tools\test.ps1 -Issue, -Group BugReportAdmin, DisplayRuntimeLogs, FeatureParity and BugReports01: the chosen tests, each once per platform, on Windows and in UbuntuBuild.
+# tools\test.ps1 -Issue, -Group BugReportAdmin, DisplayRuntimeLogs, FeatureParity, BugReports01 and BugReports02: the chosen tests, each once per platform, on Windows and in UbuntuBuild.
 # Dot-sourced by tools\test.ps1, whose build and result functions it uses.
 
 function Select-Issues([object[]]$Known, [string[]]$Numbers) {

@@ -212,7 +212,10 @@ static void LowerBufferFormatInst(IR::Block& block, IR::Inst& inst, Info& info) 
         .num_components = AmdGpu::NumComponents(data_format),
     };
 
-    if (data_format == AmdGpu::DataFormat::FormatInvalid) {
+    // A pair the host cannot express reads as the null buffer does.
+    if (data_format == AmdGpu::DataFormat::FormatInvalid ||
+        !AmdGpu::GuestDescriptors::CheckBufferFormat(buffer, data_format, format_info.num_format,
+                                                     info.pgm_hash, inst.Arg(0).U32())) {
         LOG_WARNING(Render_Recompiler, "Skipping lowering for null buffer sharp");
         if (IsBufferFormatLoad(inst)) {
             inst.ReplaceUsesWithAndRemove(

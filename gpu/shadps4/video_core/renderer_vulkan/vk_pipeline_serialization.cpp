@@ -33,7 +33,8 @@
 namespace Serialization {
 /* You should increment versions below once corresponding serialization scheme is changed. */
 static constexpr u32 ShaderBinaryVersion = 7u; // tsr: interpolated integer fix (Pascal)
-static constexpr u32 ShaderMetaVersion = 7u; // tsr: ImageResource::needs_native
+static constexpr u32 ShaderMetaVersion = 8u; // tsr: VsAttribSpecialization::num_conversion
+static constexpr u32 ShaderMetaVersionWithoutConversions = 7u; // otherwise the same
 static constexpr u32 PipelineKeyVersion = 5u; // tsr: Info layout (ImageResource::needs_native)
 static constexpr size_t MaxStoredPermutations = 4096; // tsr: bounds what a damaged index can allocate
 } // namespace Serialization
@@ -130,7 +131,8 @@ bool Save(const std::filesystem::path& file, std::span<const u8> bytes) {
     const auto target = PipelineCacheFiles::LongPath(file);
     std::error_code error;
     std::filesystem::create_directories(target.parent_path(), error);
-    return !error && !PipelineCacheFiles::WriteFileAtomically(target, bytes);
+    // The thread that draws may be the caller: it does not wait for a file held by another program.
+    return !error && !PipelineCacheFiles::WriteFileAtomically(target, bytes, std::chrono::milliseconds::zero());
 }
 std::optional<std::vector<Binary>> Load(const std::filesystem::path& file, const Key& global,
                                         const Key& pipeline, u64 graphics_hash) {
@@ -648,7 +650,9 @@ bool LoadShaderMeta(Serialization::Archive& ar, Shader::Info& info,
 
         u32 meta_version{};
         meta.Read(meta_version);
-        if (meta_version != Serialization::ShaderMetaVersion) {
+        const bool infer_conversions =
+            meta_version == Serialization::ShaderMetaVersionWithoutConversions;
+        if (meta_version != Serialization::ShaderMetaVersion && !infer_conversions) {
             return false;
         }
 
@@ -663,6 +667,9 @@ bool LoadShaderMeta(Serialization::Archive& ar, Shader::Info& info,
         meta.Read(perm_idx);
 
         spec.Deserialize(ar);
+        if (infer_conversions) {
+            spec.InferConversions();
+        }
         info.Deserialize(ar);
         if (perm_idx >= Serialization::MaxStoredPermutations) {
             throw Serialization::CorruptData{};
@@ -889,7 +896,11 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) 
         }
     }
     spec.info = &it_pgm.value()->info;
+    const bool usable = !spec.HasUnknownConversions();
     it_pgm.value()->InsertPermut(module, std::move(spec), perm_idx);
+    if (!usable) {
+        return false; // it only keeps its index
+    }
 
     sel.infos[stage] = &it_pgm.value()->info;
     sel.modules[stage] = module;
@@ -1309,6 +1320,7 @@ void PipelineCache::ReadWarmEntry(BackgroundWarmup& warm, const std::string& blo
 
 bool PipelineCache::MergeWarmStage(WarmStage& stage) {
     stage.merged = true;
+    const bool usable = !stage.spec.HasUnknownConversions(); // otherwise it only keeps its index
     const u64 hash = stage.program->info.pgm_hash;
     const auto it_pgm = program_cache.find(hash);
     if (it_pgm == program_cache.end()) {
@@ -1317,8 +1329,8 @@ bool PipelineCache::MergeWarmStage(WarmStage& stage) {
         program_cache.emplace(hash, std::move(stage.program));
         stage.module_kept = true;
         stage.result = stage.module;
-        stage.info = &program->info;
-        return true;
+        stage.info = usable ? &program->info : nullptr;
+        return usable;
     }
     // The game already uses this shader: its permutations are the ones that count.
     Program& program = *it_pgm->second;
@@ -1340,8 +1352,8 @@ bool PipelineCache::MergeWarmStage(WarmStage& stage) {
         stage.module_kept = true;
         stage.result = stage.module;
     }
-    stage.info = &program.info;
-    return true;
+    stage.info = usable ? &program.info : nullptr;
+    return usable;
 }
 
 void PipelineCache::PumpWarmUp() {

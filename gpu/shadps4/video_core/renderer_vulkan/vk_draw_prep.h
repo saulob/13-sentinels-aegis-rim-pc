@@ -88,7 +88,10 @@ struct PreparedDraw {
 
 class DrawPreparation {
 public:
-    explicit DrawPreparation(PipelineCache& pipeline_cache);
+    // Off: prepared draws can read stale vertex data.
+    static constexpr u32 DefaultWorkers = 0;
+
+    explicit DrawPreparation(PipelineCache& pipeline_cache, u32 worker_count = DefaultWorkers);
     ~DrawPreparation();
 
     DrawPreparation(const DrawPreparation&) = delete;

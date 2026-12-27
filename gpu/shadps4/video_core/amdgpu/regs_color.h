@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "video_core/amdgpu/guest_descriptor.h"
 #include "video_core/amdgpu/pixel_format.h"
 #include "video_core/amdgpu/tiling.h"
 
@@ -197,7 +198,8 @@ struct ColorBuffer {
     std::array<u32, 2> pad1;
 
     operator bool() const {
-        return base_address && info.format;
+        return base_address && info.format &&
+               GuestDescriptors::HasHostFormat(GetDataFmt(), GetNumberFmt());
     }
 
     u32 Pitch() const {

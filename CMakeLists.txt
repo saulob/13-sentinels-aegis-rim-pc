@@ -310,8 +310,24 @@ target_include_directories(tsr-opengl-backend-tests PRIVATE gpu/shadps4 tests ${
     gpu/third_party/gcn/include gpu/third_party/half/include gpu/third_party/xbyak)
 target_compile_definitions(tsr-opengl-backend-tests PRIVATE TSR_GLSLANG="${GLSLANG_COMPILER}")
 target_link_libraries(tsr-opengl-backend-tests PRIVATE tsrgpu $<$<BOOL:${WIN32}>:onecore>)
+# The renderer from the command processor down over simulated drivers; no loader. The second program is the same tests with
+# one chosen defect in the descriptor checks, for the counterproofs of the first.
+foreach(part defects tests)
+    set(test tsr-bugreports02-${part})
+    tsr_add_test(${test} tests/bugreports02_${part}.cpp tests/bugreports02_saves.c src/runtime_file.c ${TSR_TEST_COMPAT_SOURCES})
+    set_target_properties(${test} PROPERTIES CXX_STANDARD 23)
+    target_include_directories(${test} PRIVATE launcher gpu/shadps4 ${CMAKE_BINARY_DIR}/gpu/include
+        gpu/third_party/gcn/include gpu/third_party/half/include gpu/third_party/xbyak)
+    target_compile_definitions(${test} PRIVATE TSR_GLSLANG="${GLSLANG_COMPILER}")
+    target_link_libraries(${test} PRIVATE tsrgpu tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS} $<$<BOOL:${WIN32}>:onecore>)
+    if (WIN32)
+        # The simulated guest memory has a fixed address, as the game's.
+        target_link_options(${test} PRIVATE -Wl,--disable-high-entropy-va)
+    endif()
+endforeach()
+add_dependencies(tsr-bugreports02-tests tsr-bugreports02-defects)
 # The renderer's pipeline cache over a simulated Vulkan driver, and the bug report's scrubber; links the video core, no loader.
-tsr_add_test(tsr-bugreports01-tests tests/bugreports01_tests.cpp)
+tsr_add_test(tsr-bugreports01-tests tests/bugreports01_tests.cpp tests/bugreports01_refusals.cpp)
 set_target_properties(tsr-bugreports01-tests PROPERTIES CXX_STANDARD 23)
 target_include_directories(tsr-bugreports01-tests PRIVATE gpu/shadps4 ${CMAKE_BINARY_DIR}/gpu/include
     gpu/third_party/gcn/include gpu/third_party/half/include gpu/third_party/xbyak)

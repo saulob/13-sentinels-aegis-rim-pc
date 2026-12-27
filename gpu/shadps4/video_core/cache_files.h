@@ -5,15 +5,20 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <span>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #include "video_core/pipeline_cache_policy.h"
@@ -38,6 +43,40 @@ inline std::error_code LastError() {
 inline bool IsMissing(const std::error_code& error) {
     return error.value() == ERROR_FILE_NOT_FOUND || error.value() == ERROR_PATH_NOT_FOUND;
 }
+inline bool IsHeldByAnother(const std::error_code& error) {
+    return error.value() == ERROR_SHARING_VIOLATION;
+}
+/// Windows may refuse for seconds to replace a file it still works on, though not to rename it.
+inline bool IsReplacementRefused(const std::error_code& error, const fs::path& file) {
+    const DWORD attributes = GetFileAttributesW(file.c_str());
+    constexpr DWORD NotReplaceable = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY;
+    return error.value() == ERROR_ACCESS_DENIED &&
+           (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & NotReplaceable));
+}
+/// Held for one file while it is replaced, when it may have no name. Other files never wait for it.
+class NameLock {
+public:
+    explicit NameLock(const fs::path& file) : name{file.native()} {
+        std::unique_lock lock{mutex};
+        released.wait(lock, [this] { return std::ranges::find(held, name) == held.end(); });
+        held.push_back(name);
+    }
+    ~NameLock() {
+        {
+            const std::scoped_lock lock{mutex};
+            std::erase(held, name);
+        }
+        released.notify_all();
+    }
+    NameLock(const NameLock&) = delete;
+    NameLock& operator=(const NameLock&) = delete;
+
+private:
+    static inline std::mutex mutex;
+    static inline std::condition_variable released;
+    static inline std::vector<std::wstring> held;
+    const std::wstring name;
+};
 
 class Handle {
 public:
@@ -120,7 +159,7 @@ inline std::error_code RemoveFile(const fs::path& file) {
     return IsMissing(error) ? std::error_code{} : error;
 }
 
-inline std::error_code ReadWholeFile(const fs::path& file, std::vector<std::uint8_t>& bytes) {
+inline std::error_code ReadNow(const fs::path& file, std::vector<std::uint8_t>& bytes) {
     bytes.clear();
     const Handle handle{file, GENERIC_READ, OPEN_EXISTING};
     LARGE_INTEGER size{};
@@ -144,6 +183,15 @@ inline std::error_code ReadWholeFile(const fs::path& file, std::vector<std::uint
     return {};
 }
 
+inline std::error_code ReadWholeFile(const fs::path& file, std::vector<std::uint8_t>& bytes) {
+    const auto error = ReadNow(file, bytes);
+    if (!IsMissing(error)) {
+        return error;
+    }
+    const NameLock lock{file};
+    return ReadNow(file, bytes);
+}
+
 inline std::error_code WriteNewFile(const fs::path& file, std::span<const std::uint8_t> bytes) {
     const Handle handle{file, GENERIC_WRITE, CREATE_ALWAYS};
     DWORD written = 0;
@@ -161,6 +209,9 @@ inline std::error_code LastError() {
 }
 inline bool IsMissing(const std::error_code& error) {
     return error.value() == ENOENT || error.value() == ENOTDIR;
+}
+inline bool IsHeldByAnother(const std::error_code&) {
+    return false;
 }
 inline fs::path LongPath(const fs::path& path) {
     return path;
@@ -239,12 +290,39 @@ inline fs::path TempPathFor(const fs::path& file) {
     return temp;
 }
 
+/// `file` becomes `temp`, or is as it was.
+inline std::error_code Replace(const fs::path& temp, const fs::path& file) {
+#ifdef _WIN32
+    const NameLock lock{file};
+    auto error = MoveIntoPlace(temp, file);
+    for (int turn = 0; turn < 3 && IsReplacementRefused(error, file); ++turn) {
+        const auto old = TempPathFor(file);
+        const bool set_aside = !MoveIntoPlace(file, old);
+        error = MoveIntoPlace(temp, file);
+        if (set_aside && (!error || MoveIntoPlace(old, file))) {
+            RemoveFile(old);
+        }
+    }
+    return error;
+#else
+    return MoveIntoPlace(temp, file);
+#endif
+}
+
+/// The waits for a file that a virus scanner holds add up to a quarter of a second.
+inline constexpr std::chrono::milliseconds LongestWait{128};
+
 /// On success `file` holds exactly `bytes`; otherwise it is as it was, with nothing left beside it.
-inline std::error_code WriteFileAtomically(const fs::path& file, std::span<const std::uint8_t> bytes) {
+inline std::error_code WriteFileAtomically(const fs::path& file, std::span<const std::uint8_t> bytes,
+                                           std::chrono::milliseconds longest_wait = LongestWait) {
     const auto temp = TempPathFor(file);
     auto error = WriteNewFile(temp, bytes);
     if (!error) {
-        error = MoveIntoPlace(temp, file);
+        error = Replace(temp, file);
+        for (std::chrono::milliseconds wait{1}; IsHeldByAnother(error) && wait <= longest_wait; wait *= 2) {
+            std::this_thread::sleep_for(wait);
+            error = Replace(temp, file);
+        }
     }
     if (error) {
         RemoveFile(temp);

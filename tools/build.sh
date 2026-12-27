@@ -62,6 +62,7 @@ linux_tests=(
     tsr-build-parity-tests
     tsr-feature-parity-tests
     tsr-bugreports01-tests
+    tsr-bugreports02-tests
     tsr-platform-parity-tests
     tsr-launcher-tests
     tsr-install-source-tests
@@ -182,7 +183,8 @@ if ((${#only_tests[@]})); then
         if ! ninja -C "$build_dir" "$name" >/dev/null 2>&1; then
             why='it did not build; no older program was run'
         else
-            (cd "$build_dir/bin" && exec timeout -k 10 "$test_timeout" "./$name") || code=$?
+            # One stream: wsl.exe cuts the lines of two into each other, and a cut TEST-RESULT is lost.
+            (cd "$build_dir/bin" && exec timeout -k 10 "$test_timeout" "./$name" 2>&1) || code=$?
             case $code in
                 0) ;;
                 124 | 137) why="timed out after $test_timeout s" ;;

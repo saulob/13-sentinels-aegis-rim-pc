@@ -47,9 +47,6 @@ void ForEachPacket(std::span<const u32> commands, Func&& func) {
     }
 }
 
-// Draw preparation workers stay off: prepared draws can read stale vertex data.
-constexpr u32 WorkerCount = 0;
-
 /// Flattened user data of one submission: chunks never move, so the GPU thread can read a
 /// prepared draw's data while the worker keeps appending.
 struct FlatArena {
@@ -190,17 +187,22 @@ void PrepareVertexInputs(const Shader::Info& vs, const Shader::Gcn::FetchShaderD
 
 } // namespace
 
-DrawPreparation::DrawPreparation(PipelineCache& pipeline_cache_)
-    : pipeline_cache{pipeline_cache_} {
-    worker_count = WorkerCount;
+DrawPreparation::DrawPreparation(PipelineCache& pipeline_cache_, u32 worker_count_)
+    : pipeline_cache{pipeline_cache_}, worker_count{worker_count_} {
     if (worker_count) {
         scanner = std::jthread([this](std::stop_token stop) { ScannerLoop(stop); });
     }
     for (u32 i = 0; i < worker_count; ++i) {
         workers.emplace_back([this, i](std::stop_token stop) { WorkerLoop(stop, i); });
     }
-    std::printf("GPU: draw preparation workers: %u (+1 scanner, %u hardware threads)\n",
-                worker_count, TsrThreads::Available());
+    if (Enabled()) {
+        std::printf("GPU: early draw preparation on: %zu workers and %u scanner started, %u hardware threads\n",
+                    workers.size(), u32(scanner.joinable()), TsrThreads::Available());
+    } else {
+        std::printf("GPU: early draw preparation off: no workers and no scanner started (prepared draws "
+                    "can read stale vertex data), %u hardware threads\n",
+                    TsrThreads::Available());
+    }
 }
 
 DrawPreparation::~DrawPreparation() {

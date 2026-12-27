@@ -647,14 +647,32 @@ bool PipelineCache::PrepareGraphicsPipeline(PipelineSelection& worker_sel) {
     return RefreshGraphicsKey(worker_sel) && !worker_sel.worker->failed;
 }
 
+static bool HasPreparedVertexInputs(const GraphicsPipeline& pipeline, const PreparedVertexInputs& vertex) {
+    const auto& fetch = pipeline.GetFetchShader();
+    if (!fetch) {
+        return true;
+    }
+    if (!vertex.valid || vertex.count != fetch->attributes.size()) {
+        return false;
+    }
+    const auto& info = pipeline.GetStage(SwStage::Vertex);
+    for (u32 i = 0; i < vertex.count; ++i) {
+        const auto current = fetch->attributes[i].GetSharp(info);
+        if (std::memcmp(&current, &vertex.buffers[i], sizeof(current)) != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 const GraphicsPipeline* PipelineCache::TryPreparedPipeline(const PreparedDraw& prepared) {
     if (prepared.state.load(std::memory_order_acquire) != PreparedDraw::Ready ||
         prepared.reg_checksum != liverpool->gfx_reg_checksum) {
         return nullptr;
     }
-    // Same registers; the stage programs and their flattened user data (which also covers
-    // everything read from guest memory for the specialization) must match as well. This is
-    // the per-stage work GetProgram does on the regular path.
+    // Same registers; the stage programs, their flattened user data and the vertex V#s (all the
+    // specialization reads from guest memory) must match as well. This is the per-stage work
+    // GetProgram does on the regular path.
     const auto& regs = liverpool->regs;
     for (u32 i = 0; i < prepared.num_stages; ++i) {
         const auto& stage = prepared.stages[i];
@@ -677,7 +695,10 @@ const GraphicsPipeline* PipelineCache::TryPreparedPipeline(const PreparedDraw& p
         }
     }
     const auto it = graphics_pipelines.find(prepared.key);
-    return it != graphics_pipelines.end() ? it->second.get() : nullptr;
+    if (it == graphics_pipelines.end() || !HasPreparedVertexInputs(*it->second, prepared.vertex)) {
+        return nullptr;
+    }
+    return it->second.get();
 }
 
 const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectParams params,
@@ -847,6 +868,11 @@ bool PipelineCache::RefreshGraphicsKey(PipelineSelection& sel) {
         const auto& col_buf = regs.color_buffers[cb];
         if (!col_buf || !regs.color_target_mask.GetMask(cb)) {
             // No attachment bound or writing to it is disabled.
+            if (col_buf.base_address && col_buf.info.format &&
+                regs.color_target_mask.GetMask(cb)) {
+                AmdGpu::GuestDescriptors::RejectColorBuffer(cb, col_buf.GetDataFmt(),
+                                                            col_buf.GetNumberFmt());
+            }
             continue;
         }
 
@@ -1160,6 +1186,7 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
             return {};
         }
         auto start = binding;
+        const Shader::Gcn::StableFetchInputs inputs{new_program->info};
         const auto module =
             CompileModule(new_program->info, runtime_info, params.code, 0, binding);
         auto spec = Shader::StageSpecialization(new_program->info, runtime_info, profile, start);
@@ -1206,6 +1233,14 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
                       program->modules[program->last_used].spec == spec
                   ? program->modules.begin() + program->last_used
                   : std::ranges::find(program->modules, spec, &Program::Module::spec);
+    // The guest may be rewriting its V#s: what the compiler would be given decides whether to compile.
+    Shader::Gcn::FetchShaderSnapshot captured;
+    if (it == program->modules.end() && !compile_async) {
+        captured.Capture(info);
+        const Shader::Gcn::ScopedFetchShaderSnapshot inputs{captured};
+        spec = Shader::StageSpecialization(info, runtime_info, profile, binding);
+        it = std::ranges::find(program->modules, spec, &Program::Module::spec);
+    }
     if (it != program->modules.end()) {
         program->last_used = std::distance(program->modules.begin(), it);
     }
@@ -1219,8 +1254,14 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
                         std::move(spec));
             return {};
         }
+        const auto start = binding;
         auto new_info = Shader::Info(hw_stage, sw_stage, params);
+        const Shader::Gcn::StableFetchInputs inputs{new_info, std::move(captured)};
         module = CompileModule(new_info, runtime_info, params.code, perm_idx, binding);
+        // The guest may have changed the resources since `spec`: file what was compiled.
+        spec = Shader::StageSpecialization(new_info, runtime_info, profile, start);
+        spec.info = &info;
+        info.flattened_ud_buf = new_info.flattened_ud_buf;
 
         RegisterShaderMeta(info, spec.fetch_shader_data, spec, perm_hash, perm_idx);
         std::unique_lock lk{programs_mutex};

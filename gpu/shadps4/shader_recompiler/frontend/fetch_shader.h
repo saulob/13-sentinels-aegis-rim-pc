@@ -38,11 +38,7 @@ struct VertexAttribute {
 
     AmdGpu::Buffer GetSharp(const Shader::Info& info) const noexcept;
 
-    bool operator==(const VertexAttribute& other) const {
-        return semantic == other.semantic && dest_vgpr == other.dest_vgpr &&
-               num_elements == other.num_elements && sgpr_base == other.sgpr_base &&
-               dword_offset == other.dword_offset && instance_data == other.instance_data;
-    }
+    bool operator==(const VertexAttribute&) const = default;
 };
 
 struct FetchShaderData {
@@ -74,6 +70,21 @@ public:
     ~ScopedFetchShaderSnapshot();
 private:
     const FetchShaderSnapshot* previous;
+};
+
+/// tsr: while a shader is translated and specialized, `info`'s vertex V#s are the captured ones, or
+/// are read once, on first use: the guest may rewrite the table meanwhile, and the code must match
+/// the key it is filed under.
+class StableFetchInputs {
+public:
+    explicit StableFetchInputs(const Info& info, FetchShaderSnapshot captured = {});
+    ~StableFetchInputs();
+    StableFetchInputs(const StableFetchInputs&) = delete;
+    StableFetchInputs& operator=(const StableFetchInputs&) = delete;
+private:
+    FetchShaderSnapshot snapshot;
+    const FetchShaderSnapshot* previous;
+    FetchShaderSnapshot* previous_uncaptured;
 };
 
 const u32* GetFetchShaderCode(const Info& info, u32 sgpr_base);

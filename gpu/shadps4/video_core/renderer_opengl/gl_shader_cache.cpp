@@ -219,8 +219,21 @@ StageModule* ShaderCache::GetModule(HwStage hw_stage, SwStage sw_stage,
             return module.get();
         }
     }
+    // The guest may be rewriting its V#s: what the compiler would be given decides whether to compile.
+    Shader::Gcn::FetchShaderSnapshot captured;
+    if (!modules.empty()) {
+        captured.Capture(*modules.front()->info);
+    }
+    for (auto& module : modules) {
+        captured.info = module->info.get();
+        const Shader::Gcn::ScopedFetchShaderSnapshot inputs{captured};
+        if (module->spec == Shader::StageSpecialization(*module->info, runtime_info, profile, {})) {
+            return module.get();
+        }
+    }
     auto module = std::make_unique<StageModule>();
     module->info = std::make_unique<Shader::Info>(hw_stage, sw_stage, params);
+    const Shader::Gcn::StableFetchInputs inputs{*module->info, std::move(captured)};
     const auto program =
         Shader::TranslateProgram(params.code, pools, *module->info, runtime_info, profile);
     module->spec = Shader::StageSpecialization(*module->info, runtime_info, profile, {});

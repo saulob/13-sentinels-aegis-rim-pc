@@ -218,7 +218,7 @@ EOF
     for tool in clang clang++ cmake pkg-config git make curl xz glslang; do printf '#!/usr/bin/env bash\nexit 0\n' | stub "$tool"; done
     printf '#!/usr/bin/env bash\necho "ninja $*" >>"$FAKE_LOG"\n[[ " $* " != *" %s "* ]]\n' "$broken" | stub ninja
     printf '#!/usr/bin/env bash\necho "old program" >>"$FAKE_LOG"\n' >"$bin/$broken"
-    printf '#!/usr/bin/env bash\necho "its output"\nexit "${FAKE_TEST_EXIT:-0}"\n' >"$bin/$good"
+    printf '#!/usr/bin/env bash\necho "its output"\necho "its errors" >&2\nexit "${FAKE_TEST_EXIT:-0}"\n' >"$bin/$good"
     chmod +x "$bin/$broken" "$bin/$good"
     : >"$FAKE_LOG"
     said=$(UB_RUN_ID=1 bash "$tree/tools/build.sh" --test-timeout 20 --only-tests "$broken" "$good" 2>&1)
@@ -227,8 +227,9 @@ EOF
     check_not 'and never runs an older program' grep -q 'old program' "$FAKE_LOG"
     check 'the other test still runs' grep -q "^TEST-RESULT $good PASS " <<<"$said"
     check_not 'the program itself is not built' grep -q tsr_game "$FAKE_LOG"
-    said=$(UB_RUN_ID=1 bash "$tree/tools/build.sh" --only-tests "$good" 2>&1)
+    said=$(UB_RUN_ID=1 bash "$tree/tools/build.sh" --only-tests "$good" 2>/dev/null)
     check '--only-tests ends with 0 when its tests pass' test $? = 0
+    check 'and gives all they say in one stream' eval '[[ $said == *"its output"* && $said == *"its errors"* ]]'
     said=$(FAKE_TEST_EXIT=4 UB_RUN_ID=1 bash "$tree/tools/build.sh" --only-tests "$good" 2>&1)
     check 'and with 1 when one fails' test $? = 1
     check 'with its exit code' grep -q "^TEST-RESULT $good FAIL [0-9]* exit code 4" <<<"$said"

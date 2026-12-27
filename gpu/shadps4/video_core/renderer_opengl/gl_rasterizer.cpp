@@ -552,10 +552,10 @@ GLuint Rasterizer::SamplerFor(AmdGpu::Sampler sharp, bool shadow, bool is_depth,
         const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
         gl::SamplerParameterfv(sampler, GL_TEXTURE_BORDER_COLOR, black);
     } else if (border == vk::BorderColor::eFloatCustomEXT) {
-        const auto base = liverpool->regs.ta_bc_base;
-        const auto* colors = base.Address<std::array<float, 4>*>();
-        gl::SamplerParameterfv(sampler, GL_TEXTURE_BORDER_COLOR,
-                               colors[sharp.border_color_ptr.Value()].data());
+        float color[4];
+        AmdGpu::GuestDescriptors::ReadBorderColor(liverpool->regs.ta_bc_base.Address<VAddr>(),
+                                                  u32(sharp.border_color_ptr.Value()), color);
+        gl::SamplerParameterfv(sampler, GL_TEXTURE_BORDER_COLOR, color);
     }
     samplers.emplace(key, sampler);
     return sampler;
