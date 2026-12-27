@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -22,6 +23,7 @@ struct FsError {
     bool failed() const { return !operation.empty(); }
     FsProblem problem() const;
     std::string Describe() const; // for the log, not the UI
+    std::string System() const;   // the system's code and text, without the path
 };
 
 std::filesystem::path Extended(const std::filesystem::path& path);
@@ -60,6 +62,12 @@ bool ReadWholeFile(const std::filesystem::path& from, uint64_t most, std::vector
 
 // Writes a new file; one that exists already is an error.
 bool WriteNewFile(const std::filesystem::path& to, const void* data, size_t size, FsError& error);
+
+// Whether the file the player chose is an ordinary one, also behind a link. False with `error` when the system cannot tell.
+bool IsOrdinaryFile(const std::filesystem::path& path, bool& ordinary, FsError& error);
+bool OpenToRead(const std::filesystem::path& path, std::ifstream& in, uint64_t& size, FsError& error);
+// `path` only names the file in `error`.
+bool ReadAt(std::ifstream& in, uint64_t offset, void* data, size_t size, const std::filesystem::path& path, FsError& error);
 
 struct TreeFile {
     std::filesystem::path relative;

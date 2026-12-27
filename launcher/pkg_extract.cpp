@@ -9,6 +9,7 @@
 #include <array>
 #include <cstring>
 #include <fstream>
+#include <utility>
 #include <vector>
 
 #include "crypto.h"
@@ -218,7 +219,10 @@ uint64_t Be64(const uint8_t* p) {
 }
 
 PackageResult Fail(PackageResult::Code code, std::string detail) {
-    return {code, std::move(detail)};
+    PackageResult result;
+    result.code = code;
+    result.detail = std::move(detail);
+    return result;
 }
 
 std::string EntryName(uint32_t id) {
@@ -278,6 +282,8 @@ bool WriteWholeFile(const fs::path& path, const uint8_t* data, size_t size) {
 
 struct Package::Impl {
     std::ifstream file;
+    fs::path path;
+    installfs::FsError read_error;
     uint64_t file_size = 0;
     std::string content_id, sfo;
     std::vector<Entry> entries;
@@ -305,9 +311,20 @@ struct Package::Impl {
         if (offset > file_size || size > file_size - offset) {
             return false;
         }
-        file.clear();
-        file.seekg(std::streamoff(offset));
-        return file.read(static_cast<char*>(data), std::streamsize(size)).gcount() == std::streamsize(size);
+        return installfs::ReadAt(file, offset, data, size, path, read_error);
+    }
+
+    // What the package holds is damaged, unless the system failed to read it.
+    PackageResult Unreadable(std::string detail) {
+        PackageResult result = Fail(PackageResult::kReadFailed, std::move(detail));
+        result.error = std::exchange(read_error, {});
+        if (result.error.failed()) {
+            result.detail += ": " + result.error.Describe();
+        }
+        return result;
+    }
+    PackageResult Unusable(PackageResult::Code code, std::string detail) {
+        return read_error.failed() ? Unreadable(std::move(detail)) : Fail(code, std::move(detail));
     }
 
     bool IvKey(const Entry& entry, uint8_t (&ivkey)[32]) const {
@@ -456,7 +473,7 @@ PackageResult Package::ReadFile(const std::string& path, uint64_t max_bytes, std
     for (uint64_t block = 0; remaining > 0; block += kChunkBlocks) {
         if (!p.ReadBlocks(node.loc + block, std::min<uint64_t>(kChunkBlocks, node.blocks - block), chunk)) {
             out.clear();
-            return Fail(PackageResult::kReadFailed, "cannot read " + path);
+            return p.Unreadable("cannot read " + path);
         }
         const uint64_t length = std::min<uint64_t>(remaining, chunk.size());
         out.insert(out.end(), chunk.begin(), chunk.begin() + std::ptrdiff_t(length));
@@ -487,7 +504,7 @@ PackageResult Package::ReadFileRange(const std::string& path, uint64_t offset, s
         const uint64_t count = std::min<uint64_t>({kChunkBlocks, node.blocks - block, wanted});
         if (!p.ReadBlocks(node.loc + block, count, chunk)) {
             out.clear();
-            return Fail(PackageResult::kReadFailed, "cannot read " + path);
+            return p.Unreadable("cannot read " + path);
         }
         const uint64_t take = std::min<uint64_t>(length - out.size(), chunk.size() - skip);
         out.insert(out.end(), chunk.begin() + std::ptrdiff_t(skip), chunk.begin() + std::ptrdiff_t(skip + take));
@@ -511,15 +528,13 @@ size_t Package::file_count() const {
 
 PackageResult Package::Open(const fs::path& path) {
     Impl& p = *impl_;
-    std::error_code ec;
-    p.file_size = fs::file_size(path, ec);
-    p.file.open(path, std::ios::binary);
-    if (ec || !p.file) {
-        return Fail(PackageResult::kReadFailed, "cannot open " + Utf8(path));
+    p.path = path;
+    if (!installfs::OpenToRead(path, p.file, p.file_size, p.read_error)) {
+        return p.Unreadable("the package cannot be opened");
     }
     uint8_t header[0x1000];
     if (p.file_size < sizeof(header) || !p.ReadAt(0, header, sizeof(header)) || Be32(header) != kPkgMagic) {
-        return Fail(PackageResult::kNotPackage, Utf8(path));
+        return p.Unusable(PackageResult::kNotPackage, Utf8(path));
     }
     const char* content_id = reinterpret_cast<const char*>(header + 0x40);
     p.content_id.assign(content_id, strnlen(content_id, 0x24));
@@ -532,24 +547,27 @@ PackageResult Package::Open(const fs::path& path) {
 
     // A download that stopped early is shorter than the size the header records.
     if (pkg_size > p.file_size) {
-        return Fail(PackageResult::kIncomplete,
-                    "package has " + std::to_string(p.file_size) + " of " + std::to_string(pkg_size) + " bytes");
+        PackageResult cut = Fail(PackageResult::kIncomplete,
+                                 "package has " + std::to_string(p.file_size) + " of " + std::to_string(pkg_size) + " bytes");
+        cut.bytes_present = p.file_size;
+        cut.bytes_expected = pkg_size;
+        return cut;
     }
     if (content_offset + content_size > pkg_size || p.pfs_offset > p.file_size ||
         p.pfs_size > p.file_size - p.pfs_offset || entry_count > kMaxEntries) {
-        return Fail(PackageResult::kReadFailed, "inconsistent package header");
+        return p.Unreadable("inconsistent package header");
     }
 
     Bytes table(size_t(entry_count) * 32);
     if (!p.ReadAt(table_offset, table.data(), table.size())) {
-        return Fail(PackageResult::kReadFailed, "cannot read the entry table");
+        return p.Unreadable("cannot read the entry table");
     }
     for (uint32_t i = 0; i < entry_count; ++i) {
         const uint8_t* raw = &table[size_t(i) * 32];
         Entry entry{Be32(raw), Be32(raw + 8), Be32(raw + 12), Be32(raw + 16), Be32(raw + 20), {}};
         std::memcpy(entry.raw, raw, sizeof(entry.raw));
         if (uint64_t(entry.offset) + entry.size > p.file_size) {
-            return Fail(PackageResult::kReadFailed, "entry " + std::to_string(entry.id) + " is outside the package");
+            return p.Unreadable("entry " + std::to_string(entry.id) + " is outside the package");
         }
         p.entries.push_back(entry);
     }
@@ -559,7 +577,7 @@ PackageResult Package::Open(const fs::path& path) {
     }
     p.sfo.resize(sfo->size);
     if (!p.ReadAt(sfo->offset, p.sfo.data(), p.sfo.size())) {
-        return Fail(PackageResult::kReadFailed, "cannot read param.sfo");
+        return p.Unreadable("cannot read param.sfo");
     }
     return {};
 }
@@ -580,13 +598,13 @@ PackageResult Package::LoadFiles() {
     uint8_t key3[256];
     if (!p.ReadAt(keys->offset + 32 + 7 * 32 + 3 * 256, key3, sizeof(key3)) ||
         !RsaDecrypt(kPkgDerivedKey3Keyset, key3, p.dk3)) {
-        return Fail(PackageResult::kUnsupported, "cannot decrypt dk3");
+        return p.Unusable(PackageResult::kUnsupported, "cannot decrypt dk3");
     }
     uint8_t image_key_data[256], ivkey[32];
     if (!p.ReadAt(image_key->offset, image_key_data, sizeof(image_key_data)) || !p.IvKey(*image_key, ivkey) ||
         !DecryptWithIvKey(ivkey, image_key_data, sizeof(image_key_data)) ||
         !RsaDecrypt(kFakeKeyset, image_key_data, p.ekpfs)) {
-        return Fail(PackageResult::kUnsupported, "cannot decrypt the image key");
+        return p.Unusable(PackageResult::kUnsupported, "cannot decrypt the image key");
     }
 
     // PfsGenCryptoKey: HMAC-SHA256(ekpfs, 1 || seed) is the tweak key, then the data key.
@@ -594,7 +612,7 @@ PackageResult Package::LoadFiles() {
     const uint32_t index = 1;
     std::memcpy(input, &index, sizeof(index));
     if (!p.ReadAt(p.pfs_offset + 0x370, input + 4, 16)) {
-        return Fail(PackageResult::kReadFailed, "cannot read the PFS seed");
+        return p.Unreadable("cannot read the PFS seed");
     }
     if (!crypto::HmacSha256(p.ekpfs.data(), p.ekpfs.size(), input, sizeof(input), digest) ||
         !p.tweak_key.Init(AesMode::kEcb, digest) || !p.data_key.Init(AesMode::kEcb, digest + 16)) {
@@ -606,7 +624,7 @@ PackageResult Package::LoadFiles() {
     for (uint64_t at = 0x20000; at + 4 <= limit && !p.pfsc_offset; at += 0x10000) {
         const uint8_t* magic = p.ReadPfs(at, 4);
         if (!magic) {
-            return Fail(PackageResult::kReadFailed, "cannot read the PFS image");
+            return p.Unreadable("cannot read the PFS image");
         }
         if (uint32_t value; std::memcpy(&value, magic, 4), value == kPfscMagic) {
             p.pfsc_offset = at;
@@ -618,7 +636,7 @@ PackageResult Package::LoadFiles() {
     PfscHeader pfsc;
     const uint8_t* pfsc_data = p.ReadPfs(p.pfsc_offset, sizeof(pfsc));
     if (!pfsc_data) {
-        return Fail(PackageResult::kReadFailed, "cannot read the PFSC header");
+        return p.Unreadable("cannot read the PFSC header");
     }
     std::memcpy(&pfsc, pfsc_data, sizeof(pfsc));
     if (pfsc.block_sz2 != int64_t(kBlockSize) || pfsc.data_length <= 0 || pfsc.block_offsets < 0) {
@@ -627,7 +645,7 @@ PackageResult Package::LoadFiles() {
     p.num_blocks = uint64_t(pfsc.data_length) / kBlockSize;
     const uint8_t* map = p.ReadPfs(p.pfsc_offset + uint64_t(pfsc.block_offsets), (p.num_blocks + 1) * 8);
     if (!map) {
-        return Fail(PackageResult::kReadFailed, "cannot read the PFSC block map");
+        return p.Unreadable("cannot read the PFSC block map");
     }
     p.sector_map.resize(p.num_blocks + 1);
     std::memcpy(p.sector_map.data(), map, p.sector_map.size() * 8);
@@ -635,7 +653,7 @@ PackageResult Package::LoadFiles() {
     // The inner PFS: its header, the 0xA8-byte inodes that follow, then the directories from the super-root.
     Bytes block;
     if (!p.ReadBlocks(0, 1, block)) {
-        return Fail(PackageResult::kReadFailed, "cannot read the PFS header");
+        return p.Unreadable("cannot read the PFS header");
     }
     PfsHeader header;
     std::memcpy(&header, block.data(), sizeof(header));
@@ -644,7 +662,7 @@ PackageResult Package::LoadFiles() {
         return Fail(PackageResult::kUnsupported, "unexpected PFS header");
     }
     if (!p.ReadBlocks(1, uint64_t(header.dinode_block_count), block)) {
-        return Fail(PackageResult::kReadFailed, "cannot read the inodes");
+        return p.Unreadable("cannot read the inodes");
     }
     for (size_t at = 0; at < block.size(); at += kBlockSize) {
         for (size_t offset = 0; offset + kInodeSize <= kBlockSize; offset += kInodeSize) {
@@ -657,17 +675,17 @@ PackageResult Package::LoadFiles() {
         }
     }
     if (p.inodes.size() < uint64_t(header.dinode_count)) {
-        return Fail(PackageResult::kReadFailed, "read " + std::to_string(p.inodes.size()) + " of " +
-                                                    std::to_string(header.dinode_count) + " inodes");
+        return p.Unreadable("read " + std::to_string(p.inodes.size()) + " of " +
+                            std::to_string(header.dinode_count) + " inodes");
     }
 
     std::vector<Item> root;
     if (!p.ReadDir(uint32_t(header.superroot_ino), root)) {
-        return Fail(PackageResult::kReadFailed, "cannot read the super-root");
+        return p.Unreadable("cannot read the super-root");
     }
     const auto uroot = std::find_if(root.begin(), root.end(), [](const Item& item) { return item.path == "uroot"; });
     if (uroot == root.end()) {
-        return Fail(PackageResult::kReadFailed, "no uroot in the PFS");
+        return p.Unreadable("no uroot in the PFS");
     }
     std::vector<bool> visited(p.inodes.size());
     std::vector<std::pair<std::string, uint32_t>> pending{{std::string(), uroot->inode}};
@@ -675,19 +693,19 @@ PackageResult Package::LoadFiles() {
         const auto [prefix, ino] = pending.back();
         pending.pop_back();
         if (ino >= visited.size() || visited[ino]) {
-            return Fail(PackageResult::kReadFailed, "PFS directory loop");
+            return p.Unreadable("PFS directory loop");
         }
         visited[ino] = true;
         std::vector<Item> children;
         if (!p.ReadDir(ino, children)) {
-            return Fail(PackageResult::kReadFailed, "cannot read the directory " + prefix);
+            return p.Unreadable("cannot read the directory " + prefix);
         }
         for (Item& child : children) {
             if (child.type != kPfsFile && child.type != kPfsDir) {
                 continue;
             }
             if (!IsSafeName(child.path) || child.inode >= p.inodes.size()) {
-                return Fail(PackageResult::kReadFailed, "invalid PFS entry in " + prefix);
+                return p.Unreadable("invalid PFS entry in " + prefix);
             }
             child.path = prefix.empty() ? child.path : prefix + "/" + child.path;
             if (child.type == kPfsDir) {
@@ -699,7 +717,7 @@ PackageResult Package::LoadFiles() {
                 }
                 if (node.size < 0 || uint64_t(node.blocks) * kBlockSize < uint64_t(node.size) ||
                     uint64_t(node.loc) + node.blocks > p.num_blocks) {
-                    return Fail(PackageResult::kReadFailed, child.path + " lies outside the PFS");
+                    return p.Unreadable(child.path + " lies outside the PFS");
                 }
                 p.total += uint64_t(node.size);
                 ++p.files;
@@ -720,7 +738,7 @@ PackageResult Package::Extract(const fs::path& out, const std::function<bool(uin
         }
         Bytes data(entry.size);
         if (!p.ReadAt(entry.offset, data.data(), data.size())) {
-            return Fail(PackageResult::kReadFailed, "cannot read entry " + std::to_string(entry.id));
+            return p.Unreadable("cannot read entry " + std::to_string(entry.id));
         }
         uint8_t ivkey[32];
         if ((entry.flags1 & kEntryEncrypted) &&
@@ -753,7 +771,7 @@ PackageResult Package::Extract(const fs::path& out, const std::function<bool(uin
         uint64_t remaining = uint64_t(node.size);
         for (uint64_t block = 0; remaining > 0; block += kChunkBlocks) {
             if (!p.ReadBlocks(node.loc + block, std::min<uint64_t>(kChunkBlocks, node.blocks - block), chunk)) {
-                return Fail(PackageResult::kReadFailed, "cannot read " + item.path);
+                return p.Unreadable("cannot read " + item.path);
             }
             const uint64_t length = std::min<uint64_t>(remaining, chunk.size());
             if (!file.write(reinterpret_cast<const char*>(chunk.data()), std::streamsize(length))) {

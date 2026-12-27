@@ -394,9 +394,13 @@ std::string FsError::Describe() const {
     if (!failed()) {
         return {};
     }
+    return "cannot " + operation + " " + Utf8(path) + " (" + System() + ")";
+}
+
+std::string FsError::System() const {
     std::string message = code.message();
     std::replace_if(message.begin(), message.end(), [](char c) { return c == '\r' || c == '\n'; }, ' ');
-    return "cannot " + operation + " " + Utf8(path) + " (error " + std::to_string(code.value()) + ": " + message + ")";
+    return "error " + std::to_string(code.value()) + ": " + message;
 }
 
 fs::path Extended(const fs::path& path) {
@@ -425,6 +429,60 @@ fs::path Extended(const fs::path& path) {
     }
 #endif
     return path;
+}
+
+namespace {
+
+void ForgetLastError() {
+#ifdef _WIN32
+    SetLastError(ERROR_SUCCESS);
+#else
+    errno = 0;
+#endif
+}
+
+} // namespace
+
+bool IsOrdinaryFile(const fs::path& path, bool& ordinary, FsError& error) {
+    ordinary = false;
+    if (Injected(error, "look at file", path)) {
+        return false;
+    }
+    std::error_code ec;
+    const fs::file_status status = fs::status(Extended(path), ec);
+    if (status.type() == fs::file_type::not_found) {
+        return Fail(error, "look at file", path, ec ? ec : std::make_error_code(std::errc::no_such_file_or_directory));
+    }
+    if (ec || status.type() == fs::file_type::none) {
+        return Fail(error, "look at file", path, ec ? ec : std::make_error_code(std::errc::io_error));
+    }
+    ordinary = fs::is_regular_file(status);
+    return true;
+}
+
+bool OpenToRead(const fs::path& path, std::ifstream& in, uint64_t& size, FsError& error) {
+    if (Injected(error, "open file", path)) {
+        return false;
+    }
+    std::error_code ec;
+    size = fs::file_size(Extended(path), ec);
+    if (ec) {
+        return Fail(error, "read file size", path, ec);
+    }
+    ForgetLastError();
+    in.open(Extended(path), std::ios::binary);
+    return in.is_open() || Fail(error, "open file", path, LastError());
+}
+
+bool ReadAt(std::ifstream& in, uint64_t offset, void* data, size_t size, const fs::path& path, FsError& error) {
+    if (Injected(error, "read file", path)) {
+        return false;
+    }
+    in.clear();
+    ForgetLastError();
+    in.seekg(static_cast<std::streamoff>(offset));
+    in.read(static_cast<char*>(data), static_cast<std::streamsize>(size));
+    return static_cast<size_t>(in.gcount()) == size || Fail(error, "read file", path, LastError());
 }
 
 fs::path FullName(const fs::path& path) {

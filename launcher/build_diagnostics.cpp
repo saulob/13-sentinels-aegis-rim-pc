@@ -386,6 +386,16 @@ void DescribeEdition(Lines& out, const RecognizedEdition& edition, const GameExe
     out.Add("  a file that equals a reported one is not thereby validated: executable, archives and languages still have to be");
 }
 
+void DescribeVariant(Lines& out, const ReportedVariant& variant, const GameExecutables& files) {
+    out.Add("Known variant: this eboot.bin was reported before for %s. It was never verified and is not accepted.", variant.build);
+    for (size_t i = 0; i < files.modules.size() && i < variant.modules.size(); ++i) {
+        out.Add("  %s: %s", kBundledModules[i], !files.modules[i].read ? "missing or unreadable"
+                                                : files.modules[i].identity.sha256 == variant.modules[i]
+                                                    ? "the one reported with it"
+                                                    : "another than the one reported with it");
+    }
+}
+
 void DescribeSurvey(Lines& out, const BuildSurvey& survey) {
     out.Add("Archives:%s", survey.archives.empty() ? " none" : "");
     for (const std::string& line : survey.archives) {
@@ -465,6 +475,7 @@ DiagnosedGame Named(const std::string& sfo, const GameExecutables& files) {
     game.sfo_version = Shown(SfoString(sfo, "VERSION"));
     game.eboot_sha256 = files.eboot.identity.sha256;
     game.edition = EditionOfSfo(sfo);
+    game.variant = files.named ? ReportedVariantOf(*files.named, game.eboot_sha256) : nullptr;
     game.name = files.named    ? files.named->label
                 : game.edition ? game.edition->label
                                : game.title_id + " APP_VER " + game.app_ver + " VERSION " + game.sfo_version;
@@ -508,6 +519,9 @@ UnsupportedReport DiagnoseUnsupportedBuild(const GameSource& source, const std::
     DescribeRequiredFiles(out, sfo, report.game.edition, executables.named, survey.update_alone, files, builds);
     if (report.game.edition) {
         DescribeEdition(out, *report.game.edition, executables, files);
+    }
+    if (report.game.variant) {
+        DescribeVariant(out, *report.game.variant, executables);
     }
     DescribeSurvey(out, survey);
     DescribeSummary(out, sfo, report.game, executables, survey, builds);

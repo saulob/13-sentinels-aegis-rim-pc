@@ -2171,7 +2171,7 @@ void LockReleased() {
         InstallHooks hooks;
         Status status;
         Status packaged = Status::kNotPackage;
-    } runs[] = {{port.temp() / "nowhere", Replacing(), Status::kNotGameFolder},
+    } runs[] = {{port.temp() / "nowhere", Replacing(), Status::kNotGameFolder, Status::kReadFailed},
                 {mixed, Replacing(), Status::kMixedFiles},
                 {source, CancelIn("Copying game files..."), Status::kCancelled},
                 {source, unprepared, Status::kPrepareFailed},

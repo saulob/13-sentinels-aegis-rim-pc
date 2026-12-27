@@ -83,6 +83,10 @@ end`. The block is written to the launcher's log, and the Play page offers it as
 | Save report | writes it to `logs\reports\tsr_report_<date>_<time>.txt`; works offline |
 | Open Bug Report | opens the Bug Report page with this report chosen and a description filled in; nothing is sent by it |
 
+A file the system refuses to open or read gives a short report of its own: the operation, the system's error code and text
+and its category (not found, access denied, in use, path too long, other), without the path. An `eboot.bin` that players
+reported before gets a `Known variant` line and a comparison of its modules; it is not accepted for that.
+
 The report is always the one of the installation that was just refused: selecting another game removes it, and an earlier
 attempt or an old log never takes its place by itself. It holds:
 

@@ -35,7 +35,7 @@ const char* InstallSourceTitle(InstallSource source, PackageKind kind) {
     if (kind == PackageKind::kMod) {
         return Tr(source == InstallSource::kFolder ? "Select the mod's folder" : "Select the translation's package (.pkg)");
     }
-    if (kind == PackageKind::kUpdate) {
+    if (kind == PackageKind::kUpdate || kind == PackageKind::kUpdateOfBase) {
         return Tr(source == InstallSource::kFolder ? "Select your 13 Sentinels: Aegis Rim extracted update folder"
                                                    : "Select your 13 Sentinels: Aegis Rim update package");
     }

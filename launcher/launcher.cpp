@@ -746,6 +746,12 @@ private:
         if (install_failure_.Draw(ui)) {
             launcher_->GoToPage(launcher_->FindPage(PageName(PageId::kBugReport)));
         }
+        if (completing_update_ && !install_.running()) {
+            if (const auto request = InstallWithUpdateButton(*completing_update_, [this] { return InstallAllowed(); })) {
+                BrowseAndInstall(*request);
+            }
+            ui.Spacer(4);
+        }
         ui.Row("Game files");
         if (!ui.TaskProgress(install_)) {
             if (const auto request = InstallGameButton(ui, ready, [this] { return InstallAllowed(); })) {
@@ -820,7 +826,8 @@ private:
         if (kind == PackageKind::kMod ? browser_.active() : !InstallAllowed()) {
             return;
         }
-        Log("%s source selected: %s", kind == PackageKind::kUpdate ? "update" : kind == PackageKind::kMod ? "mod" : "game",
+        Log("%s source selected: %s",
+            kind == PackageKind::kUpdate || kind == PackageKind::kUpdateOfBase ? "update" : kind == PackageKind::kMod ? "mod" : "game",
             source == InstallSource::kPackage ? "PKG file" : "extracted folder");
         const auto open_browser = [&] { browser_.Open(paths_.app0.parent_path().parent_path().parent_path(), source, kind); };
         if (UseBuiltInChooser()) {
@@ -880,6 +887,12 @@ private:
         outcome_ = std::make_shared<InstallResult>();
         InstallHooks hooks;
         hooks.replace_active = files_ == GameFileState::kValid;
+        if (request.kind == PackageKind::kUpdateOfBase) {
+            hooks.base = selected_base_;
+        } else {
+            completing_update_ = nullptr;
+            selected_base_ = {request.source, PathFromUtf8(picked)};
+        }
         if (StartInstallTask(install_, request, PathFromUtf8(picked), RootsOf(paths_), std::move(hooks), outcome_)) {
             Log("installing the game from %s", picked.c_str());
         }
@@ -899,6 +912,7 @@ private:
             Log("%s", outcome->recognition.c_str());
         }
         if (outcome->ok()) {
+            completing_update_ = nullptr;
             if (outcome->status == InstallStatus::kUpToDate) {
                 Log("game already up to date: %s", outcome->detail.c_str());
             } else {
@@ -938,6 +952,8 @@ private:
             std::printf("%s\n", line.c_str());
         }
         Log("game install failed: %s (%s)", message.title.c_str(), outcome->detail.c_str());
+        // A refused update leaves the choice of another one for the same base game.
+        completing_update_ = outcome->completing_update ? outcome->completing_update : completing_update_;
         const IncidentPage::Places places = IncidentPlaces();
         install_failure_.Show(message,
                               incident_page_->SetAttempt(ReportOfAttempt(*outcome, Utf8(places.running_log.filename())), CurrentReportFacts()),
@@ -1415,6 +1431,8 @@ private:
     PackageBrowser browser_;
     std::vector<const GameBuild*> installed_builds_;
     InstallFailureNotice install_failure_;
+    InstallPart selected_base_;                    // what the last Install game was given
+    const GameBuild* completing_update_ = nullptr; // the update that can be installed together with it
     bool skip_finish_save_ = false;
     bool game_process_started_ = false;
 };

@@ -48,8 +48,8 @@ SHA-256 of `libc.prx`, `libSceFios2.prx` and `libSceNpToolkit2.prx`; the profile
 
 USA 1.01 and Europe 1.01 ship no modules and run with the base game's. Every executable's imports bind against every set,
 so a mix can only be recognized by these hashes; the installer refuses one. Europe 1.01's older-firmware packaging
-(`123730cd…6b28`) brings modules of its own (`01d6f046…13d7`, `d2b9c448…b2de`, `4b428a5c…795d`), which are not
-registered: with that executable only damaged modules are refused.
+(`123730cd…6b28`) brings modules of its own (`01d6f046…13d7`, `d2b9c448…b2de`, `4b428a5c…795d`). With that executable only
+damaged modules are refused; the installation of a base game together with its update (below) accepts no others.
 
 ## Executable identity
 
@@ -79,7 +79,18 @@ executable (one SHA-256 per segment), so a player's log shows which segment diff
 
 **Not proven:** issue 4 reports a CUSA19620 1.00 whose `eboot.bin` has the registered size (15,083,161 bytes) but the
 SHA-256 `bcee9bea…8039`, next to a `libc.prx` `563d2245…01ea` that is not registered either. Its log has no segment
-hashes, so whether only the packaging differs is unknown. Neither hash is registered.
+hashes, so whether only the packaging differs is unknown. Bug reports show the same two files again, with the registered
+sizes of all five archives. `kReportedVariants` in `launcher/game_profile.cpp` names them in the diagnosis; neither is
+accepted.
+
+### A base game installed together with its update
+
+`InstallBaseWithUpdate` makes Europe 1.01 from such a base game and the player's update. The base game's `eboot.bin` is
+deleted from the staging folder before the update is laid over it. Required, besides the usual checks of the finished
+game: the registered sizes of the base game's archives, an update of the same title with an accepted `eboot.bin`, and an
+accepted SHA-256 or canonical identity for every module that ends up in the game. Update 1.01 replaces `eboot.bin` and
+brings `ROBO_PATCH_US.CPK`; only its packaging for older firmware brings modules. With the official one the reported
+`libc.prx` would stay, which is refused.
 
 ## Recognized but not supported: CUSA18093 VERSION 01.02
 

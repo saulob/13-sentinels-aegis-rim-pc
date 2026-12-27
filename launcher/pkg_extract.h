@@ -12,12 +12,16 @@
 #include <string>
 #include <vector>
 
+#include "install_fs.h"
+
 namespace tsr {
 
 struct PackageResult {
     enum Code { kOk, kNotPackage, kUnsupported, kIncomplete, kReadFailed, kWriteFailed, kCancelled };
     Code code = kOk;
     std::string detail; // for the log, not the UI
+    installfs::FsError error; // kReadFailed: the system refused, so nothing is known about the contents
+    uint64_t bytes_present = 0, bytes_expected = 0; // kIncomplete: a package shorter than its header says
     bool ok() const { return code == kOk; }
 };
 

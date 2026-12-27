@@ -33,6 +33,12 @@ constexpr const char* kAsiaFiles[] = {"ROBO_TW.CPK"};
 constexpr const char* kEuropeUpdate101Alternates[] = {"123730cd2ee9b1ebbed4a6cc2fe7854154aad82645ef12da15d7e34b82da6b28"};
 constexpr const char* kEuropeUpdate101AlternateIdentities[] = {"113ca89794cc2b58b3d320396617e0f33256eeaacca84b109131cccdf2fddcd5"};
 
+constexpr const char* kEuropeUpdate101AlternateModules[] = {"01d6f046f87c1b13b78c037541ff7c97f8a8d27864de901a4707d021067713d7",
+                                                            "d2b9c44851a573c48a9afd1c74979eacd886e25abc9e10ef8c2418543a67b2de",
+                                                            "4b428a5c07da49d041321a40a9d2862de58e5b37ae0bf33bdd8b358e1d8f795d"};
+// ROBO_US.CPK, then kBaseFiles.
+constexpr uint64_t kEuropeBaseArchiveSizes[] = {3814964040, 103580984, 103286064, 103839048, 103572792};
+
 // The sce_module files of the real installations. USA 1.01 and Europe 1.01 ship none and run with their base's.
 constexpr const char* kModulesUsa100[] = {"848c8fcaf423ea2a0dcc2c7caec35ad4579549ee208a0de653c1ff09fc47fdeb",
                                           "5c0b66d684eb83190f9d0ef487d3196d1423c8fed320ac3ff1e1cecbecd6bdc6",
@@ -191,7 +197,7 @@ constexpr GameBuild kGameBuilds[] = {
      .prompt_archives = kBasePromptArchives, .english_voices = false, .prompt_patch = "eu-1.00", .voice_archive = "ROBO_US.CPK",
      .code_build = "CUSA19610-1.00", .modules = kModulesUsa100,
      .eboot_canonical_sha256 = "bd385168404370a8ea89e758bf48197cfe3111947e3e74c2eb1be5a192f03cf1",
-     .module_canonical_sha256 = kModuleIdentitiesUsa100},
+     .module_canonical_sha256 = kModuleIdentitiesUsa100, .archive_sizes = kEuropeBaseArchiveSizes},
     {.title_id = "CUSA19620", .content_id = kEuropeContent, .version = "1.01", .folder = "CUSA19620-1.01",
      .eboot_sha256 = "dafcc5f005da0eb74f7289c6dad4e8b8079a400e4832b3bc0a47b1c26a050533", .regional_archive = "ROBO_US.CPK",
      .extra_files = kUpdate101Files, .label = "CUSA19620 1.01 Europe", .region = "Europe", .layers = kEuropeUpdate101Layers,
@@ -201,7 +207,7 @@ constexpr GameBuild kGameBuilds[] = {
      .modules = kModulesUsa100,
      .eboot_canonical_sha256 = "eab1790e2a612f2d679a03cc844a89d105a5d241ebb316910e5f9ab8b6c8b19c",
      .alternate_canonical_sha256 = kEuropeUpdate101AlternateIdentities,
-     .module_canonical_sha256 = kModuleIdentitiesUsa100},
+     .module_canonical_sha256 = kModuleIdentitiesUsa100, .alternate_modules = kEuropeUpdate101AlternateModules},
     {.title_id = "CUSA10602", .content_id = kJapanContent, .version = "1.00", .folder = "CUSA10602-1.00",
      .eboot_sha256 = "6d6f67ce332091875c56d211a60d1158075e6516afc0b188029ed420dee85d0c", .regional_archive = "ROBO.CPK",
      .extra_files = {}, .label = "CUSA10602 1.00 Japan", .region = "Japan", .layers = kBaseLayers,
@@ -251,6 +257,14 @@ constexpr RecognizedEdition kRecognizedEditions[] = {
      .eboot_sha256 = "4efe0907a8705486ad123c938729c775fa32ed3f4875a82f75b8b5672a8ea1d6", .modules = kAsia102Modules},
 };
 
+// As github issue 4 and later player reports show it; the last two modules are the registered ones.
+constexpr const char* kEurope100ReportedModules[] = {"563d2245c3527c63c68aa20ab0fefd43d5be6b726701ce4e8bf73c31a15901ea",
+                                                     "5c0b66d684eb83190f9d0ef487d3196d1423c8fed320ac3ff1e1cecbecd6bdc6",
+                                                     "0a27321f79ce7d5c20464174c6f9d6f3a3c58909e9e8fc18c4f61839761e15d5"};
+constexpr ReportedVariant kReportedVariants[] = {
+    {"CUSA19620-1.00", "bcee9bea5f6a146efbdec240cfd6cf43ce8bdc63165b2d4aebc7feac9a4f8039", kEurope100ReportedModules},
+};
+
 bool SameLayer(const PackageLayer& a, const PackageLayer& b) {
     return std::string_view(a.app_ver) == b.app_ver && std::string_view(a.sfo_version) == b.sfo_version && a.update == b.update;
 }
@@ -271,6 +285,20 @@ std::span<const GameBuild> SupportedBuilds() {
 
 std::span<const RecognizedEdition> RecognizedEditions() {
     return kRecognizedEditions;
+}
+
+std::span<const ReportedVariant> ReportedVariants() {
+    return kReportedVariants;
+}
+
+const ReportedVariant* ReportedVariantOf(const GameBuild& build, std::string_view eboot_sha256,
+                                         std::span<const ReportedVariant> variants) {
+    for (const ReportedVariant& variant : variants) {
+        if (eboot_sha256 == variant.eboot_sha256 && BuildKey(build) == variant.build) {
+            return &variant;
+        }
+    }
+    return nullptr;
 }
 
 bool SameEdition(const GameBuild& a, const GameBuild& b) {
@@ -297,6 +325,15 @@ const GameBuild* BaseBuildOf(const GameBuild& build, std::span<const GameBuild> 
     for (const GameBuild& candidate : builds) {
         if (SameEdition(candidate, build) && candidate.layers.size() == 1 &&
             SameLayer(candidate.layers.front(), build.layers.front())) {
+            return &candidate;
+        }
+    }
+    return nullptr;
+}
+
+const GameBuild* UpdateOf(const GameBuild& base, std::span<const GameBuild> builds) {
+    for (const GameBuild& candidate : builds) {
+        if (BaseBuildOf(candidate, builds) == &base) {
             return &candidate;
         }
     }

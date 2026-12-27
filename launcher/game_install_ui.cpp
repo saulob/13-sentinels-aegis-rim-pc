@@ -18,7 +18,10 @@ constexpr float kReportHeight = 260.0f;
 
 // A menu at the button just drawn, as wide as the button and inside the window. Escape, B and a click elsewhere close it.
 std::optional<InstallRequest> SourceMenu(bool open, PackageKind kind) {
-    const char* popup = kind == PackageKind::kUpdate ? "update_source" : kind == PackageKind::kMod ? "mod_source" : "install_source";
+    const char* popup = kind == PackageKind::kUpdate         ? "update_source"
+                        : kind == PackageKind::kUpdateOfBase ? "completing_update_source"
+                        : kind == PackageKind::kMod          ? "mod_source"
+                                                             : "install_source";
     const ImVec2 button_min = ImGui::GetItemRectMin(), button_max = ImGui::GetItemRectMax();
     if (open) {
         ImGui::OpenPopup(popup);
@@ -65,6 +68,11 @@ std::optional<InstallRequest> InstallUpdateButton(bool disabled, const std::func
     const bool clicked = ImGui::Button(Tr("Install update..."), ImVec2(-FLT_MIN, 0));
     ImGui::EndDisabled();
     return SourceMenu(clicked && allowed(), PackageKind::kUpdate);
+}
+
+std::optional<InstallRequest> InstallWithUpdateButton(const GameBuild& update, const std::function<bool()>& allowed) {
+    const bool clicked = ImGui::Button((std::string(Tr("Install with update ")) + update.version + "...").c_str());
+    return SourceMenu(clicked && allowed(), PackageKind::kUpdateOfBase);
 }
 
 std::optional<InstallRequest> InstallModButton(trg::Ui& ui, const std::function<bool()>& allowed) {

@@ -944,7 +944,8 @@ void OnLinux() {
 void OneLog() {
     const std::string runner = Runner(), issues = Read(SourceFolder() / "tools" / "_issue_tests.ps1"),
                       validation = Read(SourceFolder() / "tools" / "_validation.ps1");
-    CHECK(Count(runner, "exit (Invoke-CompactScript $PSCommandPath $forwarded $scope") == 1);
+    CHECK(Count(runner, "$code = Invoke-CompactScript $PSCommandPath $forwarded $scope") == 1);
+    CHECK(Count(runner, "exit $code") == 1);
     CHECK(Count(runner, "exit (Invoke-IssueTests $plan $TimeoutSeconds)") == 1);
     CHECK(Count(issues, "function Invoke-IssueTests(") == 1);
     CHECK(Count(validation, "[Console]::WriteLine(\"Log: $($v.Path)\")") == 1);

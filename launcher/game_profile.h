@@ -69,6 +69,11 @@ struct GameBuild {
     // Tells apart editions of a TITLE_ID that would otherwise have the same key, "v1.02" for example. It is part of the
     // build's keys, and `folder` has to differ too. Empty for every title with one edition.
     const char* edition = "";
+    // SHA-256 of the sce_module files that come with alternate_eboots, in kBundledModules order.
+    std::span<const char* const> alternate_modules = {};
+    // The sizes of regional_archive and extra_files, in that order. Only a base game that has them can be installed
+    // together with its update when its own eboot.bin is not known.
+    std::span<const uint64_t> archive_sizes = {};
 };
 
 // An edition of the game a player's report has shown to exist and of which no file could be verified. It is named and
@@ -90,6 +95,18 @@ struct RecognizedEdition {
     std::span<const char* const> modules; // SHA-256 in kBundledModules order
 };
 std::span<const RecognizedEdition> RecognizedEditions();
+
+// An executable of a supported build's param.sfo that players reported and nobody could verify. It is named in the
+// diagnosis and never makes a file accepted.
+struct ReportedVariant {
+    const char* build; // BuildKey
+    const char* eboot_sha256;
+    std::span<const char* const> modules; // SHA-256 in kBundledModules order
+};
+std::span<const ReportedVariant> ReportedVariants();
+// The variant with this eboot.bin next to the param.sfo of `build`, or nullptr.
+const ReportedVariant* ReportedVariantOf(const GameBuild& build, std::string_view eboot_sha256,
+                                         std::span<const ReportedVariant> variants = ReportedVariants());
 
 // The executable is one of the build's: its own eboot.bin or an alternate packaging of it.
 bool IsBuildExecutable(const GameBuild& build, std::string_view sha256);
@@ -121,6 +138,8 @@ std::string BuildKey(const GameBuild& build);
 
 // The build whose base package a build's update is laid over, or nullptr when the build has no update.
 const GameBuild* BaseBuildOf(const GameBuild& build, std::span<const GameBuild> builds = SupportedBuilds());
+// The first update of a base build, or nullptr.
+const GameBuild* UpdateOf(const GameBuild& base, std::span<const GameBuild> builds = SupportedBuilds());
 
 // True when the build's executable has no verified render resolution sites: it then runs only at its native size.
 // The launcher hides and the loader refuses a custom Render resolution for such a build; the unknown build (nullptr) is

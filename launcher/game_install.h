@@ -7,12 +7,14 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
 
 #include "build_diagnostics.h"
 #include "game_files.h"
+#include "install_fs.h"
 
 namespace tsr {
 
@@ -43,13 +45,21 @@ enum class InstallStatus {
     kBusy,
     kPathTooLong,
     kUnexpected,
+    kUnprovenBase,
+    kUnprovenModule,
 };
 
 // What the player asked to install. An update and a base package are refused for each other's action.
-enum class PackageKind { kAny, kBase, kUpdate, kMod }; // kMod: for mods/mod_import.h, not for the installer
+// kUpdateOfBase: an update installed together with the base game in InstallHooks::base. kMod: for mods/mod_import.h.
+enum class PackageKind { kAny, kBase, kUpdate, kUpdateOfBase, kMod };
 
 // Where the game comes from; the messages name it.
 enum class InstallSource { kPackage, kFolder };
+
+struct InstallPart {
+    InstallSource source = InstallSource::kPackage;
+    std::filesystem::path path;
+};
 
 struct InstallResult {
     InstallStatus status = InstallStatus::kInstalled;
@@ -60,6 +70,11 @@ struct InstallResult {
     std::string recognition; // what a package or folder was recognized as, for the log
     std::string file;        // the game file the message names
     std::string mixed;       // kMixedFiles: which file is from which build, for the player
+    installfs::FsError access; // kReadFailed: the system refused the file, so nothing is known about its contents
+    uint64_t bytes_present = 0, bytes_expected = 0; // kIncomplete of a package that is cut off
+    // A base game refused only for its executable: the update that can be installed together with it.
+    const GameBuild* completing_update = nullptr;
+    bool needs_modules = false; // that update has to bring its own sce_module files
     uint64_t space_needed = 0, space_available = 0; // kNoSpace of a folder, when known
     std::string update_title_id, installed_title_id; // kUpdateForOtherTitle
     uint64_t bytes = 0;
@@ -76,6 +91,7 @@ struct InstallHooks {
     std::function<bool(uint64_t done, uint64_t total)> progress;
     bool replace_active = false; // install the package even when its build is the active, ready one
     PackageKind expected = PackageKind::kAny;
+    std::optional<InstallPart> base; // the base game `path` is the update of, installed together with it
     // Tests only: stands in for BuildBootImage, which needs the real executable. Returns the error, empty on success.
     std::function<std::string(const std::filesystem::path& app0, const std::filesystem::path& image_dir)> build_image;
 };
@@ -92,6 +108,12 @@ InstallResult InstallFromPackage(const std::filesystem::path& package, const Gam
 // and suits both actions. A folder with links, special files or an incomplete game is refused.
 InstallResult InstallFromFolder(const std::filesystem::path& source, const GameRoots& roots,
                                 const InstallHooks& hooks = {}, std::span<const GameBuild> builds = SupportedBuilds());
+
+// Installs a base game and its update as the finished update build, for a base game whose eboot.bin is not known: that
+// file is never prepared or run, and the base game itself is not installed. Refused unless the base game's archives are the
+// registered ones and the update's executable and every module of the finished game are known (executable_identity.h).
+InstallResult InstallBaseWithUpdate(const InstallPart& base, const InstallPart& update, const GameRoots& roots,
+                                    const InstallHooks& hooks = {}, std::span<const GameBuild> builds = SupportedBuilds());
 
 // Completes or undoes the installations that were interrupted, and deletes what they left. True when there was one, so
 // the installed game has to be checked again.

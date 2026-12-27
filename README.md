@@ -106,6 +106,26 @@ Select the folder that holds `eboot.bin`; its name does not matter:
   different versions is refused with the reason and the file. So is one that contains symbolic links or junctions, or that
   overlaps the port's `game` folder.
 
+### Europe 1.00 with an executable that is not recognized: install it with its update
+
+Some players have a CUSA19620 1.00 whose `eboot.bin` is not the listed one. It was never verified, so it is not installed
+by itself. Update 1.01 replaces that file, so the two can be installed together:
+
+1. Select the base game in **Install game...**. When its archives have the expected sizes, the refusal offers **Install
+   with update 1.01...**.
+2. Press it and select your own Europe 1.01 update, as a PKG file or an extracted folder.
+
+The result is Europe 1.01; Europe 1.00 is not installed, and its `eboot.bin` is never prepared or run. The update's
+executable and every `sce_module` file of the finished game have to be known ones. The official update brings no
+`sce_module` files, so it only completes a base game whose own are known; the update packaged for older firmware brings all
+three. Any other combination is refused with the reason, and nothing changes.
+
+### When the files cannot be read
+
+The launcher then tells what the system answered: the file was not found, there is no permission to read it, another
+program is using it, the path is too long, or the package is incomplete (with both sizes). Nothing is said about the game's
+version, because nothing could be read.
+
 ### "Not supported yet" and "Executable not recognized"
 
 The first means a version of the game the port does not support; the second, a supported version whose `eboot.bin` has
@@ -320,6 +340,7 @@ Windows 10 1903+ with [MSYS2](https://www.msys2.org/) CLANG64:
 .\tools\build.ps1              # fetches the pinned dependencies (gpu\deps.txt) and builds
 .\tools\test.ps1               # focused headless tests
 .\tools\test.ps1 -Issue 12     # only the tests of a GitHub issue, on Windows and Linux (WSL2)
+.\tools\test.ps1 -Group BugReports03  # the unrecognized European base game
 ```
 
 The output is `build\cmake\clang64\bin\13_sentinels_aegis_rim.exe` (launcher and game in one program) and the update

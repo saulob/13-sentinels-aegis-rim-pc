@@ -184,6 +184,19 @@ add_executable(tsr-build-diagnosis-tests EXCLUDE_FROM_ALL ../tests/build_diagnos
     my_reports_page.cpp)
 target_link_libraries(tsr-build-diagnosis-tests PRIVATE tsr_launcher_core trg_launcher_headless)
 target_include_directories(tsr-build-diagnosis-tests PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
+# The European base game whose executable is not known. The counterproofs link the launcher's rules with a defect that a
+# scenario switches on; those files stand in for the library's, which stay as they are.
+add_executable(tsr-bugreports03-tests EXCLUDE_FROM_ALL ../tests/bugreports03_tests.cpp game_install_ui.cpp package_browser.cpp incident_page.cpp
+    my_reports_page.cpp)
+target_link_libraries(tsr-bugreports03-tests PRIVATE tsr_launcher_core trg_launcher_headless)
+target_include_directories(tsr-bugreports03-tests PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
+set(TSR_FAULTY_RULES)
+foreach(rule executable_identity game_files game_install game_profile install_fs install_report)
+    list(APPEND TSR_FAULTY_RULES ../tests/bugreports03_defects/${rule}.cpp)
+endforeach()
+add_executable(tsr-bugreports03-counterproofs EXCLUDE_FROM_ALL ../tests/bugreports03_counterproofs.cpp ${TSR_FAULTY_RULES})
+target_link_libraries(tsr-bugreports03-counterproofs PRIVATE tsr_launcher_core)
+target_include_directories(tsr-bugreports03-counterproofs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # The developer's replies and test requests: with launcher 0.1.0 beside this one, and My Reports in the real launcher frame.
 add_executable(tsr-bug-report-feedback-tests EXCLUDE_FROM_ALL ../tests/bug_report_feedback_tests.cpp
     ../tests/legacy_report_history/legacy_report_history.cpp)
@@ -217,7 +230,8 @@ endforeach()
 add_executable(tsr-mods-ui-tests EXCLUDE_FROM_ALL ../tests/mods_ui_tests.cpp mods_page.cpp text_language_row.cpp game_install_ui.cpp
     package_browser.cpp)
 target_link_libraries(tsr-mods-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
-foreach(test tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnosis-tests tsr-bug-report-feedback-tests tsr-bug-report-ui-tests
+foreach(test tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnosis-tests tsr-bugreports03-tests tsr-bugreports03-counterproofs
+        tsr-bug-report-feedback-tests tsr-bug-report-ui-tests
         tsr-menu-buttons-ui-tests
         tsr-cheats-ui-tests tsr-ultrawide-ui-tests tsr-mods-tests tsr-mod-install-tests tsr-russian-translation-tests tsr-localization-tests tsr-mods-ui-tests)
     target_compile_definitions(${test} PRIVATE TSR_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

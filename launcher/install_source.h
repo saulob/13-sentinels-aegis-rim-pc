@@ -48,7 +48,7 @@ struct InstallActivity {
 const char* InstallBlockedReason(const InstallActivity& activity);
 
 // Installs `path` on `task`'s thread, which shows the phases and the progress and can cancel it. False when an installation
-// is already running. `outcome` is complete once the task has ended.
+// is already running. A request of kUpdateOfBase needs hooks.base. `outcome` is complete once the task has ended.
 bool StartInstallTask(trg::Task& task, const InstallRequest& request, const std::filesystem::path& path, const GameRoots& roots,
                       InstallHooks hooks, std::shared_ptr<InstallResult> outcome,
                       std::span<const GameBuild> builds = SupportedBuilds());

@@ -42,6 +42,7 @@ struct DiagnosedGame {
     std::string title_id, app_ver, sfo_version;
     std::string eboot_sha256;
     const RecognizedEdition* edition = nullptr; // it is a known edition that awaits validation
+    const ReportedVariant* variant = nullptr;   // its eboot.bin is one that players reported and nobody verified
 };
 
 struct UnsupportedReport {

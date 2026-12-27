@@ -54,6 +54,29 @@ InstallResult WriteFailure(const installfs::FsError& error) {
     }
 }
 
+const char* ProblemName(installfs::FsProblem problem) {
+    switch (problem) {
+    case installfs::FsProblem::kNone: break;
+    case installfs::FsProblem::kOther: return "other system error";
+    case installfs::FsProblem::kPathTooLong: return "path too long";
+    case installfs::FsProblem::kAccessDenied: return "access denied";
+    case installfs::FsProblem::kInUse: return "in use by another program";
+    case installfs::FsProblem::kDiskFull: return "no free space";
+    case installfs::FsProblem::kNotFound: return "not found";
+    }
+    return "none";
+}
+
+// The system refused the player's file or folder. The diagnostics leave its path out.
+InstallResult AccessFailure(const installfs::FsError& error) {
+    InstallResult result = Failure(InstallStatus::kReadFailed, error.Describe());
+    result.access = error;
+    result.diagnostics = {"The selected game could not be read, so nothing is known about its contents:",
+                          "  operation: " + error.operation, "  system: " + error.System(),
+                          std::string("  category: ") + ProblemName(error.problem())};
+    return result;
+}
+
 void EnterPhase(const InstallHooks& hooks, const char* text) {
     if (hooks.phase) {
         hooks.phase(text);
@@ -170,7 +193,7 @@ InstallResult TransferFiles(const fs::path& from, const std::vector<installfs::T
         switch (transfer(from / file.relative, target, file.size, progress, error)) {
         case installfs::CopyOutcome::kCopied: break;
         case installfs::CopyOutcome::kCancelled: return Failure(InstallStatus::kCancelled);
-        case installfs::CopyOutcome::kReadFailed: return Failure(InstallStatus::kReadFailed, error.Describe());
+        case installfs::CopyOutcome::kReadFailed: return AccessFailure(error);
         case installfs::CopyOutcome::kWriteFailed: return WriteFailure(error);
         }
         done += file.size;
@@ -519,6 +542,18 @@ InstallStatus FromPackage(PackageResult::Code code) {
     return InstallStatus::kReadFailed;
 }
 
+InstallResult PackageFailure(const PackageResult& failed) {
+    if (failed.error.failed()) {
+        InstallResult result = AccessFailure(failed.error);
+        result.detail = failed.detail;
+        return result;
+    }
+    InstallResult result = Failure(FromPackage(failed.code), failed.detail);
+    result.bytes_present = failed.bytes_present;
+    result.bytes_expected = failed.bytes_expected;
+    return result;
+}
+
 // A package whose build is already completely and correctly prepared needs no (re)installing. Which build is
 // effectively active is decided separately, by precedence (LastPreparedBuild): installing an older, already-prepared
 // build here never changes it. Nothing is returned when the build still has to be installed.
@@ -572,6 +607,50 @@ std::optional<InstallResult> RefuseUnreachableFolder(const Layout& layout, const
     return std::nullopt;
 }
 
+// The first archive of `source` that does not have the size registered for the base build; nothing when all have it.
+std::optional<std::string> UnprovenArchive(const GameSource& source, const GameBuild& base) {
+    std::vector<std::string> names{base.regional_archive};
+    names.insert(names.end(), base.extra_files.begin(), base.extra_files.end());
+    if (base.archive_sizes.size() != names.size()) {
+        return names.front();
+    }
+    const std::vector<SourceEntry> files = source.Files();
+    for (size_t i = 0; i < names.size(); ++i) {
+        const auto file = std::find_if(files.begin(), files.end(), [&](const SourceEntry& entry) { return entry.path == names[i]; });
+        if (file == files.end() || file->size != base.archive_sizes[i]) {
+            return names[i];
+        }
+    }
+    return std::nullopt;
+}
+
+// What a sce_module file is in a finished game that starts with `eboot`.
+FileIdentity IdentifyFinalModule(std::span<const uint8_t> bytes, size_t module, const GameBuild& build, const FileIdentity& eboot,
+                                 std::span<const GameBuild> builds) {
+    FileIdentity found = IdentifyModule(bytes, module, &build, build.title_id, builds);
+    if (!found.accepted() && eboot.packaging > 0 && module < build.alternate_modules.size() &&
+        found.sha256 == build.alternate_modules[module]) {
+        found.kind = FileKind::kKnownVariant;
+    }
+    return found;
+}
+
+constexpr uint64_t kMaxModule = 64ull << 20;
+
+// Tells the player when only the executable of a refused base game stands in the way of installing it with its update.
+void OfferCompletingUpdate(InstallResult& refused, const GameSource& source, const FileIdentity& eboot, const GameBuild& build,
+                           std::span<const GameBuild> builds) {
+    if (eboot.kind != FileKind::kUnknown || IsUpdateBuild(build) || UnprovenArchive(source, build)) {
+        return;
+    }
+    refused.completing_update = UpdateOf(build, builds);
+    for (size_t i = 0; i < std::size(kBundledModules); ++i) {
+        std::vector<uint8_t> bytes;
+        refused.needs_modules |= !source.Read(std::string("sce_module/") + kBundledModules[i], kMaxModule, bytes) ||
+                                 !IdentifyModule(bytes, i, &build, build.title_id, builds).accepted();
+    }
+}
+
 // A package that names a supported build but carries another executable is diagnosed in place, before anything is
 // unpacked; nothing is returned when the installation should go on.
 std::optional<InstallResult> RejectForeignExecutable(Package& package, const GameBuild& build, std::span<const GameBuild> builds) {
@@ -580,7 +659,9 @@ std::optional<InstallResult> RejectForeignExecutable(Package& package, const Gam
     if (!found || found->accepted()) {
         return std::nullopt;
     }
-    return GameTreeFailure(CheckExecutable(*found, build, builds), *source, package.sfo(), builds);
+    InstallResult refused = GameTreeFailure(CheckExecutable(*found, build, builds), *source, package.sfo(), builds);
+    OfferCompletingUpdate(refused, *source, *found, build, builds);
+    return refused;
 }
 
 // Checks the staged game and activates it.
@@ -618,7 +699,7 @@ InstallResult InstallBasePackage(const fs::path& source, Package& package, const
         return Failure(InstallStatus::kForeignFolder, Utf8(layout.app0) + " or " + Utf8(layout.image));
     }
     if (!loaded.ok()) {
-        return Failure(FromPackage(loaded.code), loaded.detail);
+        return PackageFailure(loaded);
     }
     const uint64_t total = package.total_bytes();
     if (InstallResult prepared = PrepareStaging(layout, total); !prepared.ok()) {
@@ -628,7 +709,7 @@ InstallResult InstallBasePackage(const fs::path& source, Package& package, const
 
     phase("Unpacking the game files...");
     if (const PackageResult extracted = package.Extract(layout.app0_stage, hooks.progress); !extracted.ok()) {
-        return Failure(FromPackage(extracted.code), extracted.detail);
+        return PackageFailure(extracted);
     }
     return FinishStaged(source, package.file_count(), total, layout, app0_guard, image_guard, hooks, builds, build, kPackagePhases);
 }
@@ -656,7 +737,7 @@ InstallResult InstallUpdatePackage(const fs::path& source, Package& package, con
         return Failure(InstallStatus::kForeignFolder, Utf8(layout.app0) + " or " + Utf8(layout.image));
     }
     if (!loaded.ok()) {
-        return Failure(FromPackage(loaded.code), loaded.detail);
+        return PackageFailure(loaded);
     }
     const uint64_t total = package.total_bytes();
     if (InstallResult prepared = PrepareStaging(layout, 0); !prepared.ok()) {
@@ -666,7 +747,7 @@ InstallResult InstallUpdatePackage(const fs::path& source, Package& package, con
 
     phase("Unpacking the update...");
     if (const PackageResult extracted = package.Extract(layout.update, hooks.progress); !extracted.ok()) {
-        return Failure(FromPackage(extracted.code), extracted.detail);
+        return PackageFailure(extracted);
     }
     phase(kPackagePhases.updating);
     if (InstallResult staged = StageUpdate(base.app0, layout.update, layout.app0_stage, hooks); !staged.ok()) {
@@ -863,6 +944,9 @@ bool RefusedPackageKind(InstallStatus status) {
 InstallResult InstallGame(InstallSource source, const fs::path& path, const GameRoots& roots, const InstallHooks& hooks,
                           std::span<const GameBuild> builds) {
     try {
+        if (hooks.base) {
+            return InstallBaseWithUpdate(*hooks.base, {source, path}, roots, hooks, builds);
+        }
         return source == InstallSource::kFolder ? InstallFromFolder(path, roots, hooks, builds)
                                                 : InstallFromPackage(path, roots, hooks, builds);
     } catch (const std::exception& error) {
@@ -884,6 +968,25 @@ static std::string PackageRecognition(const fs::path& file, const GameCheck& ide
     return text + ")";
 }
 
+// Opens the file the player chose as a package; `source` becomes its full path.
+static InstallResult OpenPackageFile(const fs::path& chosen, const GameRoots& roots, std::span<const GameBuild> builds, Package& package,
+                                     fs::path& source) {
+    source = Normal(chosen);
+    bool ordinary = false;
+    installfs::FsError error;
+    if (!installfs::IsOrdinaryFile(source, ordinary, error)) {
+        return AccessFailure(error);
+    }
+    if (!ordinary) {
+        return Failure(InstallStatus::kNotPackage, Utf8(source));
+    }
+    if (OverlapsAnyBuild(source, roots, builds)) {
+        return Failure(InstallStatus::kOverlapping, Utf8(source));
+    }
+    const PackageResult opened = package.Open(installfs::Extended(source));
+    return opened.ok() ? InstallResult() : PackageFailure(opened);
+}
+
 InstallResult InstallFromPackage(const fs::path& package_file, const GameRoots& roots, const InstallHooks& hooks,
                                  std::span<const GameBuild> builds) {
     const auto phase = [&](const char* text) {
@@ -896,19 +999,11 @@ InstallResult InstallFromPackage(const fs::path& package_file, const GameRoots& 
         return Failure(InstallStatus::kBusy, "another installation holds " + Utf8(LockFile(roots)));
     }
     RecoverInstalls(roots, builds);
-    const fs::path source = Normal(package_file);
-
     phase("Checking the package...");
-    std::error_code ec;
-    if (!fs::is_regular_file(installfs::Extended(source), ec)) {
-        return Failure(InstallStatus::kNotPackage, Utf8(source));
-    }
-    if (OverlapsAnyBuild(source, roots, builds)) {
-        return Failure(InstallStatus::kOverlapping, Utf8(source));
-    }
     Package package;
-    if (const PackageResult opened = package.Open(installfs::Extended(source)); !opened.ok()) {
-        return Failure(FromPackage(opened.code), opened.detail);
+    fs::path source;
+    if (InstallResult refused = OpenPackageFile(package_file, roots, builds, package, source); !refused.ok()) {
+        return refused;
     }
     const GameCheck identity = CheckPackageIdentity(package.sfo(), builds);
     if (identity.state != GameFileState::kValid) {
@@ -965,6 +1060,7 @@ InstallResult FolderFailure(const GameCheck& check, const fs::path& folder, std:
     InstallResult result = GameTreeFailure(check, folder, builds);
     if (result.status == InstallStatus::kUnsupportedBuild && !check.eboot_sha256.empty()) {
         result.status = InstallStatus::kUnknownExecutable;
+        OfferCompletingUpdate(result, *OpenFolderSource(folder), check.executable, *check.build, builds);
     }
     return result;
 }
@@ -976,7 +1072,7 @@ InstallResult TreeFailure(const installfs::TreeListing& tree) {
     case installfs::TreeProblem::kLink: return Failure(InstallStatus::kUnsafeFolder, where + " is a link");
     case installfs::TreeProblem::kSpecialFile: return Failure(InstallStatus::kUnsafeFolder, where + " is a special file");
     case installfs::TreeProblem::kTooDeep: return Failure(InstallStatus::kUnsafeFolder, where + " is nested too deep");
-    case installfs::TreeProblem::kUnreadable: return Failure(InstallStatus::kReadFailed, tree.error.Describe());
+    case installfs::TreeProblem::kUnreadable: return AccessFailure(tree.error);
     }
     return {};
 }
@@ -1017,6 +1113,9 @@ InstallResult RecognizeFolder(const fs::path& chosen, const GameRoots& roots, co
     const fs::file_status status = fs::status(installfs::Extended(named), ec);
     if (!fs::is_directory(status)) {
         const bool absent = status.type() == fs::file_type::not_found || !ec;
+        if (!absent) {
+            return AccessFailure({"open folder", named, ec});
+        }
         return Failure(absent ? InstallStatus::kNotGameFolder : InstallStatus::kReadFailed, Utf8(named) + " is not a readable folder");
     }
     if (installfs::IsLink(named)) {
@@ -1178,6 +1277,243 @@ InstallResult InstallFromFolder(const fs::path& source_dir, const GameRoots& roo
     return result;
 }
 
+namespace {
+
+// The base game or the update of a joint installation, opened and recognized.
+struct JointPart {
+    InstallSource source = InstallSource::kPackage;
+    fs::path path;
+    Package package;
+    std::unique_ptr<GameSource> files;
+    std::string sfo;
+    installfs::TreeListing tree; // of a folder
+    uint64_t bytes = 0;
+    size_t count = 0;
+    const GameBuild* build = nullptr;
+    bool update = false;
+};
+
+InstallResult OpenPackagePart(const InstallPart& chosen, const GameRoots& roots, std::span<const GameBuild> builds, JointPart& part) {
+    if (InstallResult refused = OpenPackageFile(chosen.path, roots, builds, part.package, part.path); !refused.ok()) {
+        return refused;
+    }
+    part.sfo = part.package.sfo();
+    const GameCheck identity = CheckPackageIdentity(part.sfo, builds);
+    const PackageResult loaded = part.package.LoadFiles();
+    if (identity.state != GameFileState::kValid) {
+        return loaded.ok() ? UnsupportedOrFailure(identity, *OpenPackageSource(part.package), part.sfo, builds)
+                           : Failure(FromCheck(identity), identity.detail);
+    }
+    if (!loaded.ok()) {
+        return PackageFailure(loaded);
+    }
+    part.files = OpenPackageSource(part.package);
+    part.bytes = part.package.total_bytes();
+    part.count = part.package.file_count();
+    part.build = identity.build;
+    part.update = identity.layer > 0;
+    return {};
+}
+
+InstallResult OpenFolderPart(const InstallPart& chosen, const GameRoots& roots, const InstallHooks& hooks, std::span<const GameBuild> builds,
+                             JointPart& part) {
+    FolderGame game;
+    if (InstallResult refused = RecognizeFolder(chosen.path, roots, hooks, builds, game); !refused.ok()) {
+        return refused;
+    }
+    part.path = game.path;
+    part.files = OpenFolderSource(game.path);
+    std::vector<uint8_t> sfo;
+    part.files->Read("sce_sys/param.sfo", 1u << 20, sfo);
+    part.sfo.assign(sfo.begin(), sfo.end());
+    part.bytes = game.tree.bytes;
+    part.count = game.tree.files.size();
+    part.tree = std::move(game.tree);
+    part.build = game.build;
+    part.update = game.update_only;
+    return {};
+}
+
+InstallResult OpenPart(const InstallPart& chosen, const GameRoots& roots, const InstallHooks& hooks, std::span<const GameBuild> builds,
+                       JointPart& part) {
+    part.source = chosen.source;
+    InstallResult result = chosen.source == InstallSource::kFolder ? OpenFolderPart(chosen, roots, hooks, builds, part)
+                                                                   : OpenPackagePart(chosen, roots, builds, part);
+    result.source = chosen.source;
+    return result;
+}
+
+InstallResult RefusedPart(const JointPart& part, InstallResult result) {
+    result.source = part.source;
+    return result;
+}
+
+InstallResult PlacePart(JointPart& part, const fs::path& to, const InstallHooks& hooks) {
+    if (part.source == InstallSource::kFolder) {
+        return RefusedPart(part, TransferFiles(part.path, part.tree.files, part.tree.bytes, to, hooks, installfs::CopyFileTo));
+    }
+    const PackageResult extracted = part.package.Extract(to, hooks.progress);
+    return extracted.ok() ? InstallResult() : PackageFailure(extracted);
+}
+
+// The base game's own executable may be unknown, since the update replaces it; any other fault of it refuses the base game.
+InstallResult CheckJointBase(const JointPart& base, std::span<const GameBuild> builds) {
+    if (IsUpdateBuild(*base.build)) {
+        return Failure(InstallStatus::kExpectedBasePackage, std::string("the selected base game is ") + base.build->label);
+    }
+    const std::optional<FileIdentity> eboot = IdentifySourceExecutable(*base.files, *base.build, builds);
+    if (!eboot) {
+        return FileFailure(InstallStatus::kIncomplete, "eboot.bin", "missing eboot.bin");
+    }
+    if (!eboot->accepted() && eboot->kind != FileKind::kUnknown) {
+        return GameTreeFailure(CheckExecutable(*eboot, *base.build, builds), *base.files, base.sfo, builds);
+    }
+    if (const std::optional<std::string> archive = UnprovenArchive(*base.files, *base.build)) {
+        return FileFailure(InstallStatus::kUnprovenBase, *archive, *archive + " does not have the size registered for " + base.build->label);
+    }
+    return {};
+}
+
+InstallResult CheckJointUpdate(const JointPart& update, const GameBuild& base, std::span<const GameBuild> builds, FileIdentity& eboot) {
+    if (std::string_view(update.build->title_id) != base.title_id) {
+        InstallResult result = Failure(InstallStatus::kUpdateForOtherTitle, std::string(update.build->label) + " does not go over " + base.label);
+        result.update_title_id = update.build->title_id;
+        return result;
+    }
+    if (!update.update || BaseBuildOf(*update.build, builds) != &base) {
+        return Failure(InstallStatus::kExpectedUpdatePackage, std::string("not an update alone: ") + update.build->label);
+    }
+    const std::optional<FileIdentity> found = IdentifySourceExecutable(*update.files, *update.build, builds);
+    if (!found) {
+        return FileFailure(InstallStatus::kIncomplete, "eboot.bin", "the update brings no eboot.bin");
+    }
+    if (!found->accepted()) {
+        return GameTreeFailure(CheckExecutable(*found, *update.build, builds), *update.files, update.sfo, builds);
+    }
+    eboot = *found;
+    return {};
+}
+
+// Every module of the finished game, taken from `update` where it brings one, else from `base`.
+InstallResult CheckJointModules(const GameSource& base, const GameSource& update, const GameBuild& build, const FileIdentity& eboot,
+                                std::span<const GameBuild> builds) {
+    for (size_t i = 0; i < std::size(kBundledModules); ++i) {
+        const std::string name = std::string("sce_module/") + kBundledModules[i];
+        std::vector<uint8_t> bytes;
+        const bool brought = update.Read(name, kMaxModule, bytes);
+        if ((!brought && !base.Read(name, kMaxModule, bytes)) || bytes.empty()) {
+            return FileFailure(InstallStatus::kIncomplete, name, "missing " + name);
+        }
+        const FileIdentity found = IdentifyFinalModule(bytes, i, build, eboot, builds);
+        if (found.accepted()) {
+            continue;
+        }
+        const std::string detail = name + (brought ? " of the update is " : " of the base game is ") + FileKindName(found.kind) + ": SHA-256 " + found.sha256;
+        if (found.kind == FileKind::kOtherBuild) {
+            InstallResult result = FileFailure(InstallStatus::kMixedFiles, name, detail);
+            result.mixed = name + Tr(" is from ") + found.build->label + Tr(", but the game would be ") + build.label + ".";
+            return result;
+        }
+        return FileFailure(found.kind == FileKind::kUnknown ? InstallStatus::kUnprovenModule : InstallStatus::kReadFailed, name, detail);
+    }
+    return {};
+}
+
+// Lays the base game without its executable, then the update, into the staging folder.
+InstallResult StageJoint(JointPart& base, JointPart& update, const Layout& layout, const InstallHooks& hooks,
+                         std::span<const GameBuild> builds) {
+    EnterPhase(hooks, "Copying the base game...");
+    if (InstallResult placed = PlacePart(base, layout.app0_stage, hooks); !placed.ok()) {
+        return placed;
+    }
+    installfs::FsError error;
+    if (!installfs::RemoveTree(layout.app0_stage / "eboot.bin", error)) {
+        return WriteFailure(error);
+    }
+    EnterPhase(hooks, "Copying the update...");
+    if (InstallResult placed = PlacePart(update, layout.update, hooks); !placed.ok()) {
+        return placed;
+    }
+    const GameCheck check = CheckUpdateTree(layout.update, builds);
+    if (check.state != GameFileState::kValid || check.build != update.build) {
+        return RefusedPart(update, GameTreeFailure(check, layout.update, builds));
+    }
+    EnterPhase(hooks, kFolderPhases.updating);
+    if (InstallResult laid = OverlayUpdate(layout.update, layout.app0_stage); !laid.ok()) {
+        return laid;
+    }
+    std::string why;
+    if (std::string damaged = DamagedArchive(layout.app0_stage, *update.build, why); !damaged.empty()) {
+        return FileFailure(InstallStatus::kReadFailed, damaged, damaged + ": " + why);
+    }
+    const std::unique_ptr<GameSource> staged = OpenFolderSource(layout.app0_stage);
+    const GameSource& files = *staged;
+    return CheckJointModules(files, files, *update.build, check.executable, builds);
+}
+
+InstallResult InstallJoint(JointPart& base, JointPart& update, const GameRoots& roots, const InstallHooks& hooks,
+                           std::span<const GameBuild> builds) {
+    if (InstallResult refused = CheckJointBase(base, builds); !refused.ok()) {
+        return RefusedPart(base, std::move(refused));
+    }
+    FileIdentity eboot;
+    if (InstallResult refused = CheckJointUpdate(update, *base.build, builds, eboot); !refused.ok()) {
+        return RefusedPart(update, std::move(refused));
+    }
+    const GameBuild& build = *update.build;
+    if (InstallResult refused = CheckJointModules(*base.files, *update.files, build, eboot, builds); !refused.ok()) {
+        UnsupportedReport report = DiagnoseUnsupportedBuild(*base.files, base.sfo, builds);
+        refused.diagnostics = std::move(report.lines);
+        refused.diagnosed = std::move(report.game);
+        return RefusedPart(base, std::move(refused));
+    }
+    if (std::optional<InstallResult> reused = ReuseInstalledBuild(roots, builds, build, hooks.replace_active)) {
+        return *reused;
+    }
+    const Layout layout(BuildPaths(roots, build));
+    if (!IsReplaceable(layout.app0, kPreparedMarker) || !IsReplaceable(layout.image, "boot.bin")) {
+        return Failure(InstallStatus::kForeignFolder, Utf8(layout.app0) + " or " + Utf8(layout.image));
+    }
+    if (std::optional<InstallResult> refused = RefuseUnreachableFolder(layout, build)) {
+        return *refused;
+    }
+    const uint64_t total = base.bytes + update.bytes;
+    if (InstallResult space = CheckSpace(layout.app0.parent_path(), total); !space.ok()) {
+        return RefusedPart(base, std::move(space));
+    }
+    if (InstallResult ready = PrepareStaging(layout, 0); !ready.ok()) {
+        return ready;
+    }
+    StagingGuard app0_guard(layout.app0_stage), image_guard(layout.image_stage), update_guard(layout.update);
+    if (InstallResult staged = StageJoint(base, update, layout, hooks, builds); !staged.ok()) {
+        return staged;
+    }
+    return FinishStaged(base.path, base.count + update.count, total, layout, app0_guard, image_guard, hooks, builds, build, kFolderPhases);
+}
+
+} // namespace
+
+InstallResult InstallBaseWithUpdate(const InstallPart& base, const InstallPart& update, const GameRoots& roots, const InstallHooks& hooks,
+                                    std::span<const GameBuild> builds) {
+    const FileLock lock(LockFile(roots));
+    if (!lock.held()) {
+        return Failure(InstallStatus::kBusy, "another installation holds " + Utf8(LockFile(roots)));
+    }
+    RecoverInstalls(roots, builds);
+    EnterPhase(hooks, "Checking the base game...");
+    JointPart base_part, update_part;
+    if (InstallResult refused = OpenPart(base, roots, hooks, builds, base_part); !refused.ok()) {
+        return refused;
+    }
+    EnterPhase(hooks, "Checking the update...");
+    if (InstallResult refused = OpenPart(update, roots, hooks, builds, update_part); !refused.ok()) {
+        return refused;
+    }
+    InstallResult result = InstallJoint(base_part, update_part, roots, hooks, builds);
+    result.recognition = std::string("base game recognized: ") + base_part.build->label + "; update recognized: " + update_part.build->label;
+    return result;
+}
+
 InstallMessage DescribeInstall(InstallStatus status) {
     switch (status) {
     case InstallStatus::kInstalled:
@@ -1252,6 +1588,14 @@ InstallMessage DescribeInstall(InstallStatus status) {
         return {Tr("The port's folder path is too long"),
                 Tr("The game's files could not be opened there. Move the port to a folder with a shorter path, then install "
                    "again.")};
+    case InstallStatus::kUnprovenBase:
+        return {Tr("Base game not recognized"),
+                Tr("The game data of the selected base game is not the one this port knows, so the update cannot complete it. "
+                   "Nothing was installed.")};
+    case InstallStatus::kUnprovenModule:
+        return {Tr("This update cannot complete the base game"),
+                Tr("A file of sce_module would stay from the base game, and it is not one this port knows. Nothing was installed. "
+                   "An update that brings its own sce_module files can be used. A technical report was made.")};
     case InstallStatus::kUnexpected: break;
     }
     return {Tr("Could not install the game"), Tr("An unexpected error occurred. The log has the details.")};
@@ -1297,18 +1641,73 @@ static InstallMessage DescribeFolderInstall(const InstallResult& result) {
     }
 }
 
+static InstallMessage DescribeAccess(const InstallResult& result) {
+    const bool folder = result.source == InstallSource::kFolder;
+    switch (result.access.problem()) {
+    case installfs::FsProblem::kNotFound:
+        return {folder ? Tr("Folder or file not found") : Tr("File not found"),
+                Tr("It was moved or deleted, or its drive is no longer connected. Select it again.")};
+    case installfs::FsProblem::kAccessDenied:
+        return {folder ? Tr("No permission to read this folder") : Tr("No permission to read this file"),
+                Tr("The game files could not be read: the system gives this program no access. Check the permissions of the files "
+                   "and of their folder, or copy them to a folder of your own, then try again.")};
+    case installfs::FsProblem::kInUse:
+        return {Tr("The game files are in use"), Tr("Another program is using them. Close it, then try again.")};
+    case installfs::FsProblem::kPathTooLong:
+        return {Tr("The path is too long"), Tr("Move the game files to a folder with a shorter path, then try again.")};
+    default:
+        return {Tr("Could not read the game files"),
+                Tr("The system reported an error while reading them (") + result.access.System() +
+                    Tr("). Check that the drive is connected and working, then try again.")};
+    }
+}
+
+// Why a supported version's unknown eboot.bin was refused, and what else can be done with that game.
+static std::string DescribeUnknownExecutable(const InstallResult& result) {
+    std::string text;
+    if (result.diagnosed.variant) {
+        text += Tr("This is a variant of this version that other players have reported too. It has not been verified yet, so nothing "
+                   "was installed. ");
+    } else {
+        text += result.source == InstallSource::kFolder ? Tr("The folder") : Tr("The package");
+        text += Tr(" is a supported version, but its eboot.bin is not one this port knows, so nothing was installed. If it is a "
+                   "translation, install it on the Mods page. ");
+    }
+    if (const GameBuild* update = result.completing_update) {
+        text += std::string(Tr("Its game data is the expected one: with your own update ")) + update->version +
+                Tr(", which replaces eboot.bin, it can be installed now. ");
+        if (result.needs_modules) {
+            text += Tr("The update also has to bring its own sce_module files. ");
+        }
+    }
+    return text + Tr("A technical report was made and written to the latest log. Please share the latest log, or just that report, when "
+                     "reporting it.");
+}
+
 InstallMessage DescribeInstall(const InstallResult& result) {
+    if (result.access.failed()) {
+        return DescribeAccess(result);
+    }
     InstallMessage message =
         result.source == InstallSource::kFolder ? DescribeFolderInstall(result) : DescribeInstall(result.status);
     if (result.status == InstallStatus::kUpdateForOtherTitle) {
-        message.title = Tr("This update is for ") + result.update_title_id + Tr(", but the installed game is ") +
-                        result.installed_title_id;
+        message.title = Tr("This update is for ") + result.update_title_id +
+                        (result.installed_title_id.empty() ? std::string(Tr(", not for the selected base game"))
+                                                           : Tr(", but the installed game is ") + result.installed_title_id);
+        if (result.installed_title_id.empty()) {
+            message.text = Tr("Select an update with the title ID (CUSA number) of the base game.");
+        }
     }
     if (result.status == InstallStatus::kUnsupportedBuild && result.source == InstallSource::kPackage && result.file == "eboot.bin") {
-        message = {Tr("Executable not recognized"),
-                   Tr("The package is a supported version, but its eboot.bin is not one this port knows, so nothing was "
-                      "installed. If it is a translation, install it on the Mods page. A technical report was made and "
-                      "written to the latest log. Please share the latest log, or just that report, when reporting it.")};
+        message = {Tr("Executable not recognized"), DescribeUnknownExecutable(result)};
+    }
+    if (result.status == InstallStatus::kUnknownExecutable) {
+        message.text = DescribeUnknownExecutable(result);
+    }
+    if (result.bytes_expected) {
+        message = {Tr("Incomplete package"),
+                   Tr("The package is incomplete: it has ") + FormatSize(result.bytes_present) + Tr(" of ") +
+                       FormatSize(result.bytes_expected) + Tr(". Copy the whole package again, then retry.")};
     }
     if (result.status == InstallStatus::kUnsupportedBuild && result.diagnosed.edition) {
         message.title = Tr("Known edition, not supported yet: ") + std::string(result.diagnosed.edition->label);
