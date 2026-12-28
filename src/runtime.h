@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "file_overlay.h"
+#include "runtime_redzone.h"
 #ifdef _WIN32
 #include "compat_win.h"
 /* No signals on Windows: the exception handler resumes the thread in tsr_longjmp
@@ -122,12 +123,4 @@ void runtime_thread_wait_end(void);
 /* What a live thread is blocked in, or NULL when running. */
 const char *runtime_thread_wait_state(void *handle, uint64_t *waited_us);
 uint64_t runtime_memory_flexible_available(void);
-/* Windows: in guest functions that keep data below rsp (the System V red zone), accesses that can
- * fault run with rsp 128 lower, so the exception frame of a GPU page-tracking fault cannot overwrite
- * that data (runtime_redzone.c). segments: {address, size, flags} triples, flag 1 = executable. */
-uint64_t runtime_redzone_install(unsigned char *image, uint64_t size, const uint64_t *segments, uint64_t count);
-/* After a handled GPU page-tracking fault, before the thread resumes. */
-void runtime_redzone_after_fault(void *context);
-/* 1 when rip is in a red-zone stub; *site (may be null) gets the guest offset it replaces. */
-int runtime_redzone_site(uintptr_t rip, uint64_t *site);
 #endif

@@ -867,3 +867,9 @@ LzcntCompatStatus lzcnt_compat_install(uint8_t *image, uint64_t size, uint64_t e
     if (build) *build = known;
     return lzcnt_compat_apply(image, size, known->offsets, known->shapes, known->count, stubs, stubs_size);
 }
+
+size_t lzcnt_compat_returns(const LzcntBuild *build, RedzonePatch *patches, size_t most) {
+    for (size_t i = 0; i < build->count && i < most; ++i)
+        patches[i] = (RedzonePatch){build->offsets[i], build->shapes[i].length};
+    return build->count;
+}

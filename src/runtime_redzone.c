@@ -13,14 +13,18 @@
  * (lea leaves the flags alone), so an exception frame lands below the function's red zone. A site
  * needs 5 bytes for its jmp; instructions moved along never cross a branch target. Functions that a
  * patch changed (a branch out of the image or into the middle of another function) are left alone,
- * as are functions with an indirect jump (a jump table: its targets are unknown, and its entries may
- * sit in the code).
+ * as are the accesses of functions with an indirect jump (a jump table: its targets are unknown). There an
+ * emulated instruction as long as the jmp still moves, alone: a target can only be its start.
+ *
+ * MOVBE and BMI1 raise an exception of their own on a processor without them (isa_fault.c), whose frame lands the
+ * same way: there they are moved like the accesses, whether or not they touch memory.
  *
  * TSR_RED_ZONE=0: off. TSR_RED_ZONE=list: each rewritten function is printed.
  * TSR_RED_ZONE_SCRIBBLE=1 (test): after each GPU page-tracking fault the guest survives, the 128
  * bytes below the faulting rsp are filled with 0xcc, as a Windows build that leaves no slack there
  * does. A fault at an access of a red-zone function that could not be moved is reported once. */
 #include "runtime.h"
+#include "isa_emulate.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,7 +38,7 @@
 typedef struct { uint64_t begin, end; uint8_t red, hooked, bad, indirect; } RzFunction;
 /* One decoded instruction of a function being rewritten. branch: a direct jcc (1) or jmp (2)
  * that a stub can repeat with a 32-bit displacement (cc: its condition), to image offset `to`. */
-typedef struct { uint64_t at, to; uint8_t length, fault, move, target, moved, branch, cc; } RzOp;
+typedef struct { uint64_t at, to; uint8_t length, fault, emulated, move, target, moved, branch, cc; } RzOp;
 
 static unsigned char *rz_image;
 static uint64_t rz_size, rz_code_end;
@@ -52,14 +56,20 @@ static uint32_t *rz_skipped;
 static volatile LONG *rz_warned;
 static size_t rz_skipped_count, rz_skipped_cap;
 static int rz_scribble, rz_ready, rz_protecting;
-/* Each stub's start and the site it replaces (sorted by stub); test mode diagnostics: the red-zone
- * functions (sorted ranges), first-fault flags, fault counts. */
+static const RedzonePatch *rz_patches; /* only during the installation */
+static size_t rz_patch_count;
+static unsigned rz_emulated; /* ISA_EMULATE_* the processor lacks */
+/* Each stub, the site it replaces and its instructions in rz_moves (sorted by stub); test mode diagnostics: the
+ * red-zone functions (sorted ranges), first-fault flags, fault counts. */
 typedef struct { uint32_t begin, end; } RzRange;
 static RzRange *rz_red;
 static size_t rz_red_count;
-typedef struct { uintptr_t stub; uint32_t site; } RzStub;
+typedef struct { uintptr_t stub; uint32_t site, first_move; uint16_t length, moves; } RzStub;
 static RzStub *rz_stubs;
 static size_t rz_stub_count, rz_stub_cap;
+typedef struct { uint16_t into_stub, from_site; uint8_t length, lowered; } RzMove;
+static RzMove *rz_moves;
+static size_t rz_move_count, rz_move_cap;
 static volatile LONG *rz_red_seen, *rz_stub_seen;
 static volatile LONG rz_scribbles, rz_in_red, rz_in_stub, rz_prints;
 static volatile LONG64 rz_last_report;
@@ -142,6 +152,11 @@ static int branch_target(const ZydisDecodedInstruction *in, const ZydisDecodedOp
     }
     return 0;
 }
+static const RedzonePatch *returning_patch(uint64_t at) {
+    for (size_t i = 0; i < rz_patch_count; ++i)
+        if (rz_patches[i].offset == at) return &rz_patches[i];
+    return NULL;
+}
 /* Pass 1: branch targets (all functions), whether the function keeps data below rsp, whether a
  * patch changed it, and whether it has an indirect jump. */
 static void scan_function(RzFunction *f) {
@@ -151,7 +166,9 @@ static void scan_function(RzFunction *f) {
         if (!decode(at, f->end, &in, ops)) { f->bad = 1; return; }
         uint64_t target;
         if (branch_target(&in, ops, at, &target)) {
-            if (target == UINT64_MAX) f->hooked = 1;
+            const RedzonePatch *patch = target == UINT64_MAX ? returning_patch(at) : NULL;
+            if (patch) bit_set(rz_targets, at + patch->length);
+            else if (target == UINT64_MAX) f->hooked = 1;
             else {
                 bit_set(rz_targets, target);
                 /* Code only enters another function at its start; anything else is a patch. */
@@ -173,12 +190,18 @@ static int prefetch(ZydisMnemonic m) {
     return m == ZYDIS_MNEMONIC_PREFETCHNTA || m == ZYDIS_MNEMONIC_PREFETCHT0 || m == ZYDIS_MNEMONIC_PREFETCHT1 ||
            m == ZYDIS_MNEMONIC_PREFETCHT2 || m == ZYDIS_MNEMONIC_PREFETCHW || m == ZYDIS_MNEMONIC_PREFETCH;
 }
-/* fault: the instruction reads or writes memory that can be a GPU-tracked page.
+static int emulated_isa(ZydisMnemonic m) {
+    if (m == ZYDIS_MNEMONIC_MOVBE) return (rz_emulated & ISA_EMULATE_MOVBE) != 0;
+    return (rz_emulated & ISA_EMULATE_BMI1) &&
+           (m == ZYDIS_MNEMONIC_ANDN || m == ZYDIS_MNEMONIC_BEXTR || m == ZYDIS_MNEMONIC_BLSI ||
+            m == ZYDIS_MNEMONIC_BLSMSK || m == ZYDIS_MNEMONIC_BLSR);
+}
+/* fault: the instruction reads or writes memory that can be a GPU-tracked page, or is emulated.
  * move: it can run from a stub (no control flow, rsp only as a memory base with a SIB byte,
  * rip-relative only with a 32-bit displacement, no EVEX compressed displacement). */
 static void classify(const ZydisDecodedInstruction *in, const ZydisDecodedOperand *ops, RzOp *op) {
     int move = !control_flow(in) && !(in->attributes & (ZYDIS_ATTRIB_HAS_EVEX | ZYDIS_ATTRIB_HAS_MVEX));
-    int fault = 0, rsp = 0, rip = 0;
+    int fault = emulated_isa(in->mnemonic), rsp = 0, rip = 0;
     for (unsigned k = 0; k < in->operand_count; ++k) {
         const ZydisDecodedOperand *o = &ops[k];
         if (o->type == ZYDIS_OPERAND_TYPE_REGISTER && stack_register(o->reg.value)) move = 0;
@@ -201,6 +224,7 @@ static void classify(const ZydisDecodedInstruction *in, const ZydisDecodedOperan
     if (rsp && rip) move = 0;
     op->fault = (uint8_t)fault;
     op->move = (uint8_t)move;
+    op->emulated = (uint8_t)emulated_isa(in->mnemonic);
 }
 /* Copies the instruction at image offset `at` to `out` (its address), fixing an rsp-based
  * displacement (+128: rsp is 128 lower in the stub) or a rip-relative one. Returns the new length,
@@ -249,6 +273,16 @@ static int jump_fits(const unsigned char *from_end, const unsigned char *to) {
     const int64_t delta = (int64_t)(uintptr_t)to - (int64_t)(uintptr_t)from_end;
     return delta >= INT32_MIN && delta <= INT32_MAX;
 }
+static int make_room(void **items, size_t *cap, size_t needed, size_t item) {
+    if (needed <= *cap) return 1;
+    size_t grown = *cap ? *cap : 4096;
+    while (grown < needed) grown *= 2;
+    void *moved = realloc(*items, grown * item);
+    if (!moved) return 0;
+    *items = moved;
+    *cap = grown;
+    return 1;
+}
 /* Moves ops[k..j) into a stub and writes the jump to it. 0 if the stub cannot be built. Moved
  * branches run with rsp as it was (their targets see the normal stack), the other instructions
  * between lea rsp,[rsp-128] and lea rsp,[rsp+128]; a stub that does not end in a jmp goes back
@@ -260,9 +294,13 @@ static int emit_group(const RzFunction *f, RzOp *ops, size_t k, size_t j) {
     size_t worst = 5;
     for (size_t m = k; m < j; ++m) worst += ops[m].length + 4u + sizeof(down) + sizeof(up) + 6u;
     if (worst > RZ_CHUNK) return 0;
+    /* A stub the fault handler could not find must not be reached. */
+    if (!make_room((void **)&rz_stubs, &rz_stub_cap, rz_stub_count + 1, sizeof(*rz_stubs)) ||
+        !make_room((void **)&rz_moves, &rz_move_cap, rz_move_count + (j - k), sizeof(*rz_moves))) return 0;
     if (!rz_chunks || rz_chunk_used + worst > RZ_CHUNK) {
         unsigned char *chunk = rz_no_space || rz_chunks == RZ_MAX_CHUNKS ? NULL : allocate_near(RZ_CHUNK);
         if (!chunk) { rz_no_space = 1; return 0; }
+        memset(chunk, 0xcc, RZ_CHUNK);
         rz_chunk[rz_chunks++] = chunk;
         rz_chunk_used = 0;
     }
@@ -270,7 +308,9 @@ static int emit_group(const RzFunction *f, RzOp *ops, size_t k, size_t j) {
     unsigned char *stub = base + rz_chunk_used, *p = stub;
     if (!jump_fits(rz_image + site + 5, stub)) return 0;
     int low = 0;
+    RzMove *const moves = rz_moves + rz_move_count;
     for (size_t m = k; m < j; ++m) {
+        moves[m - k] = (RzMove){(uint16_t)(p - stub), (uint16_t)(ops[m].at - site), 0, 0};
         if (ops[m].branch) {
             if (low) { memcpy(p, up, sizeof(up)); p += sizeof(up); low = 0; }
             const unsigned size = ops[m].branch == 1 ? 6u : 5u;
@@ -280,11 +320,13 @@ static int emit_group(const RzFunction *f, RzOp *ops, size_t k, size_t j) {
             else *p++ = 0xe9;                                                                  /* jmp rel32 */
             memcpy(p, &rel, 4);
             p += 4;
+            moves[m - k].length = (uint8_t)size;
             continue;
         }
         if (!low) { memcpy(p, down, sizeof(down)); p += sizeof(down); low = 1; }
         const unsigned n = relocate(ops[m].at, f->end, p);
         if (!n) return 0;
+        moves[m - k] = (RzMove){(uint16_t)(p - stub), (uint16_t)(ops[m].at - site), (uint8_t)n, 1};
         p += n;
     }
     if (low) { memcpy(p, up, sizeof(up)); p += sizeof(up); }
@@ -299,12 +341,8 @@ static int emit_group(const RzFunction *f, RzOp *ops, size_t k, size_t j) {
     /* The rest of the replaced bytes: int3 (nothing branches there; anything that did would stop
      * with a report instead of skipping the moved instructions). */
     memset(rz_image + site + 5, 0xcc, (size_t)(resume - site - 5));
-    if (rz_stub_count == rz_stub_cap) {
-        const size_t cap = rz_stub_cap ? rz_stub_cap * 2 : 4096;
-        RzStub *grown = realloc(rz_stubs, cap * sizeof(*grown));
-        if (grown) { rz_stubs = grown; rz_stub_cap = cap; }
-    }
-    if (rz_stub_count < rz_stub_cap) rz_stubs[rz_stub_count++] = (RzStub){(uintptr_t)stub, (uint32_t)site};
+    rz_stubs[rz_stub_count++] = (RzStub){(uintptr_t)stub, (uint32_t)site, (uint32_t)rz_move_count, (uint16_t)(p - stub), (uint16_t)(j - k)};
+    rz_move_count += j - k;
     const size_t used = (size_t)(p - base + 15) & ~(size_t)15;
     rz_stub_bytes += used - rz_chunk_used;
     rz_chunk_used = used;
@@ -323,7 +361,7 @@ static void note_skipped(uint64_t at) {
 }
 /* Pass 2 for one red-zone function: groups of instructions around each faulting access, each at
  * least 5 bytes, no branch target inside (its first instruction may be one), moved to stubs. */
-static void protect_function(const RzFunction *f, int list, uint64_t *moved, uint64_t *skipped, uint64_t *groups) {
+static void protect_function(const RzFunction *f, int list, uint64_t *moved, uint64_t *skipped, uint64_t *groups, uint64_t emulated[2]) {
     size_t cap = (size_t)(f->end - f->begin), n = 0;
     RzOp *ops = calloc(cap ? cap : 1, sizeof(*ops));
     if (!ops) return;
@@ -352,6 +390,9 @@ static void protect_function(const RzFunction *f, int list, uint64_t *moved, uin
     }
     uint64_t here_moved = 0, here_skipped = 0, here_groups = 0;
     size_t next_free = 0; /* instructions before it are already in a stub */
+    if (f->indirect && !f->hooked)
+        for (size_t i = 0; i < n; ++i)
+            if (ops[i].emulated && ops[i].move && ops[i].length >= 5 && emit_group(f, ops, i, i + 1)) ++here_groups;
     if (!f->hooked && !f->indirect)
         for (size_t i = 0; i < n; ++i) {
             if (i < next_free || !ops[i].fault || !ops[i].move) continue;
@@ -378,6 +419,7 @@ static void protect_function(const RzFunction *f, int list, uint64_t *moved, uin
         }
     for (size_t i = 0; i < n; ++i) {
         if (!ops[i].fault) continue;
+        if (ops[i].emulated) ++emulated[ops[i].moved];
         if (ops[i].moved) { ++here_moved; continue; }
         ++here_skipped;
         note_skipped(ops[i].at);
@@ -385,7 +427,7 @@ static void protect_function(const RzFunction *f, int list, uint64_t *moved, uin
     }
     if (list)
         printf("Red zone: function %#" PRIx64 " (+%#" PRIx64 ")%s: %" PRIu64 " accesses moved in %" PRIu64 " stubs, %" PRIu64 " left\n",
-               f->begin, f->end - f->begin, f->hooked ? " patched, left as it is" : f->indirect ? " indirect jump, left as it is" : "",
+               f->begin, f->end - f->begin, f->hooked ? " patched, left as it is" : f->indirect ? " indirect jump, accesses left as they are" : "",
                here_moved, here_groups, here_skipped);
     *moved += here_moved;
     *skipped += here_skipped;
@@ -426,7 +468,24 @@ static int compare_u32(const void *a, const void *b) {
     return x < y ? -1 : x > y;
 }
 
-uint64_t runtime_redzone_install(unsigned char *image, uint64_t size, const uint64_t *segs, uint64_t nseg) {
+/* What an earlier installation left: its image is gone. */
+static void forget_installation(void) {
+    for (size_t i = 0; i < rz_chunks; ++i) VirtualFree(rz_chunk[i], 0, MEM_RELEASE);
+    free(rz_stubs); free(rz_moves); free(rz_skipped); free(rz_red);
+    free((void *)rz_warned); free((void *)rz_red_seen); free((void *)rz_stub_seen);
+    rz_stubs = NULL; rz_moves = NULL; rz_skipped = NULL; rz_red = NULL;
+    rz_warned = rz_red_seen = rz_stub_seen = NULL;
+    rz_chunks = rz_chunk_used = rz_stub_bytes = rz_stub_count = rz_stub_cap = rz_move_count = rz_move_cap = 0;
+    rz_skipped_count = rz_skipped_cap = rz_red_count = 0;
+    rz_no_space = 0;
+}
+
+uint64_t runtime_redzone_install(unsigned char *image, uint64_t size, const uint64_t *segs, uint64_t nseg, unsigned emulated,
+                                 const RedzonePatch *patches, size_t patch_count) {
+    forget_installation();
+    rz_emulated = emulated;
+    rz_patches = patches;
+    rz_patch_count = patch_count;
     const char *env = getenv("TSR_RED_ZONE");
     const char *scribble = getenv("TSR_RED_ZONE_SCRIBBLE");
     rz_image = image;
@@ -506,7 +565,7 @@ uint64_t runtime_redzone_install(unsigned char *image, uint64_t size, const uint
         free(functions);
         return 0;
     }
-    uint64_t moved = 0, skipped = 0, groups = 0, protected_functions = 0;
+    uint64_t moved = 0, skipped = 0, groups = 0, protected_functions = 0, emulations[2] = {0, 0};
     for (size_t i = 0; i < count; ++i) {
         const RzFunction *f = &functions[i];
         if (!f->red) continue;
@@ -515,7 +574,7 @@ uint64_t runtime_redzone_install(unsigned char *image, uint64_t size, const uint
             continue;
         }
         const uint64_t before = groups;
-        protect_function(f, list, &moved, &skipped, &groups);
+        protect_function(f, list, &moved, &skipped, &groups, emulations);
         if (groups != before) ++protected_functions;
     }
     for (size_t i = 0; i < rz_chunks; ++i) {
@@ -541,19 +600,42 @@ uint64_t runtime_redzone_install(unsigned char *image, uint64_t size, const uint
            " accesses moved in %" PRIu64 " stubs (%zu KiB in %zu blocks), %" PRIu64 " left in place; %.0f ms\n",
            tables, count, red, protected_functions, hooked, indirect, bad, moved, groups, rz_stub_bytes / 1024, rz_chunks, skipped,
            (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)hz.QuadPart);
+    rz_patches = NULL;
+    rz_patch_count = 0;
+    if (emulated)
+        printf("Red zone: %" PRIu64 " of the moved instructions are emulated on this processor, %" PRIu64 " emulated ones left in place\n",
+               emulations[1], emulations[0]);
     return moved;
 }
 
-/* The stub holding rip: 1 and the guest offset of the access it replaces in *site. */
-int runtime_redzone_site(uintptr_t rip, uint64_t *site) {
-    if (!rz_stub_count || !in_stubs(rip)) return 0;
+/* The stub holding rip, whose padding belongs to none; NULL outside them. */
+static const RzStub *stub_at(uintptr_t rip) {
+    if (!rz_stub_count || !in_stubs(rip)) return NULL;
     size_t lo = 0, hi = rz_stub_count;
     while (lo < hi) {
         const size_t mid = lo + (hi - lo) / 2;
         if (rz_stubs[mid].stub <= rip) lo = mid + 1; else hi = mid;
     }
-    if (!lo) return 0;
-    if (site) *site = rz_stubs[lo - 1].site;
+    return lo && rip - rz_stubs[lo - 1].stub < rz_stubs[lo - 1].length ? &rz_stubs[lo - 1] : NULL;
+}
+
+int runtime_redzone_site(uintptr_t rip, uint64_t *site) {
+    const RzStub *stub = stub_at(rip);
+    if (stub && site) *site = stub->site;
+    return stub != NULL;
+}
+
+int runtime_redzone_locate(uintptr_t rip, RedzonePlace *place) {
+    const RzStub *stub = stub_at(rip);
+    if (!stub) return 0;
+    *place = (RedzonePlace){stub->site, stub->site, (uint32_t)(rip - stub->stub), 0, 0};
+    for (unsigned i = 0; i < stub->moves; ++i) {
+        const RzMove *move = &rz_moves[stub->first_move + i];
+        if (move->into_stub != place->into_stub) continue;
+        place->instruction = stub->site + (uint64_t)move->from_site;
+        place->length = move->length;
+        place->lowered = move->lowered;
+    }
     return 1;
 }
 
@@ -587,14 +669,10 @@ void runtime_redzone_after_fault(void *context) {
         char line[192] = "";
         if (stub) {
             InterlockedIncrement(&rz_in_stub);
-            size_t lo = 0, hi = rz_stub_count;
-            while (lo < hi) {
-                const size_t mid = lo + (hi - lo) / 2;
-                if (rz_stubs[mid].stub <= rip) lo = mid + 1; else hi = mid;
-            }
-            if (lo && rz_stub_seen && !InterlockedExchange(&rz_stub_seen[lo - 1], 1) && InterlockedIncrement(&rz_prints) <= 100)
+            const RzStub *held = stub_at(rip);
+            if (held && rz_stub_seen && !InterlockedExchange(&rz_stub_seen[held - rz_stubs], 1) && InterlockedIncrement(&rz_prints) <= 100)
                 snprintf(line, sizeof(line), "Red zone test: fault in the stub for guest offset %#x (access moved, red zone kept)\n",
-                         (unsigned)rz_stubs[lo - 1].site);
+                         (unsigned)held->site);
         } else if (rz_red_count) {
             const uint32_t at = (uint32_t)(rip - (uintptr_t)rz_image);
             size_t lo = 0, hi = rz_red_count;
@@ -620,10 +698,12 @@ void runtime_redzone_after_fault(void *context) {
 }
 #else
 /* Linux signal frames skip the 128-byte red zone: nothing to do. */
-uint64_t runtime_redzone_install(unsigned char *image, uint64_t size, const uint64_t *segments, uint64_t count) {
-    (void)image; (void)size; (void)segments; (void)count;
+uint64_t runtime_redzone_install(unsigned char *image, uint64_t size, const uint64_t *segments, uint64_t count, unsigned emulated,
+                                 const RedzonePatch *patches, size_t patch_count) {
+    (void)image; (void)size; (void)segments; (void)count; (void)emulated; (void)patches; (void)patch_count;
     return 0;
 }
 void runtime_redzone_after_fault(void *context) { (void)context; }
 int runtime_redzone_site(uintptr_t rip, uint64_t *site) { (void)rip; (void)site; return 0; }
+int runtime_redzone_locate(uintptr_t rip, RedzonePlace *place) { (void)rip; (void)place; return 0; }
 #endif

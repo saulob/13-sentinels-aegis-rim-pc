@@ -167,5 +167,6 @@ Every Dragon's Crown game-specific patch, hook, offset and fingerprint (resoluti
 offers, gallery, menu buttons, NPC voices, exit-game row, title layout, LZCNT rewrite sites), the DC water and ultrawide
 renderer workarounds, the controller prompt and translation patches, online play, cheats and Discord presence. The
 self-updater is carried over for this repository's releases (docs\RELEASE_SECURITY.md). The LZCNT rewrite itself is carried over with sites of its own for every supported executable, used on a
-processor without LZCNT (Intel Sandy Bridge, Ivy Bridge); `TSR_EMULATE_LZCNT=1` forces it on one that has LZCNT. True Ultrawide
+processor without LZCNT (Intel Sandy Bridge, Ivy Bridge); `TSR_EMULATE_LZCNT=1` forces it on one that has LZCNT. MOVBE and BMI1
+are emulated when such a processor refuses them (src/isa_fault.c), also where the red-zone protection has moved them. True Ultrawide
 (docs\ULTRAWIDE.md) was written for this game's own code; none of Dragon's Crown's ultrawide sites is in it.

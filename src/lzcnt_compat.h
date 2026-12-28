@@ -10,6 +10,7 @@
 #include "code_survey.h"
 #include "guest_hook.h"
 #include "isa_emulate.h"
+#include "runtime_redzone.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -85,6 +86,9 @@ LzcntCompatStatus lzcnt_compat_apply(uint8_t *image, uint64_t size, const uint32
 /* The same for the build whose size and entry the image has; `build` gets it. */
 LzcntCompatStatus lzcnt_compat_install(uint8_t *image, uint64_t size, uint64_t entry, uint8_t *stubs, size_t stubs_size,
                                        const LzcntBuild **build);
+
+/* The build's sites as jumps that come back, for runtime_redzone_install: how many, `patches` gets the first `most`. */
+size_t lzcnt_compat_returns(const LzcntBuild *build, RedzonePatch *patches, size_t most);
 
 #ifdef __cplusplus
 }

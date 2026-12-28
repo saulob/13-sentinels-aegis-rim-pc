@@ -18,6 +18,7 @@
 #include "tsr_resolution.h"
 #include "runtime_log.h"
 #include "isa_emulate.h"
+#include "isa_fault.h"
 #include "lzcnt_compat.h"
 #include "exit_game.h"
 #include "skip_intro.h"
@@ -58,6 +59,7 @@ static LinkedModule modules[16];
 static uint64_t module_count;
 static int entered_game;
 static int gpu_enabled;
+static char crash_build[96]="not a supported build";
 
 static void fail(const char *message) { fprintf(stderr, "ERROR: %s\n", message); exit(1); }
 /* For failures after the GPU threads started: exit() would run destructors under them. */
@@ -120,18 +122,46 @@ __asm__(".text\n.globl enter_on_stack\nenter_on_stack:\n"
         " mov %rbp,%rsp\n pop %rbp\n ret\n");
 #endif
 static ABI void guest_exit(void) { puts("Runtime: process finalizer callback reached"); }
+static const char *avx_state_text(void) {
+    switch (isa_host_avx_state()) {
+    case ISA_AVX_READY: return "enabled by the system";
+    case ISA_AVX_OFF_IN_SYSTEM: return "in the processor but not enabled by the system";
+    default: return "not in the processor";
+    }
+}
 static void log_cpu(void) {
     char name[64], sets[96];
     const IsaHostFeatures host=isa_host_features();
     isa_host_name(name,sizeof(name));
     printf("CPU: %s\n",name);
+    isa_present_sets(host,sets,sizeof(sets));
+    printf("CPU: has %s; AVX %s\n",*sets ? sets : "none of the game's extensions",avx_state_text());
     if (isa_missing_sets(host,1,sets,sizeof(sets))) printf("CPU: emulating %s\n",sets);
     if (isa_missing_sets(host,0,sets,sizeof(sets))) printf("CPU: missing %s, which cannot be emulated\n",sets);
+}
+/* The crash report's lines about an illegal instruction, whose readable bytes are at code. */
+static void illegal_instruction_text(char *out, size_t size, uint64_t rip, const uint8_t *code, size_t readable) {
+    char text[320], name[64], sets[96], counts[192];
+    IsaFault fault={ISA_FAULT_UNKNOWN,{0},0,0};
+    if (!isa_fault_place((uintptr_t)rip,&fault.place)) fault.result=ISA_FAULT_FOREIGN;
+    else if (!fault.place.available) fault.result=ISA_FAULT_NO_INSTRUCTION;
+    else fault.set=isa_emulated_set(code,fault.place.available<readable ? fault.place.available : readable);
+    isa_fault_describe(text,sizeof(text),&fault,code,readable);
+    isa_host_name(name,sizeof(name));
+    isa_present_sets(isa_host_features(),sets,sizeof(sets));
+    isa_fault_describe_counts(counts,sizeof(counts));
+    snprintf(out,size,"Crash: illegal instruction %s\nCrash: CPU %s, has %s, AVX %s\nCrash: %s before it\n",text,name,
+             *sets ? sets : "none of the game's extensions",avx_state_text(),counts);
 }
 /* A TsrGraphicsCheck for the processor, which runs the game's PS4 (Jaguar) code directly. */
 static int cpu_usable(char *cause, size_t cause_size, char *advice, size_t advice_size) {
     char missing[96];
     if (!isa_missing_sets(isa_host_features(),0,missing,sizeof(missing))) return 1;
+    if (isa_host_avx_state()==ISA_AVX_OFF_IN_SYSTEM) {
+        snprintf(cause,cause_size,"The system does not enable AVX, which this processor has and the game's PS4 code needs.");
+        snprintf(advice,advice_size,"Turn AVX on in the system or in the settings of the virtual machine.");
+        return 0;
+    }
     snprintf(cause,cause_size,"This processor lacks %s, which the game's PS4 code needs.",missing);
     snprintf(advice,advice_size,"The game needs an Intel Core 2nd generation (Sandy Bridge), AMD FX or newer processor.");
     return 0;
@@ -178,17 +208,34 @@ static LONG fatal_exception(EXCEPTION_POINTERS *info) {
                 (void *)record->ExceptionInformation[1],where,GetCurrentThreadId());
     else
         fprintf(stderr,"Fault: exception 0x%08lx at %s (thread %lu)\n",record->ExceptionCode,where,GetCurrentThreadId());
-    module_diagnostics_report_crash((uintptr_t)c->Rip,
-        record->ExceptionCode==EXCEPTION_ACCESS_VIOLATION && record->NumberParameters>=2 ? (uintptr_t)record->ExceptionInformation[1] : (uintptr_t)c->Rip,
+    /* A moved instruction is reported where the game has it, with the stack the game's function sees. */
+    CONTEXT game=*c;
+    GuestPlace place;
+    if (isa_fault_place((uintptr_t)c->Rip,&place) && place.kind==GUEST_PLACE_MOVED) {
+        fprintf(stderr,"Crash: RIP %p is +%u in the stub of guest offset 0x%" PRIx64 "\n",(void *)c->Rip,(unsigned)place.into_stub,place.offset);
+        game.Rip=(DWORD64)(uintptr_t)image+place.offset;
+        if (place.lowered) game.Rsp+=128;
+    }
+    module_diagnostics_report_crash((uintptr_t)game.Rip,
+        record->ExceptionCode==EXCEPTION_ACCESS_VIOLATION && record->NumberParameters>=2 ? (uintptr_t)record->ExceptionInformation[1] : (uintptr_t)game.Rip,
         (uintptr_t)image,0x20000000);
-    module_diagnostics_report_backtrace(c,(uintptr_t)image,0x20000000);
+    fprintf(stderr,"Crash: game build %s\n",crash_build);
+    if (record->ExceptionCode==EXCEPTION_ILLEGAL_INSTRUCTION) {
+        unsigned char code[15];
+        char text[1024];
+        SIZE_T readable=0;
+        if (!ReadProcessMemory(GetCurrentProcess(),(void *)c->Rip,code,sizeof(code),&readable)) readable=0;
+        illegal_instruction_text(text,sizeof(text),c->Rip,code,readable);
+        fputs(text,stderr);
+    }
+    module_diagnostics_report_backtrace(&game,(uintptr_t)image,0x20000000);
     fprintf(stderr,"  rax=%016llx rbx=%016llx rcx=%016llx rdx=%016llx\n  rsi=%016llx rdi=%016llx rbp=%016llx rsp=%016llx\n",
             c->Rax,c->Rbx,c->Rcx,c->Rdx,c->Rsi,c->Rdi,c->Rbp,c->Rsp);
     if (gpu_enabled) tsrgpu_dump_guest_writes(info);
     /* Top stack words: after a call through a null pointer [rsp] is the caller's return address. */
     uintptr_t words[8];
     SIZE_T read=0;
-    if (ReadProcessMemory(GetCurrentProcess(),(void *)c->Rsp,words,sizeof(words),&read) && read==sizeof(words))
+    if (ReadProcessMemory(GetCurrentProcess(),(void *)game.Rsp,words,sizeof(words),&read) && read==sizeof(words))
         for (int i=0;i<8;++i) {
             if (annotate_address(where,sizeof(where),words[i])) fprintf(stderr,"  [rsp+%02x] %016llx %s\n",i*8,(unsigned long long)words[i],where);
             else fprintf(stderr,"  [rsp+%02x] %016llx\n",i*8,(unsigned long long)words[i]);
@@ -210,7 +257,7 @@ static LONG fatal_exception(EXCEPTION_POINTERS *info) {
 }
 static FaultAddress classify_fault_address(uintptr_t address, HMODULE self) {
     HMODULE module=NULL;
-    if (image && address-(uintptr_t)image<0x20000000) return FAULT_ADDRESS_GUEST;
+    if ((image && address-(uintptr_t)image<0x20000000) || runtime_redzone_site(address,NULL)) return FAULT_ADDRESS_GUEST;
     if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,(LPCSTR)address,&module) || !module)
         return FAULT_ADDRESS_UNLISTED;
     return module==self ? FAULT_ADDRESS_SELF : FAULT_ADDRESS_OTHER_MODULE;
@@ -243,17 +290,11 @@ static LONG CALLBACK vectored_fault(EXCEPTION_POINTERS *info) {
             return EXCEPTION_CONTINUE_EXECUTION;
         }
     }
-    if (code==EXCEPTION_ILLEGAL_INSTRUCTION && image && (uintptr_t)info->ContextRecord->Rip-(uintptr_t)image<0x20000000) {
+    if (code==EXCEPTION_ILLEGAL_INSTRUCTION) {
         /* Jaguar's MOVBE and BMI1 trap on hosts without them; LZCNT does not, so it is rewritten at load. */
         CONTEXT *c=info->ContextRecord;
-        _Static_assert(offsetof(CONTEXT,R15)-offsetof(CONTEXT,Rax)==15*sizeof(DWORD64),"CONTEXT register order");
-        uint64_t flags=c->EFlags;
-        size_t length=isa_emulate((const uint8_t *)(uintptr_t)c->Rip,c->Rip,&c->Rax,&flags);
-        if (length) {
-            c->EFlags=(DWORD)flags;
-            c->Rip+=length;
-            return EXCEPTION_CONTINUE_EXECUTION;
-        }
+        IsaFault refused;
+        if (isa_fault_resume(c,(const uint8_t *)(uintptr_t)c->Rip,&refused)) return EXCEPTION_CONTINUE_EXECUTION;
     }
     if (code==EXCEPTION_ACCESS_VIOLATION || code==EXCEPTION_ILLEGAL_INSTRUCTION || code==EXCEPTION_PRIV_INSTRUCTION ||
         code==EXCEPTION_STACK_OVERFLOW || code==EXCEPTION_INT_DIVIDE_BY_ZERO || code==EXCEPTION_DATATYPE_MISALIGNMENT) {
@@ -300,19 +341,9 @@ static void fault(int sig, siginfo_t *info, void *context) {
         siglongjmp(*recover, 1);
     }
     if (sig == SIGILL) {
-        static const int order[16] = {REG_RAX, REG_RCX, REG_RDX, REG_RBX, REG_RSP, REG_RBP, REG_RSI, REG_RDI,
-                                      REG_R8, REG_R9, REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15};
-        ucontext_t *state = context;
-        uint64_t gpr[16];
-        for (int i = 0; i < 16; ++i) gpr[i] = (uint64_t)state->uc_mcontext.gregs[order[i]];
-        uint64_t at = (uint64_t)state->uc_mcontext.gregs[REG_RIP], flags = (uint64_t)state->uc_mcontext.gregs[REG_EFL];
-        size_t length = at - (uintptr_t)image < 0x20000000 ? isa_emulate((const uint8_t *)(uintptr_t)at, at, gpr, &flags) : 0;
-        if (length) {
-            for (int i = 0; i < 16; ++i) state->uc_mcontext.gregs[order[i]] = (greg_t)gpr[i];
-            state->uc_mcontext.gregs[REG_EFL] = (greg_t)flags;
-            state->uc_mcontext.gregs[REG_RIP] = (greg_t)(at + length);
-            return;
-        }
+        IsaFault refused;
+        const uint8_t *code = (const uint8_t *)(uintptr_t)((ucontext_t *)context)->uc_mcontext.gregs[REG_RIP];
+        if (isa_fault_resume(context, code, &refused)) return;
     }
     runtime_log_mark_crash();
     /* The process is terminating: dladdr/snprintf are acceptable here. */
@@ -331,6 +362,16 @@ static void fault(int sig, siginfo_t *info, void *context) {
     else
         snprintf(line, sizeof(line), "Fault (signal %d) at RIP %p, address %p\n", sig, (void *)rip, info->si_addr);
     { ssize_t written_=write(2, line, strlen(line)); (void)written_; }
+    snprintf(line, sizeof(line), "Crash: game build %s\n", crash_build);
+    { ssize_t written_=write(2, line, strlen(line)); (void)written_; }
+    if (sig == SIGILL) {
+        unsigned char code[15];
+        char text[1024];
+        struct iovec local={code,sizeof(code)}, remote={(void *)rip,sizeof(code)};
+        const ssize_t readable=process_vm_readv(getpid(),&local,1,&remote,1,0);
+        illegal_instruction_text(text, sizeof(text), rip, code, readable>0 ? (size_t)readable : 0);
+        { ssize_t written_=write(2, text, strlen(text)); (void)written_; }
+    }
     if (gpu_enabled) tsrgpu_dump_guest_writes(context);
     /* Host call chain (frames with unwind info; guest frames end it). */
     void *frames[32];
@@ -624,6 +665,7 @@ int main(int argc, char **argv) {
                  *game_build.edition ? "-" : "",game_build.edition);
         snprintf(code_key,sizeof(code_key),"%s",game_build.code_key && *game_build.code_key ? game_build.code_key : build_key);
         printf("TSR: region %s, %s, executable code of %s\n",game_build.region,build_key,code_key);
+        snprintf(crash_build,sizeof(crash_build),"%s",game_build.label);
     }
     const char *pinned_build=getenv("TSR_GAME_BUILD");
     if (pinned_build && *pinned_build) {
@@ -898,6 +940,8 @@ int main(int argc, char **argv) {
     printf("Render resolution: requested %s (%dx%d), effective %s, main render target %dx%d%s\n",
            requested_resolution->key,requested_resolution->width,requested_resolution->height,render_resolution->key,
            render_resolution->width,render_resolution->height,render_resolution->pro_memory ? ", PS4 Pro path" : "");
+    RedzonePatch lzcnt_patches[LZCNT_SITE_MAX];
+    size_t lzcnt_patch_count=0;
     if (lzcnt_rewrite) {
         const LzcntBuild *rewritten=NULL;
         const LzcntCompatStatus status=lzcnt_compat_install(image,size,entry,
@@ -909,6 +953,7 @@ int main(int argc, char **argv) {
             fail_running(message);
         }
         printf("LZCNT: rewritten at %zu sites (executable code of %s)\n",rewritten->count,rewritten->build);
+        lzcnt_patch_count=lzcnt_compat_returns(rewritten,lzcnt_patches,LZCNT_SITE_MAX);
     }
     if (skip_intro_wanted)
         skip_intro_install(image,size,entry,verified_build,hook_stubs,skip_intro_stub_bytes());
@@ -930,17 +975,19 @@ int main(int argc, char **argv) {
     tsr_log_settings_summary(settings_file,paths.image_dir,app0,&run_settings);
 #ifdef _WIN32
     printf("Guest TCB loads redirected to the TEB TLS slot: %" PRIu64 "\n", patch_tcb_loads(segments, ns));
-    /* After every other change to guest code. Only GPU page tracking resumes faulting guest code. */
-    if (gpu_enabled) {
-        uint64_t *triples=calloc(ns*3,sizeof(*triples));
-        if (!triples) fail_running("allocation failed");
-        for (uint64_t i=0;i<ns;++i) {
-            triples[3*i]=segments[i].address; triples[3*i+1]=segments[i].size; triples[3*i+2]=segments[i].flags;
-        }
-        runtime_redzone_install(image,size,triples,ns);
-        free(triples);
-    }
 #endif
+    uint64_t *triples=calloc(ns*3,sizeof(*triples));
+    if (!triples) fail_running("allocation failed");
+    for (uint64_t i=0;i<ns;++i) {
+        triples[3*i]=segments[i].address; triples[3*i+1]=segments[i].size; triples[3*i+2]=segments[i].flags;
+    }
+    /* After every other change to guest code. Only GPU page tracking and the emulation resume faulting guest code. */
+    const unsigned emulated=isa_emulation_needed(isa_host_features());
+    if (gpu_enabled || emulated)
+        runtime_redzone_install(image,size,triples,ns,emulated,lzcnt_patches,lzcnt_patch_count);
+    const GuestCode guest_code={image,size,triples,ns,hook_stubs,hook_bytes};
+    if (!isa_fault_publish(&guest_code)) fail_running("the image's code segments do not fit it");
+    free(triples);
     protect(traps, round_page((import_count + 1) * 32), 5);
     protect(image, round_page(size), 0);
     int executable_entry = 0;

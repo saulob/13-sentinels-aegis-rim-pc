@@ -133,7 +133,7 @@ add_library(tsr_hooks STATIC ${TSR_HOOK_SOURCES} src/lzcnt_compat.c)
 target_include_directories(tsr_hooks PRIVATE src)
 target_link_libraries(tsr_hooks PUBLIC tsr_cheats)
 target_compile_options(tsr_hooks PRIVATE -Wall -Wextra -Werror)
-set(TSR_GAME_SOURCES src/loader.c src/isa_emulate.c src/lzcnt_compat.c ${TSR_PLATFORM_SOURCES} ${TSR_RUNTIME_SOURCES}
+set(TSR_GAME_SOURCES src/loader.c src/isa_emulate.c src/isa_fault.c src/lzcnt_compat.c ${TSR_PLATFORM_SOURCES} ${TSR_RUNTIME_SOURCES}
     ${TSR_HOOK_SOURCES})
 if (WIN32)
     # One program for the launcher and the game, Windows subsystem: no console window. The run log takes stdout and
@@ -326,6 +326,22 @@ foreach(part defects tests)
     endif()
 endforeach()
 add_dependencies(tsr-bugreports02-tests tsr-bugreports02-defects)
+# Game code with real #UD exceptions as on a processor without MOVBE and BMI1. The last program is the same checks with the
+# port's sources rebuilt around one chosen defect.
+find_package(Zydis REQUIRED)
+set(TSR_BUGREPORTS05_SOURCES isa_emulate.c isa_fault.c lzcnt_compat.c runtime_redzone.c)
+tsr_add_test(tsr-bugreports05-tests tests/bugreports05_tests.cpp tests/bugreports05_guest.c)
+tsr_add_test(tsr-bugreports05-build-tests tests/bugreports05_build_tests.cpp tests/bugreports05_guest.c)
+tsr_add_test(tsr-bugreports05-counterproofs tests/bugreports05_counterproofs.cpp tests/bugreports05_guest.c)
+foreach(source ${TSR_BUGREPORTS05_SOURCES})
+    target_sources(tsr-bugreports05-tests PRIVATE src/${source})
+    target_sources(tsr-bugreports05-build-tests PRIVATE src/${source})
+    target_sources(tsr-bugreports05-counterproofs PRIVATE tests/bugreports05_defects/${source})
+endforeach()
+foreach(test tsr-bugreports05-tests tsr-bugreports05-build-tests tsr-bugreports05-counterproofs)
+    target_compile_options(${test} PRIVATE -Werror)
+    target_link_libraries(${test} PRIVATE tsr_launcher_core Zydis::Zydis ${TSR_TEST_SYSTEM_LIBS})
+endforeach()
 # The renderer's pipeline cache over a simulated Vulkan driver, and the bug report's scrubber; links the video core, no loader.
 tsr_add_test(tsr-bugreports01-tests tests/bugreports01_tests.cpp tests/bugreports01_refusals.cpp)
 set_target_properties(tsr-bugreports01-tests PROPERTIES CXX_STANDARD 23)

@@ -8,7 +8,7 @@ enum { FLAG_CF = 1u << 0, FLAG_ZF = 1u << 6, FLAG_SF = 1u << 7, FLAG_OF = 1u << 
 
 typedef struct {
     const uint8_t *code;
-    size_t length;
+    size_t length, limit;
 } Cursor;
 
 typedef struct {
@@ -18,13 +18,13 @@ typedef struct {
 } Operand;
 
 static int take(Cursor *c, uint8_t *out) {
-    if (c->length >= MAX_INSTRUCTION) return 0;
+    if (c->length >= c->limit) return 0;
     *out = c->code[c->length++];
     return 1;
 }
 
 static int take_signed(Cursor *c, unsigned bytes, int64_t *out) {
-    if (c->length + bytes > MAX_INSTRUCTION) return 0;
+    if (c->length + bytes > c->limit) return 0;
     if (bytes == 1) *out = (int8_t)c->code[c->length];
     else {
         int32_t v;
@@ -68,14 +68,17 @@ static int decode_rm(Cursor *c, uint8_t modrm, int rex_x, int rex_b, uint64_t ri
     return 1;
 }
 
+static Cursor cursor(const uint8_t *code, size_t available) {
+    return (Cursor){code, 0, available < MAX_INSTRUCTION ? available : MAX_INSTRUCTION};
+}
+
 static uint64_t swap(uint64_t value, unsigned bits) {
     if (bits == 16) return __builtin_bswap16((uint16_t)value);
     if (bits == 32) return __builtin_bswap32((uint32_t)value);
     return __builtin_bswap64(value);
 }
 
-size_t isa_emulate_movbe(const uint8_t *code, uint64_t rip, uint64_t gpr[16]) {
-    Cursor c = {code, 0};
+static size_t emulate_movbe(Cursor c, uint64_t rip, uint64_t gpr[16], int execute) {
     uint8_t byte;
     int operand16 = 0;
     if (!take(&c, &byte)) return 0;
@@ -98,6 +101,7 @@ size_t isa_emulate_movbe(const uint8_t *code, uint64_t rip, uint64_t gpr[16]) {
     const unsigned reg = (modrm >> 3 & 7) | (rex & 4 ? 8 : 0);
     const unsigned bits = rex & 8 ? 64 : operand16 ? 16 : 32;
     uint8_t *memory = (uint8_t *)(uintptr_t)rm.address;
+    if (!execute) return c.length;
 
     if (store) {
         const uint64_t value = swap(gpr[reg], bits);
@@ -111,8 +115,7 @@ size_t isa_emulate_movbe(const uint8_t *code, uint64_t rip, uint64_t gpr[16]) {
     return c.length;
 }
 
-static size_t emulate_bmi1(const uint8_t *code, uint64_t rip, uint64_t gpr[16], uint64_t *rflags) {
-    Cursor c = {code, 0};
+static size_t emulate_bmi1(Cursor c, uint64_t rip, uint64_t gpr[16], uint64_t *rflags, int execute) {
     uint8_t vex, p1, p2, opcode, modrm;
     if (!take(&c, &vex) || vex != 0xc4 || !take(&c, &p1) || !take(&c, &p2) || !take(&c, &opcode) || !take(&c, &modrm))
         return 0;
@@ -122,6 +125,7 @@ static size_t emulate_bmi1(const uint8_t *code, uint64_t rip, uint64_t gpr[16], 
     if (opcode != 0xf2 && opcode != 0xf7 && !(opcode == 0xf3 && group >= 1 && group <= 3)) return 0;
     Operand rm;
     if (!decode_rm(&c, modrm, !(p1 & 0x40), !(p1 & 0x20), rip, gpr, &rm)) return 0;
+    if (!execute) return c.length;
 
     const unsigned bits = p2 & 0x80 ? 64 : 32;
     const uint64_t mask = bits == 64 ? ~0ull : 0xffffffffull;
@@ -156,47 +160,92 @@ static size_t emulate_bmi1(const uint8_t *code, uint64_t rip, uint64_t gpr[16], 
     return c.length;
 }
 
+size_t isa_emulate_movbe(const uint8_t *code, uint64_t rip, uint64_t gpr[16]) {
+    return emulate_movbe(cursor(code, MAX_INSTRUCTION), rip, gpr, 1);
+}
+
+size_t isa_emulate_within(const uint8_t *code, size_t available, uint64_t rip, uint64_t gpr[16], uint64_t *rflags) {
+    const size_t length = emulate_movbe(cursor(code, available), rip, gpr, 1);
+    return length ? length : emulate_bmi1(cursor(code, available), rip, gpr, rflags, 1);
+}
+
 size_t isa_emulate(const uint8_t *code, uint64_t rip, uint64_t gpr[16], uint64_t *rflags) {
-    const size_t length = isa_emulate_movbe(code, rip, gpr);
-    return length ? length : emulate_bmi1(code, rip, gpr, rflags);
+    return isa_emulate_within(code, MAX_INSTRUCTION, rip, gpr, rflags);
+}
+
+unsigned isa_emulated_set(const uint8_t *code, size_t available) {
+    uint64_t gpr[16] = {0}, flags = 0;
+    if (emulate_movbe(cursor(code, available), 0, gpr, 0)) return ISA_EMULATE_MOVBE;
+    return emulate_bmi1(cursor(code, available), 0, gpr, &flags, 0) ? ISA_EMULATE_BMI1 : 0;
+}
+
+IsaAvxState isa_avx_state(uint32_t leaf1_ecx, uint64_t xcr0) {
+    if (!(leaf1_ecx & bit_AVX)) return ISA_AVX_NOT_IN_PROCESSOR;
+    return (leaf1_ecx & bit_OSXSAVE) && (xcr0 & 6) == 6 ? ISA_AVX_READY : ISA_AVX_OFF_IN_SYSTEM;
+}
+
+IsaHostFeatures isa_features(uint32_t leaf1_ecx, uint32_t leaf7_ebx, uint32_t ext1_ecx, uint64_t xcr0) {
+    if (isa_avx_state(leaf1_ecx, xcr0) != ISA_AVX_READY) leaf1_ecx &= ~(uint32_t)bit_AVX;
+    return (IsaHostFeatures){leaf1_ecx, leaf7_ebx, ext1_ecx};
+}
+
+static uint32_t read_leaf1(uint64_t *xcr0) {
+    unsigned a, b, c = 0, d, low = 0, high = 0;
+    if (!__get_cpuid(1, &a, &b, &c, &d)) c = 0;
+    if (c & bit_OSXSAVE) __asm__ volatile("xgetbv" : "=a"(low), "=d"(high) : "c"(0));
+    *xcr0 = (uint64_t)high << 32 | low;
+    return c;
 }
 
 IsaHostFeatures isa_host_features(void) {
-    IsaHostFeatures host = {0, 0, 0};
-    unsigned a, b, c, d;
-    if (__get_cpuid(1, &a, &b, &c, &d)) {
-        host.leaf1_ecx = c;
-        /* AVX counts only when the OS saves the YMM state (OSXSAVE and XCR0 bits 1-2). */
-        unsigned xcr0 = 0, high = 0;
-        if (c & bit_OSXSAVE) __asm__ volatile("xgetbv" : "=a"(xcr0), "=d"(high) : "c"(0));
-        if ((xcr0 & 6) != 6) host.leaf1_ecx &= ~(uint32_t)bit_AVX;
-    }
-    if (__get_cpuid_count(7, 0, &a, &b, &c, &d)) host.leaf7_ebx = b;
-    if (__get_cpuid(0x80000001, &a, &b, &c, &d)) host.ext1_ecx = c;
-    return host;
+    unsigned a, b, c, d, leaf7 = 0, ext1 = 0;
+    uint64_t xcr0;
+    const uint32_t leaf1 = read_leaf1(&xcr0);
+    if (__get_cpuid_count(7, 0, &a, &b, &c, &d)) leaf7 = b;
+    if (__get_cpuid(0x80000001, &a, &b, &c, &d)) ext1 = c;
+    return isa_features(leaf1, leaf7, ext1, xcr0);
 }
 
-int isa_missing_sets(IsaHostFeatures host, int emulated, char *out, size_t size) {
-    /* LZCNT runs as BSR on hosts without it instead of trapping: lzcnt_compat rewrites it in the loaded image. TZCNT
-     * likewise runs as BSF without BMI1, which the game's uses (nonzero inputs or a zero-safe result) do not notice. */
+IsaAvxState isa_host_avx_state(void) {
+    uint64_t xcr0;
+    const uint32_t leaf1 = read_leaf1(&xcr0);
+    return isa_avx_state(leaf1, xcr0);
+}
+
+unsigned isa_emulation_needed(IsaHostFeatures host) {
+    return (host.leaf1_ecx & bit_MOVBE ? 0u : ISA_EMULATE_MOVBE) | (host.leaf7_ebx & bit_BMI ? 0u : ISA_EMULATE_BMI1);
+}
+
+/* LZCNT runs as BSR on hosts without it instead of trapping: lzcnt_compat rewrites it in the loaded image. TZCNT
+ * likewise runs as BSF without BMI1, which the game's uses (nonzero inputs or a zero-safe result) do not notice.
+ * emulated: 1 the sets the loader works around, 0 the others, -1 all. */
+static int list_sets(IsaHostFeatures host, int emulated, int present, char *out, size_t size) {
     static const struct { const char *name; int emulated, word; uint32_t bit; } sets[] = {
         {"SSE4.1", 0, 0, bit_SSE4_1}, {"SSE4.2", 0, 0, bit_SSE4_2}, {"POPCNT", 0, 0, bit_POPCNT},
         {"AVX", 0, 0, bit_AVX},       {"LZCNT", 1, 2, bit_LZCNT},   {"MOVBE", 1, 0, bit_MOVBE},
         {"BMI1", 1, 1, bit_BMI},
     };
     const uint32_t words[] = {host.leaf1_ecx, host.leaf7_ebx, host.ext1_ecx};
-    int missing = 0;
+    int listed = 0;
     size_t used = 0;
     if (size) out[0] = 0;
     for (size_t i = 0; i < sizeof sets / sizeof *sets; ++i) {
-        if (sets[i].emulated != !!emulated || (words[sets[i].word] & sets[i].bit)) continue;
+        if ((emulated >= 0 && sets[i].emulated != emulated) || !!(words[sets[i].word] & sets[i].bit) != present) continue;
         if (used < size) {
-            const int n = snprintf(out + used, size - used, "%s%s", missing ? ", " : "", sets[i].name);
+            const int n = snprintf(out + used, size - used, "%s%s", listed ? ", " : "", sets[i].name);
             used = n < 0 || (size_t)n >= size - used ? size : used + (size_t)n;
         }
-        ++missing;
+        ++listed;
     }
-    return missing;
+    return listed;
+}
+
+int isa_missing_sets(IsaHostFeatures host, int emulated, char *out, size_t size) {
+    return list_sets(host, !!emulated, 0, out, size);
+}
+
+int isa_present_sets(IsaHostFeatures host, char *out, size_t size) {
+    return list_sets(host, -1, 1, out, size);
 }
 
 void isa_host_name(char *out, size_t size) {
