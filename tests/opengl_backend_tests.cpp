@@ -231,13 +231,13 @@ Shader::Backend::GLSL::Stage VertexStage(Shader::Pools& pools, Shader::Info& inf
     phi->AddPhiOperand(then_block, doubled);
     Block(program, merge);
 
-    auto& loop = program.syntax_list.emplace_back();
-    loop.type = IR::AbstractSyntaxNode::Type::Loop;
-    loop.data.loop = {header, latch, exit_block};
     auto counter = header->PrependNewInst(header->end(), Opcode::Phi);
     counter->SetFlags(IR::Type::U32);
     const IR::Value done = Op(*header, Opcode::UGreaterThanEqual32, {IR::Value{&*counter}, IR::Value{4u}});
     Block(program, header);
+    auto& loop = program.syntax_list.emplace_back();
+    loop.type = IR::AbstractSyntaxNode::Type::Loop;
+    loop.data.loop = {header, latch, exit_block};
     auto& break_node = program.syntax_list.emplace_back();
     break_node.type = IR::AbstractSyntaxNode::Type::Break;
     break_node.data.break_node = {IR::U1{done}, exit_block, latch};

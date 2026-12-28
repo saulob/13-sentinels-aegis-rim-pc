@@ -34,6 +34,9 @@
   made-up games and on the real images that are here.
   -Group BugReports05 alone does it for report 13S-3GVHS6: the game's code as on a processor without MOVBE, BMI1 and LZCNT, with
   real exceptions, on made-up functions and on the real images that are here.
+  -Group BugReports06 alone does it for report 13S-MQVR5U: loops of guest shaders with OpenGL and Direct3D 11, run by an
+  interpreter and compiled offline, every shader of the nine builds with and without the corrections (real images that are
+  here), and the renderer over a simulated ANGLE. No context, device or window.
   Script tests (Node.js, PowerShell) are about files both platforms share: they run once, here, in a row named Shared,
   also with -Platform. Together with other groups, or in a run of all of them, only the Windows half of these groups runs.
 
@@ -42,14 +45,13 @@
 .PARAMETER Group
   Runtime, CPU, SaveData, Packages, Launcher, BugReportAdmin, Updater, Features, Audio, Video, Graphics, Imports,
   UbuntuBuild, TestRunner, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03, BugReports04,
-  BugReports05, or All (the
+  BugReports05, BugReports06, or All (the
   default). Several can be given.
 .PARAMETER Issue
   One or more issue numbers, instead of groups.
 .PARAMETER Platform
-  With -Issue, -Group BugReportAdmin, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03, BugReports04 or
-  BugReports05: Windows, Linux or All
-  (the default).
+  With -Issue, -Group BugReportAdmin, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03, BugReports04,
+  BugReports05 or BugReports06: Windows, Linux or All (the default).
 .PARAMETER List
   Lists the groups and their steps and exits; with -Group or -Issue only those. Nothing is built or run.
 .PARAMETER TimeoutSeconds
@@ -69,6 +71,7 @@
   .\tools\test.ps1 -Group BugReports03
   .\tools\test.ps1 -Group BugReports04
   .\tools\test.ps1 -Group BugReports05
+  .\tools\test.ps1 -Group BugReports06
   .\tools\test.ps1 -Issue 1
   .\tools\test.ps1 -Issue 7
   .\tools\test.ps1 -Issue 7 -Platform Linux
@@ -101,7 +104,7 @@ try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch {
 trap { [Console]::WriteLine("error: $($_.Exception.Message) ($(Split-Path "$($_.InvocationInfo.ScriptName)" -Leaf):$($_.InvocationInfo.ScriptLineNumber))"); exit 1 }
 $root = $script:RepoRoot
 $buildDir = Join-Path $root 'build\cmake\clang64'
-$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05')
+$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06')
 # powershell -File passes "-Group A,B" as one string.
 $Group = @($Group | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($name in $Group) {
@@ -112,8 +115,8 @@ $byIssue = $PSBoundParameters.ContainsKey('Issue')
 $Issue = @($Issue | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().TrimStart('#') } | Where-Object { $_ } | Select-Object -Unique)
 if ($byIssue -and -not $Issue.Count) { Stop-Tool '-Issue needs an issue number.' }
 if ($byIssue -and $PSBoundParameters.ContainsKey('Group')) { Stop-Tool '-Issue and -Group cannot be used together.' }
-$onBothPlatforms = -not $byIssue -and "$Group" -in 'BugReportAdmin', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05'
-if (-not $byIssue -and -not $onBothPlatforms -and $PSBoundParameters.ContainsKey('Platform')) { Stop-Tool '-Platform needs -Issue, -Group BugReportAdmin, -Group DisplayRuntimeLogs, -Group FeatureParity, -Group BugReports01, -Group BugReports02, -Group BugReports03, -Group BugReports04 or -Group BugReports05.' }
+$onBothPlatforms = -not $byIssue -and "$Group" -in 'BugReportAdmin', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06'
+if (-not $byIssue -and -not $onBothPlatforms -and $PSBoundParameters.ContainsKey('Platform')) { Stop-Tool '-Platform needs -Issue, -Group BugReportAdmin, -Group DisplayRuntimeLogs, -Group FeatureParity, -Group BugReports01, -Group BugReports02, -Group BugReports03, -Group BugReports04, -Group BugReports05 or -Group BugReports06.' }
 
 # Name is the short one shown while the step runs; a test program's is its target.
 function Step([string]$GroupName, [string]$Title, [string]$Target = '', [scriptblock]$Block = $null, [string]$Name = '') {
@@ -344,7 +347,13 @@ $steps = @(
     (Step 'BugReports04' 'counterproofs of the search and of the kept diagnosis: each rule against the defect it is there for' 'tsr-bugreports04-discovery-counterproofs'),
     (Step 'BugReports05' 'processors without MOVBE, BMI1 or LZCNT: the instructions refused with real exceptions and emulated in place and moved, red zone, threads, twenty processors (made-up functions; the reported build''s image where it is here, else SKIPPED)' 'tsr-bugreports05-tests'),
     (Step 'BugReports05' 'the same in the nine builds and with every feature: Skip Intro, Exit Game, True modes, cheats, thumbnails, menu buttons, resolution (real images where they are here, else SKIPPED)' 'tsr-bugreports05-build-tests'),
-    (Step 'BugReports05' 'counterproofs: each rule of the emulation against the defect it is there for, and the crash of the report' 'tsr-bugreports05-counterproofs')
+    (Step 'BugReports05' 'counterproofs: each rule of the emulation against the defect it is there for, and the crash of the report' 'tsr-bugreports05-counterproofs'),
+    (Step 'BugReports06' 'loops of guest shaders as GLSL: run by an interpreter, judged by glslang and, on Windows, by the Direct3D compiler; the nine builds'' own shaders (real images where they are here, else SKIPPED)' 'tsr-bugreports06-shader-tests'),
+    (Step 'BugReports06' 'the OpenGL renderer over a simulated ANGLE that refuses programs inside a draw: cache, recovery, frames in counts, log and report (no context, no device)' 'tsr-bugreports06-draw-tests'),
+    (Step 'BugReports06' 'counterproofs: each check of loops, cache, draws and diagnosis against the defect it is there for' 'tsr-bugreports06-counterproofs'),
+    (Step 'BugReports06' 'every vertex, pixel and compute shader of the nine builds, translated with and without the shared corrections: the same program for Vulkan and OpenGL (real images where they are here, else SKIPPED)' 'tsr-bugreports06-corpus-tests'),
+    (Step 'BugReports06' 'who is blamed for a driver''s error, what a session keeps, links, textures, the 127 samples of the reported pass, harder loops, log and report (simulated ANGLE and Vulkan, no device)' 'tsr-bugreports06-review-tests'),
+    (Step 'BugReports06' 'counterproofs of the review: blocked draws, wrong blame, a changed filter, caches and links' 'tsr-bugreports06-review-counterproofs')
 )
 
 # The test programs that prove an issue's fix; one can belong to several issues.
@@ -372,6 +381,8 @@ $bugReports04 = [pscustomobject]@{ Number = 'BugReports04'; Title = 'unsupported
     Parallel = 4; First = @('tsr-bugreports04-map-tests', 'tsr-bugreports04-discovery-tests', 'tsr-bugreports04-install-tests') }
 $bugReports05 = [pscustomobject]@{ Number = 'BugReports05'; Title = 'a crash on processors without MOVBE and BMI1, report 13S-3GVHS6'; Tests = @('tsr-bugreports05-tests', 'tsr-bugreports05-build-tests', 'tsr-bugreports05-counterproofs', 'tsr-isa-tests')
     Parallel = 4; First = @('tsr-bugreports05-build-tests', 'tsr-bugreports05-tests') }
+$bugReports06 = [pscustomobject]@{ Number = 'BugReports06'; Title = 'gameplay at a few frames a second with Direct3D 11, report 13S-MQVR5U'; Tests = @('tsr-bugreports06-shader-tests', 'tsr-bugreports06-draw-tests', 'tsr-bugreports06-counterproofs', 'tsr-bugreports06-corpus-tests', 'tsr-bugreports06-review-tests', 'tsr-bugreports06-review-counterproofs')
+    Parallel = 4; First = @('tsr-bugreports06-corpus-tests', 'tsr-bugreports06-shader-tests', 'tsr-bugreports06-draw-tests') }
 
 function Build-TestTargets([string[]]$Names) {
     Send-Stage 'Windows' 'Compiling'
@@ -401,7 +412,7 @@ function Invoke-TestExe([string]$Target, [hashtable]$Built) {
 
 if ($byIssue -or $onBothPlatforms) {
     . (Join-Path $PSScriptRoot '_issue_tests.ps1')
-    $chosen = @(if ($byIssue) { Select-Issues $issues $Issue } elseif ("$Group" -eq 'BugReportAdmin') { $bugReportAdmin } elseif ("$Group" -eq 'FeatureParity') { $featureParity } elseif ("$Group" -eq 'BugReports01') { $bugReports01 } elseif ("$Group" -eq 'BugReports02') { $bugReports02 } elseif ("$Group" -eq 'BugReports03') { $bugReports03 } elseif ("$Group" -eq 'BugReports04') { $bugReports04 } elseif ("$Group" -eq 'BugReports05') { $bugReports05 } else { $displayRuntimeLogs })
+    $chosen = @(if ($byIssue) { Select-Issues $issues $Issue } elseif ("$Group" -eq 'BugReportAdmin') { $bugReportAdmin } elseif ("$Group" -eq 'FeatureParity') { $featureParity } elseif ("$Group" -eq 'BugReports01') { $bugReports01 } elseif ("$Group" -eq 'BugReports02') { $bugReports02 } elseif ("$Group" -eq 'BugReports03') { $bugReports03 } elseif ("$Group" -eq 'BugReports04') { $bugReports04 } elseif ("$Group" -eq 'BugReports05') { $bugReports05 } elseif ("$Group" -eq 'BugReports06') { $bugReports06 } else { $displayRuntimeLogs })
     $plan = @(Get-IssuePlan $chosen $steps @(if ($Platform -eq 'All') { 'Windows', 'Linux' } else { $Platform }))
     if ($List) { Show-IssuePlan $chosen $plan; exit 0 }
     exit (Invoke-IssueTests $plan $TimeoutSeconds $(if ($chosen.Count -eq 1) { $chosen[0] }))

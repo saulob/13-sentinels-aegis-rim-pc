@@ -215,6 +215,18 @@ std::string_view Between(std::string_view text, std::string_view from, std::stri
     return text.substr(0, end);
 }
 
+// ANGLE names the card and the driver inside its renderer: "ANGLE (vendor, card (0xID) Direct3D11 vs_5_0 ps_5_0, D3D11-driver)".
+void ReadAngleDevice(std::string_view line, LogDiagnostics& found) {
+    const std::string_view renderer = Between(line, ", renderer ", ", version");
+    std::string_view card = Between(renderer, "ANGLE (", " Direct3D");
+    if (const size_t vendor = card.find(", "); vendor != std::string_view::npos) card.remove_prefix(vendor + 2);
+    found.gpu = std::string(card.empty() ? renderer : card.substr(0, card.rfind(" (0x")));
+    const std::string_view driver = Between(renderer, ", D3D11-", ")");
+    const std::string_view angle = Between(line, "(ANGLE ", " git hash");
+    found.driver = std::string(driver);
+    if (!angle.empty()) found.driver += (driver.empty() ? "ANGLE " : " (ANGLE ") + std::string(angle) + (driver.empty() ? "" : ")");
+}
+
 // nullopt when the description, once filtered, is too short.
 std::optional<IncidentPackage> MakePackage(std::string_view description, const ReportFacts& facts, const LogDiagnostics& graphics,
                                            const std::string& log_name, bool clipped, std::string text, const PrivateFacts& private_facts) {
@@ -252,6 +264,8 @@ LogDiagnostics ReadLogDiagnostics(std::string_view log_start) {
         const size_t open = vulkan.rfind(" (");
         found.gpu = std::string(vulkan.substr(0, open));
         if (open != std::string_view::npos && vulkan.back() == ')') found.driver = std::string(vulkan.substr(open + 2, vulkan.size() - open - 3));
+    } else if (const std::string_view angle = AfterLabel(log_start, "Direct3D 11: vendor "); !angle.empty()) {
+        ReadAngleDevice(angle, found);
     } else if (const std::string_view opengl = AfterLabel(log_start, "OpenGL: vendor "); !opengl.empty()) {
         found.gpu = std::string(Between(opengl, ", renderer ", ", version"));
         found.driver = std::string(Between(opengl, ", version ", ", GLSL"));

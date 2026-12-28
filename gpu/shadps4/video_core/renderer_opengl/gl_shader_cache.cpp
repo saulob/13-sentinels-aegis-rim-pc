@@ -13,6 +13,7 @@
 #include "shader_recompiler/ir/program.h"
 #include "video_core/renderer_opengl/gl_shader_cache.h"
 #include "video_core/renderer_opengl/gl_state.h"
+#include "video_core/renderer_opengl/gl_stats.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 
 namespace OpenGL {
@@ -61,6 +62,7 @@ u32 MapOutputs(std::span<Shader::OutputMap, 3> outputs, const AmdGpu::VsOutputCo
 }
 
 GLuint CompileStage(GLenum type, const std::string& source, std::string& error) {
+    render_stats.stages.Add();
     const GLuint shader = gl::CreateShader(type);
     const GLchar* text = source.c_str();
     gl::ShaderSource(shader, 1, &text, nullptr);
@@ -242,12 +244,14 @@ StageModule* ShaderCache::GetModule(HwStage hw_stage, SwStage sw_stage,
     }
     LOG_INFO(Render, "OpenGL: recompiled {} shader {:#x} (permutation {})",
              magic_enum::enum_name(hw_stage), params.hash, modules.size());
+    module->permutation = u32(modules.size());
     modules.push_back(std::move(module));
     return modules.back().get();
 }
 
 GraphicsProgram* ShaderCache::Link(StageModule* vertex, StageModule* fragment,
                                    PrimitiveExpansion expansion) {
+    const Stopwatch clock;
     const auto sources = Shader::Backend::GLSL::LinkStages(
         vertex->glsl, fragment ? &fragment->glsl : nullptr, expansion);
     std::string error;
@@ -268,6 +272,8 @@ GraphicsProgram* ShaderCache::Link(StageModule* vertex, StageModule* fragment,
     }
     GLint linked = GL_FALSE;
     gl::GetProgramiv(program, GL_LINK_STATUS, &linked);
+    render_stats.programs.Add();
+    render_stats.build_us.Add(clock.Microseconds());
     for (const GLuint shader : {vs, gs, fs}) {
         if (shader) {
             gl::DeleteShader(shader);
@@ -280,6 +286,7 @@ GraphicsProgram* ShaderCache::Link(StageModule* vertex, StageModule* fragment,
             error = log.data();
         }
         gl::DeleteProgram(program);
+        render_stats.failed_programs.Add();
         graphics.emplace(ProgramKey{vertex, fragment, expansion}, nullptr);
         ReportOnce(report_key, fmt::format("shaders {:#x}/{:#x} did not compile: {}",
                                            vertex->info->pgm_hash,
@@ -350,7 +357,11 @@ GraphicsProgram* ShaderCache::GetGraphics(const AmdGpu::Regs& regs, bool rect_ta
     }
     const auto expansion = ExpansionOf(regs.primitive_type, target, rect_tables);
     const auto it = graphics.find(ProgramKey{vertex, fragment, expansion});
-    return it != graphics.end() ? it->second.get() : Link(vertex, fragment, expansion);
+    if (it == graphics.end()) {
+        return Link(vertex, fragment, expansion);
+    }
+    render_stats.programs_found.Add();
+    return it->second.get();
 }
 
 Shader::Info* ShaderCache::GetCompute(const AmdGpu::ComputeProgram& program) {

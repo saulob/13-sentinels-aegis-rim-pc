@@ -209,6 +209,7 @@ struct Scene {
         regs.primitive_type = AmdGpu::PrimitiveType::TriangleList;
         regs.vgt_instance_step_rate_0 = step_rates[0];
         regs.vgt_instance_step_rate_1 = step_rates[1];
+        if (adjust) adjust(regs);
         return regs;
     }
 
@@ -225,6 +226,7 @@ struct Scene {
     std::array<u32, 2> step_rates{1, 1};
     u32 count = 3, instances = 1;
     std::vector<u16> indices; // drawn through an index buffer when not empty
+    void (*adjust)(AmdGpu::Regs&) = nullptr; // other registers of one test
 
 private:
     u32 inputs_;

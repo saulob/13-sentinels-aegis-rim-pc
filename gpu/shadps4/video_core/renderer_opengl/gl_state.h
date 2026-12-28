@@ -7,6 +7,7 @@
 #include <cstring>
 #include "common/types.h"
 #include "video_core/renderer_opengl/gl_api.h"
+#include "video_core/renderer_opengl/gl_stats.h"
 
 namespace OpenGL {
 
@@ -75,6 +76,7 @@ public:
 
     void UseProgram(GLuint program) {
         if (Changed(shadow.program, program)) {
+            render_stats.program_switches.Add();
             gl::UseProgram(program);
         }
     }

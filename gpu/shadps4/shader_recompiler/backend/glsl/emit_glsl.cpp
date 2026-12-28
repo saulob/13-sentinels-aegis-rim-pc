@@ -183,8 +183,13 @@ public:
         }
         AssignNames();
         CollectPhiMoves();
-        for (const auto& node : program.syntax_list) {
-            EmitNode(node);
+        const auto& nodes = program.syntax_list;
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            // A loop's header block comes before its Loop node, and its phis change every iteration.
+            if (i + 1 < nodes.size() && nodes[i + 1].type == IR::AbstractSyntaxNode::Type::Loop) {
+                Line("do{");
+            }
+            EmitNode(nodes[i]);
         }
         BuildDeclarations();
         BuildMain();
@@ -375,7 +380,6 @@ private:
             Line("}");
             break;
         case Type::Loop:
-            Line("do{");
             break;
         case Type::Repeat:
             Line(fmt::format("}}while({});", Ref(node.data.repeat.cond)));
@@ -879,6 +883,9 @@ private:
             break;
         case Opcode::ReadConst:
             Assign(inst, BufferDword(FlatBufferSlot(), fmt::format("{}u", inst.Flags<u32>())));
+            break;
+        case Opcode::ReadFirstLane: // without subgroups every invocation is its own first lane
+            Assign(inst, Ref(inst.Arg(0)));
             break;
         case Opcode::ReadConstBuffer:
             Assign(inst, BufferDword(inst.Arg(0).U32(), Ref(inst.Arg(1))));

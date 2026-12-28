@@ -569,7 +569,9 @@ private:
 };
 
 [[nodiscard]] Statement* TryFindForwardBlock(Node forward_node, Node end) {
-    while (forward_node != end && !HasChildren(forward_node->type)) {
+    // Code after a break is not reached without its condition, which needs a block of its own.
+    while (forward_node != end && !HasChildren(forward_node->type) &&
+           forward_node->type != StatementType::Break) {
         if (forward_node->type == StatementType::Code) {
             return &*forward_node;
         }

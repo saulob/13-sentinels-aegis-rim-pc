@@ -28,6 +28,7 @@ struct StageModule {
     std::unique_ptr<Shader::Info> info;
     Shader::StageSpecialization spec;
     Shader::Backend::GLSL::Stage glsl;
+    u32 permutation{};
 };
 
 struct StageLocations {

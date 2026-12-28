@@ -7,6 +7,7 @@
 #include "shader_recompiler/backend/glsl/ring_layout.h"
 #include "video_core/renderer_opengl/gl_guest_watch.h"
 #include "video_core/renderer_opengl/gl_state.h"
+#include "video_core/renderer_opengl/gl_stats.h"
 #include "video_core/renderer_opengl/gl_stream_ring.h"
 
 namespace OpenGL {
@@ -96,10 +97,13 @@ void StreamRing::AcquireThrough(u32 end) {
         if (!fence) {
             continue;
         }
+        const Stopwatch clock;
         GLenum result;
         do {
             result = gl::ClientWaitSync(fence, GL_SYNC_FLUSH_COMMANDS_BIT, FenceWaitNanoseconds);
         } while (result == GL_TIMEOUT_EXPIRED);
+        render_stats.fence_waits.Add();
+        render_stats.fence_wait_us.Add(clock.Microseconds());
         gl::DeleteSync(fence);
         fence = nullptr;
     }

@@ -79,6 +79,12 @@ linux_tests=(
     tsr-bugreports05-tests
     tsr-bugreports05-build-tests
     tsr-bugreports05-counterproofs
+    tsr-bugreports06-shader-tests
+    tsr-bugreports06-draw-tests
+    tsr-bugreports06-counterproofs
+    tsr-bugreports06-corpus-tests
+    tsr-bugreports06-review-tests
+    tsr-bugreports06-review-counterproofs
     tsr-platform-parity-tests
     tsr-launcher-tests
     tsr-install-source-tests

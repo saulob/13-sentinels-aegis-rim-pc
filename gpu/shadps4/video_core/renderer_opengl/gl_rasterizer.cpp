@@ -36,10 +36,14 @@ constexpr u64 BufferFillShader = 0x8d304694;
 /// The SRT walker's handler comes after this one (priority 1).
 constexpr u32 WatchFaultPriority = 0;
 
+constexpr u32 MostPendingErrors = 8;
+constexpr u32 MostLoggedVariants = 32;
+
 constexpr u32 RectInputElementBytes = sizeof(VertexElement);
 constexpr u32 RectConstantDivisor = 0xFFFFFFFF;
 
 GuestWriteWatch* fault_watch;
+const char* totals_renderer = "OpenGL";
 
 bool OnGuestFault(void* context, void* address) {
     using FaultResult = GuestWriteWatch::FaultResult;
@@ -194,6 +198,7 @@ Rasterizer::Rasterizer(AmdGpu::Liverpool* liverpool_, const Capabilities& capabi
                                  : Shader::Backend::GLSL::Target::Desktop330},
       gds(GdsBytes) {
     fault_watch = watch;
+    totals_renderer = gles ? "Direct3D 11" : "OpenGL";
     Core::Signals::Instance()->RegisterAccessViolationHandler(OnGuestFault, WatchFaultPriority);
     std::printf("OpenGL: stream ring %s\n", gles            ? "client memory, shader data in a texture"
                                             : ring.Persistent() ? "persistent"
@@ -358,6 +363,7 @@ bool Rasterizer::CaptureImage(const VideoCore::CaptureRequest& request,
     gl::FramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
                              image->handle, 0);
     gl::PixelStorei(GL_PACK_ALIGNMENT, 1);
+    render_stats.readbacks.Add();
     gl::ReadPixels(0, 0, GLsizei(captured.surface.width), GLsizei(captured.surface.height), GL_RGBA,
                    GL_UNSIGNED_BYTE, captured.texels.data());
     if (StoresBlueFirst(*image->format)) {
@@ -408,6 +414,66 @@ GLuint Rasterizer::FramebufferFor(const AttachedTargets& targets) {
     }
     framebuffers.emplace(key, cached);
     return framebuffer;
+}
+
+void Rasterizer::ReportUnexplained(GLenum error) {
+    render_stats.unexplained.Add();
+    Report(fmt::format("GL error {:#x} ({}) from an unknown earlier call", error, ErrorMeaning(error)));
+}
+
+/// False while errors keep coming: then the next one could not be told from the draw's own.
+bool Rasterizer::DrainErrors() {
+    for (u32 i = 0; i < MostPendingErrors; ++i) {
+        const GLenum error = gl::GetError();
+        if (error == GL_NO_ERROR) {
+            return true;
+        }
+        ReportUnexplained(error);
+    }
+    return false;
+}
+
+void Rasterizer::FinishCheckedDraw(const GraphicsProgram& program, const AttachedTargets& targets,
+                                   u64 microseconds) {
+    const GLenum error = gl::GetError();
+    const u32 refusals = watched_draws.Current().refusals;
+    const auto outcome = watched_draws.After(error != GL_NO_ERROR);
+    if (outcome == DrawWatch::Outcome::Accepted) {
+        return;
+    }
+    const auto& variant = watched_draws.Current();
+    if (outcome == DrawWatch::Outcome::Recovered) {
+        render_stats.recovered.Add();
+        if (variant.number <= MostLoggedVariants) {
+            std::printf("Direct3D 11: variant %u is drawn after %u refusals\n", variant.number, refusals);
+        }
+        return;
+    }
+    render_stats.refused.Add();
+    render_stats.refused_us.Add(microseconds);
+    if (outcome != DrawWatch::Outcome::FirstRefusal || variant.number > MostLoggedVariants) {
+        return;
+    }
+    std::string formats;
+    VideoCore::Extent3D size{};
+    for (const Image* image : targets.color) {
+        formats += fmt::format("{}{:x}", formats.empty() ? "" : ",", image ? image->format->internal_format : 0);
+        size = image ? image->info.size : size;
+    }
+    if (targets.depth) {
+        formats += fmt::format(" depth {:x}", targets.depth->format->internal_format);
+        size = targets.depth->info.size;
+    }
+    const StageModule* fragment = program.fragment;
+    std::printf("Direct3D 11: a draw was refused although its program linked: variant %u, vs %#llx permutation %u, "
+                "ps %#llx permutation %u, program %u, targets %s, %ux%u, GL error %#x (%s), %.1f ms of CPU time; %s\n",
+                variant.number, static_cast<unsigned long long>(program.vertex->info->pgm_hash),
+                program.vertex->permutation,
+                static_cast<unsigned long long>(fragment ? fragment->info->pgm_hash : 0),
+                fragment ? fragment->permutation : 0, program.handle, formats.c_str(), size.width, size.height, error,
+                ErrorMeaning(error), double(microseconds) / 1000.0,
+                CanBeTheProgram(error) ? "the driver does not say whether its shaders or its state caused it"
+                                       : "this error is not about its shaders");
 }
 
 bool Rasterizer::BindTargets(const GraphicsProgram& program, AttachedTargets& targets) {
@@ -1188,7 +1254,7 @@ void Rasterizer::ApplyBlend(const GraphicsProgram& program, const AttachedTarget
 }
 
 void Rasterizer::Draw(bool is_indexed, u32 index_offset, const Vulkan::PreparedDraw*) {
-    ++draws;
+    render_stats.draws.Add();
     if (!FilterDraw()) {
         return;
     }
@@ -1314,6 +1380,15 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset, const Vulkan::PreparedD
         state.PrimitiveRestartIndex(index16 ? 0xFFFFu : 0xFFFFFFFFu);
     }
 
+    if (!rect_list && (is_indexed || quad_list)) {
+        state.BindElementBuffer(ring.Buffer());
+    }
+    const bool check = gles && watched_draws.Before(program->handle, TargetsKey(targets.color, targets.depth)) &&
+                       DrainErrors();
+    std::optional<Stopwatch> draw_clock;
+    if (check) {
+        draw_clock.emplace();
+    }
     const GLsizei instances = GLsizei(regs.num_instances.NumInstances());
     if (rect_tables) {
         gl::DrawArraysInstanced(mode, 0, RectStripVertices, rect_strips);
@@ -1323,12 +1398,10 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset, const Vulkan::PreparedD
         }
         gl::DrawArraysInstanced(mode, 0, RectStripVertices, count / GLsizei(RectVerticesPerRect));
     } else if (gles && (is_indexed || quad_list)) {
-        state.BindElementBuffer(ring.Buffer());
         gl::DrawElementsInstanced(
             mode, count, index16 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT,
             reinterpret_cast<const void*>(uintptr_t(ring.PointerBase() + index_ring_offset)), instances);
     } else if (is_indexed) {
-        state.BindElementBuffer(ring.Buffer());
         gl::DrawElementsInstancedBaseVertex(
             mode, count, index16 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT,
             reinterpret_cast<const void*>(uintptr_t(index_ring_offset)), instances,
@@ -1336,7 +1409,11 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset, const Vulkan::PreparedD
     } else {
         gl::DrawArraysInstanced(mode, GLint(vertex_offset), count, instances);
     }
-    if (++draws_reaching_gl == 1) {
+    if (check) {
+        FinishCheckedDraw(*program, targets, draw_clock->Microseconds());
+    }
+    render_stats.submitted.Add();
+    if (render_stats.submitted == 1) {
         std::printf("OpenGL: first guest draw submitted (vs %#llx, ps %#llx, %d indices)\n",
                     static_cast<unsigned long long>(vs_info.pgm_hash),
                     static_cast<unsigned long long>(
@@ -1488,6 +1565,27 @@ void Rasterizer::OnFlip() {
     watch->AdvanceFrame();
     texture_cache.NextFrame();
     ForgetStreamCopies();
+    if (const GLenum error = gles ? gl::GetError() : GL_NO_ERROR; error != GL_NO_ERROR) {
+        ReportUnexplained(error);
+        watched_draws.Recheck();
+    }
+    if (frame_clock) {
+        CountFrame(render_stats, frame_clock->Microseconds());
+        if (TotalsAreDue(render_stats.frames)) {
+            LogRenderTotals();
+        }
+    }
+    frame_clock.emplace();
+}
+
+void LogRenderTotals() {
+    if (render_stats.frames != 0) {
+        const auto& settings = TsrSettings::Get();
+        std::fputs(TotalsText(render_stats, totals_renderer, settings.image_width, settings.image_height,
+                              settings.window_width, settings.window_height)
+                       .c_str(),
+                   stdout);
+    }
 }
 
 void Rasterizer::ResetState() {

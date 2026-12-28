@@ -12,6 +12,7 @@
 #include "video_core/renderer_opengl/gl_capabilities.h"
 #include "video_core/renderer_opengl/gl_detile.h"
 #include "video_core/renderer_opengl/gl_state.h"
+#include "video_core/renderer_opengl/gl_stats.h"
 #include "video_core/renderer_opengl/gl_texture_cache.h"
 
 namespace OpenGL {
@@ -276,6 +277,7 @@ void TextureCache::NoteGpuWrite(VAddr address, u64 size) {
 }
 
 void TextureCache::UploadLevel(Image& image, u32 level, const u8* data, u32 pitch, u32 rows) {
+    render_stats.uploads.Add();
     const auto& info = image.info;
     const auto* format = image.format;
     const u32 element_bytes = info.num_bits / 8;

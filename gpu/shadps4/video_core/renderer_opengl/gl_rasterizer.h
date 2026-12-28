@@ -5,6 +5,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -13,9 +14,11 @@
 #include "video_core/renderer_backend.h"
 #include "video_core/renderer_opengl/gl_api.h"
 #include "video_core/renderer_opengl/gl_capabilities.h"
+#include "video_core/renderer_opengl/gl_draw_watch.h"
 #include "video_core/renderer_opengl/gl_guest_watch.h"
 #include "video_core/renderer_opengl/gl_shader_cache.h"
 #include "video_core/renderer_opengl/gl_state.h"
+#include "video_core/renderer_opengl/gl_stats.h"
 #include "video_core/renderer_opengl/gl_stream_ring.h"
 #include "video_core/renderer_opengl/gl_texture_cache.h"
 
@@ -121,6 +124,9 @@ private:
     bool UniformChanged(Sent& sent, const Value& value);
     bool BindTargets(const GraphicsProgram& program, AttachedTargets& targets);
     GLuint FramebufferFor(const AttachedTargets& targets);
+    void ReportUnexplained(GLenum error);
+    bool DrainErrors();
+    void FinishCheckedDraw(const GraphicsProgram& program, const AttachedTargets& targets, u64 microseconds);
     void ClearTargets(const AttachedTargets& targets);
     void BindStage(const Shader::Info& info, StageLocations& locations,
                    const Shader::Backend::GLSL::Stage& glsl);
@@ -190,8 +196,8 @@ private:
     static constexpr bool indexed_rect_tables = false;
     std::unordered_set<std::string> reported;
     std::unordered_set<const char*> reported_literals;
-    u64 draws{};
-    u64 draws_reaching_gl{};
+    DrawWatch watched_draws;
+    std::optional<Stopwatch> frame_clock;
 };
 
 } // namespace OpenGL

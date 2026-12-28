@@ -36,6 +36,7 @@
 #include "core/signals.h"
 #include "sdl_window.h"
 #include "video_core/amdgpu/liverpool.h"
+#include "video_core/renderer_opengl/gl_stats.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/surface_capture.h"
 
@@ -249,6 +250,7 @@ extern "C" int tsrgpu_init(const TsrGpuConfig* config) {
         tsr_startup_phase("runtime window closed");
         LOG_INFO(Frontend, "Window closed by user");
         std::puts("Runtime: window closed by user");
+        OpenGL::LogRenderTotals();
         runtime_report();
         runtime_log_mark_clean_exit();
         runtime_log_finalize();

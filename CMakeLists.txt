@@ -342,6 +342,38 @@ foreach(test tsr-bugreports05-tests tsr-bugreports05-build-tests tsr-bugreports0
     target_compile_options(${test} PRIVATE -Werror)
     target_link_libraries(${test} PRIVATE tsr_launcher_core Zydis::Zydis ${TSR_TEST_SYSTEM_LIBS})
 endforeach()
+# Loops of guest shaders as GLSL, run by an interpreter and judged by the offline compilers, and the OpenGL renderer over a
+# simulated ANGLE that forgets failures; no context.
+foreach(part shader-tests draw-tests counterproofs corpus-tests review-tests review-counterproofs)
+    set(test tsr-bugreports06-${part})
+    string(REPLACE "-" "_" source ${part})
+    tsr_add_test(${test} tests/bugreports06_${source}.cpp)
+    set_target_properties(${test} PROPERTIES CXX_STANDARD 23)
+    target_include_directories(${test} PRIVATE launcher gpu/shadps4 ${CMAKE_BINARY_DIR}/gpu/include
+        gpu/third_party/gcn/include gpu/third_party/half/include gpu/third_party/xbyak
+        gpu/third_party/sirit/externals/SPIRV-Headers/include)
+    target_compile_definitions(${test} PRIVATE TSR_GLSLANG="${GLSLANG_COMPILER}")
+    target_link_libraries(${test} PRIVATE tsrgpu tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS} $<$<BOOL:${WIN32}>:onecore>)
+    if (WIN32)
+        target_link_options(${test} PRIVATE -Wl,--disable-high-entropy-va)
+    endif()
+endforeach()
+foreach(part draw-tests counterproofs review-tests review-counterproofs)
+    target_sources(tsr-bugreports06-${part} PRIVATE tests/bugreports02_saves.c src/runtime_file.c ${TSR_TEST_COMPAT_SOURCES})
+endforeach()
+# The recompiler without its two corrections of report 13S-MQVR5U, for the comparison of the nine builds' shaders.
+set(TSR_BUGREPORTS06_BEFORE ${CMAKE_BINARY_DIR}/bugreports06_before)
+foreach(source frontend/structured_control_flow ir/passes/phi_simplification_pass recompiler)
+    set(file ${CMAKE_SOURCE_DIR}/gpu/shadps4/shader_recompiler/${source}.cpp)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${file})
+    file(READ ${file} text)
+    string(REPLACE "forward_node->type != StatementType::Break" "true" text "${text}")
+    string(REPLACE " || op == IR::Opcode::GetUserData" "" text "${text}")
+    get_filename_component(name ${source} NAME)
+    file(CONFIGURE OUTPUT ${TSR_BUGREPORTS06_BEFORE}/before_${name}.cpp CONTENT "${text}" @ONLY)
+endforeach()
+target_sources(tsr-bugreports06-corpus-tests PRIVATE tests/bugreports06_before.cpp)
+target_include_directories(tsr-bugreports06-corpus-tests PRIVATE ${TSR_BUGREPORTS06_BEFORE})
 # The renderer's pipeline cache over a simulated Vulkan driver, and the bug report's scrubber; links the video core, no loader.
 tsr_add_test(tsr-bugreports01-tests tests/bugreports01_tests.cpp tests/bugreports01_refusals.cpp)
 set_target_properties(tsr-bugreports01-tests PROPERTIES CXX_STANDARD 23)

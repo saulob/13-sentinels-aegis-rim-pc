@@ -344,6 +344,7 @@ Windows 10 1903+ with [MSYS2](https://www.msys2.org/) CLANG64:
 .\tools\test.ps1 -Group BugReports03  # the unrecognized European base game
 .\tools\test.ps1 -Group BugReports04  # incomplete installations, unreadable packages, unsupported versions
 .\tools\test.ps1 -Group BugReports05  # processors without MOVBE, BMI1 or LZCNT
+.\tools\test.ps1 -Group BugReports06  # loops of guest shaders with OpenGL and Direct3D 11
 ```
 
 The output is `build\cmake\clang64\bin\13_sentinels_aegis_rim.exe` (launcher and game in one program) and the update
