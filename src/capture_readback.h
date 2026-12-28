@@ -27,6 +27,8 @@ CaptureReadbackLocate capture_readback_locate(const uint8_t *image, uint64_t siz
 
 /* Looks for the detiler by its code: the one that code elsewhere calls, which only the thumbnail encoder does. */
 void capture_readback_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey);
+/* The same against some of the known builds only. */
+void capture_readback_survey_with(const uint8_t *image, uint64_t size, const CodeReferences *references, CodeSurvey *survey);
 
 /* Brings the surface's pixels to guest memory; 1 when it did. */
 typedef int (*CaptureReadbackHandler)(const TsrGpuSurface *surface);

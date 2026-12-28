@@ -54,6 +54,14 @@ CanonicalIdentity CanonicalIdentityOf(std::span<const uint8_t> file, const SelfI
 // and SHA-256. Nothing of the contents themselves.
 std::vector<std::string> DescribeSelf(std::span<const uint8_t> file, const SelfImage& image);
 
+// The parts of a whole file its canonical identity covers, in the order of its program headers.
+struct SegmentPrint {
+    size_t index = 0;
+    ProgramHeader header{};
+    std::string sha256;
+};
+std::vector<SegmentPrint> LoadedSegments(const SelfImage& image);
+
 enum class FileKind {
     kOfficial,     // the build's own file
     kKnownVariant, // a registered other packaging of it

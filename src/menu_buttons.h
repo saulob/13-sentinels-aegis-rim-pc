@@ -34,6 +34,8 @@ MenuButtonsLocate menu_buttons_locate(const uint8_t *image, uint64_t size, const
 
 /* Looks for the same code in the image of any build. */
 void menu_buttons_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey);
+/* The same against some of the known builds only. */
+void menu_buttons_survey_with(const uint8_t *image, uint64_t size, const CodeReferences *references, CodeSurvey *survey);
 
 /* 1 when Circle confirms in this run: `wanted`, and the build is a verified one. Prints which layout runs and why. */
 int menu_buttons_select(const uint8_t *image, uint64_t size, const char *build, int wanted);

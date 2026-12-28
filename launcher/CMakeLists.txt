@@ -32,14 +32,14 @@ target_link_libraries(tsr_imgui_sdl PUBLIC SDL3::SDL3)
 # Game files (check, PKG unpacking, install, boot image), the trophies (src/trophies), the settings file and the Display
 # options: no window needed (tests link only this).
 find_package(ZLIB REQUIRED)
-add_library(tsr_launcher_core STATIC aspect.c boot_image.cpp build_diagnostics.cpp build_survey.cpp controller_prompts.cpp cpk_patch.cpp
+add_library(tsr_launcher_core STATIC aspect.c boot_image.cpp build_diagnostics.cpp build_map.cpp build_survey.cpp controller_prompts.cpp cpk_patch.cpp
     language_support.cpp
     executable_identity.cpp file_browser.cpp folder_dialog.cpp game_files.cpp game_install.cpp
     game_process.cpp game_profile.cpp header_art.cpp http_post.cpp incident_client.cpp incident_report.cpp install_fs.cpp
-    install_lock.cpp install_report.cpp install_source.cpp json_lite.cpp
+    install_lock.cpp install_report.cpp install_source.cpp installed_files.cpp json_lite.cpp
     log_scrubber.cpp mods/glyph_tables.cpp mods/mod_game.cpp mods/mod_import.cpp mods/mod_manifest.cpp mods/mod_plan.cpp
     mods/mod_prompts.cpp mods/mod_runtime.cpp mods/mod_store.cpp mods/text_table.cpp
-    options.cpp page_icons.cpp paths.cpp pkg_extract.cpp report_history.cpp resolution.c settings.cpp
+    options.cpp page_icons.cpp paths.cpp pkg_extract.cpp report_history.cpp report_log.cpp resolution.c segment_references.cpp settings.cpp title_facts.cpp
     trophy_content.cpp
     ${PROJECT_SOURCE_DIR}/src/trophies/trophy_data.cpp ${PROJECT_SOURCE_DIR}/src/trophies/trophy_key.cpp
     ${PROJECT_SOURCE_DIR}/src/trophies/trophy_pack.cpp ${PROJECT_SOURCE_DIR}/src/trophies/trophy_runtime.cpp
@@ -197,6 +197,55 @@ endforeach()
 add_executable(tsr-bugreports03-counterproofs EXCLUDE_FROM_ALL ../tests/bugreports03_counterproofs.cpp ${TSR_FAULTY_RULES})
 target_link_libraries(tsr-bugreports03-counterproofs PRIVATE tsr_launcher_core)
 target_include_directories(tsr-bugreports03-counterproofs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# Unsupported Asian versions, incomplete installations and unreadable packages; the counterproofs as above.
+add_executable(tsr-bugreports04-install-tests EXCLUDE_FROM_ALL ../tests/bugreports04_install_tests.cpp game_install_ui.cpp package_browser.cpp)
+target_link_libraries(tsr-bugreports04-install-tests PRIVATE tsr_launcher_core trg_launcher_headless ZLIB::ZLIB)
+add_executable(tsr-bugreports04-package-tests EXCLUDE_FROM_ALL ../tests/bugreports04_package_tests.cpp)
+target_link_libraries(tsr-bugreports04-package-tests PRIVATE tsr_launcher_core ZLIB::ZLIB)
+set(TSR_FAULTY_RULES)
+foreach(rule executable_identity game_files game_install install_fs install_report installed_files pkg_extract)
+    list(APPEND TSR_FAULTY_RULES ../tests/bugreports04_defects/${rule}.cpp)
+endforeach()
+add_executable(tsr-bugreports04-counterproofs EXCLUDE_FROM_ALL ../tests/bugreports04_counterproofs.cpp ${TSR_FAULTY_RULES})
+target_link_libraries(tsr-bugreports04-counterproofs PRIVATE tsr_launcher_core ZLIB::ZLIB)
+target_include_directories(tsr-bugreports04-counterproofs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# The build map of an unsupported game and its way into a report; the counterproofs as above.
+add_executable(tsr-bugreports04-map-tests EXCLUDE_FROM_ALL ../tests/bugreports04_map_tests.cpp)
+target_link_libraries(tsr-bugreports04-map-tests PRIVATE tsr_launcher_core ZLIB::ZLIB)
+add_executable(tsr-bugreports04-report-tests EXCLUDE_FROM_ALL ../tests/bugreports04_report_tests.cpp game_install_ui.cpp incident_page.cpp
+    my_reports_page.cpp)
+set(TSR_FAULTY_RULES)
+foreach(rule build_diagnostics build_map build_survey executable_identity incident_report log_scrubber)
+    list(APPEND TSR_FAULTY_RULES ../tests/bugreports04_map_defects/${rule}.cpp)
+endforeach()
+add_executable(tsr-bugreports04-map-counterproofs EXCLUDE_FROM_ALL ../tests/bugreports04_map_counterproofs.cpp game_install_ui.cpp
+    incident_page.cpp my_reports_page.cpp ${TSR_FAULTY_RULES})
+# Long logs in a report, sent and read back; the counterproofs as above.
+add_executable(tsr-bugreports04-logs-tests EXCLUDE_FROM_ALL ../tests/bugreports04_logs_tests.cpp game_install_ui.cpp incident_page.cpp
+    my_reports_page.cpp)
+set(TSR_FAULTY_RULES)
+foreach(rule build_diagnostics incident_client incident_report log_scrubber report_log)
+    list(APPEND TSR_FAULTY_RULES ../tests/bugreports04_logs_defects/${rule}.cpp)
+endforeach()
+add_executable(tsr-bugreports04-logs-counterproofs EXCLUDE_FROM_ALL ../tests/bugreports04_logs_counterproofs.cpp game_install_ui.cpp
+    incident_page.cpp my_reports_page.cpp ${TSR_FAULTY_RULES})
+# Code and letters looked for without their reference, and the diagnosis kept whole in a log's report; the counterproofs as above.
+add_executable(tsr-bugreports04-discovery-tests EXCLUDE_FROM_ALL ../tests/bugreports04_discovery_tests.cpp)
+target_link_libraries(tsr-bugreports04-discovery-tests PRIVATE tsr_launcher_core tsr_hooks ZLIB::ZLIB)
+add_executable(tsr-bugreports04-preservation-tests EXCLUDE_FROM_ALL ../tests/bugreports04_preservation_tests.cpp game_install_ui.cpp
+    incident_page.cpp my_reports_page.cpp)
+set(TSR_FAULTY_RULES)
+foreach(rule build_map build_survey incident_report log_scrubber report_log)
+    list(APPEND TSR_FAULTY_RULES ../tests/bugreports04_discovery_defects/${rule}.cpp)
+endforeach()
+add_executable(tsr-bugreports04-discovery-counterproofs EXCLUDE_FROM_ALL ../tests/bugreports04_discovery_counterproofs.cpp
+    game_install_ui.cpp incident_page.cpp my_reports_page.cpp ${TSR_FAULTY_RULES})
+target_link_libraries(tsr-bugreports04-discovery-counterproofs PRIVATE tsr_hooks)
+foreach(test tsr-bugreports04-report-tests tsr-bugreports04-map-counterproofs tsr-bugreports04-logs-tests tsr-bugreports04-logs-counterproofs
+        tsr-bugreports04-preservation-tests tsr-bugreports04-discovery-counterproofs)
+    target_link_libraries(${test} PRIVATE tsr_launcher_core trg_launcher_headless ZLIB::ZLIB)
+    target_include_directories(${test} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/gpu/shim)
+endforeach()
 # The developer's replies and test requests: with launcher 0.1.0 beside this one, and My Reports in the real launcher frame.
 add_executable(tsr-bug-report-feedback-tests EXCLUDE_FROM_ALL ../tests/bug_report_feedback_tests.cpp
     ../tests/legacy_report_history/legacy_report_history.cpp)
@@ -231,6 +280,10 @@ add_executable(tsr-mods-ui-tests EXCLUDE_FROM_ALL ../tests/mods_ui_tests.cpp mod
     package_browser.cpp)
 target_link_libraries(tsr-mods-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
 foreach(test tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnosis-tests tsr-bugreports03-tests tsr-bugreports03-counterproofs
+        tsr-bugreports04-install-tests tsr-bugreports04-package-tests tsr-bugreports04-counterproofs
+        tsr-bugreports04-map-tests tsr-bugreports04-report-tests tsr-bugreports04-map-counterproofs
+        tsr-bugreports04-logs-tests tsr-bugreports04-logs-counterproofs
+        tsr-bugreports04-discovery-tests tsr-bugreports04-preservation-tests tsr-bugreports04-discovery-counterproofs
         tsr-bug-report-feedback-tests tsr-bug-report-ui-tests
         tsr-menu-buttons-ui-tests
         tsr-cheats-ui-tests tsr-ultrawide-ui-tests tsr-mods-tests tsr-mod-install-tests tsr-russian-translation-tests tsr-localization-tests tsr-mods-ui-tests)

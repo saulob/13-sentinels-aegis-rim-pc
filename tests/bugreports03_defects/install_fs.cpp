@@ -19,7 +19,7 @@ bool IsOrdinaryFile(const fs::path& path, bool& ordinary, FsError& error) {
     return looked;
 }
 
-bool OpenToRead(const fs::path& path, std::ifstream& in, uint64_t& size, FsError& error) {
+bool OpenToRead(const fs::path& path, OpenFile& in, uint64_t& size, FsError& error) {
     const bool opened = SoundOpenToRead(path, in, size, error);
     if (opened && defects::Has(Defect::kAcceptIncompletePackage)) {
         size = uint64_t(1) << 40;

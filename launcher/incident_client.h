@@ -27,14 +27,20 @@ struct ServiceEndpoint {
 // `override_url` (the environment) wins over `built_in` when it is not empty.
 ServiceEndpoint ResolveEndpoint(std::string_view built_in, std::string_view override_url);
 
+// REPORT.bodyBytes of server/13-sentinels-bug-reports/src/reports.js.
+inline constexpr size_t kMostRequestBytes = 4 * 1024 * 1024;
+// A whole report goes one way in each of these; every other request keeps the small limits.
+inline constexpr HttpLimits kSendLimits{8000, 90000, 60000, 180000, 256 * 1024};
+inline constexpr HttpLimits kReadLimits{8000, 15000, 90000, 120000, 4 * 1024 * 1024};
+
 struct ServiceConfig {
     ServiceEndpoint endpoint;
     PostJson post = PostJsonOverHttps;
-    HttpLimits limits;
+    HttpLimits limits, send_limits = kSendLimits, read_limits = kReadLimits;
     std::function<void(const std::string&)> log; // never receives a receipt or any report text
 };
 
-enum class ReportOutcome { kSent, kRecentLimit, kDailyLimit, kUnreachable, kTimedOut, kCertificate, kRefused, kServiceError, kNotConfigured };
+enum class ReportOutcome { kSent, kRecentLimit, kDailyLimit, kUnreachable, kTimedOut, kCertificate, kRefused, kTooLarge, kServiceError, kNotConfigured };
 
 // What a failed transfer or an answer code means for the page.
 ReportOutcome OutcomeOfFailure(HttpFailure failure);

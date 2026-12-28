@@ -92,7 +92,7 @@ accepted SHA-256 or canonical identity for every module that ends up in the game
 brings `ROBO_PATCH_US.CPK`; only its packaging for older firmware brings modules. With the official one the reported
 `libc.prx` would stay, which is refused.
 
-## Recognized but not supported: CUSA18093 VERSION 01.02
+## Recognized but not supported: CUSA18093 VERSION 01.02 and 01.00
 
 Issue 5 reports a second Asian base game with the title ID, content ID and APP_VER of the supported one. No copy was
 available to examine, so this table is all that is known of it:
@@ -117,9 +117,14 @@ available to examine, so this table is all that is known of it:
 `kRecognizedEditions` in `launcher/game_profile.cpp` holds these values only to name the edition and to say whether other
 files are the reported ones. It is no build: it has no sites, no boot image and no languages, and it is never installed.
 The report of issue 5 was made before the canonical identity, the segment hashes and the feature diagnosis existed, so a
-new one is needed ([BUG_REPORTS.md](BUG_REPORTS.md#versions-of-the-game-the-port-does-not-support)). Once its files have
+new one is needed, with the [build map](BUG_REPORTS.md#the-build-map). Once its files have
 been examined, a `GameBuild` with `edition` set gets a key, a folder and a boot image apart from the VERSION 01.01 ones;
 both share the saves of CUSA18093.
+
+Report 13S-2HFTUB is about a third one, VERSION 01.00, from packages whose file names say CUSA10602 (Japan). Its
+`eboot.bin` has 15,999,845 bytes (`3cf17364…8297`), its three modules are those of the Japanese 1.00, and it has
+`ROBO_CN.CPK`, `ROBO_KO.CPK` and `ROBO_TW.CPK` with the sizes above. No copy was available either, and no update of
+CUSA18093 is known, so it is only named, as 01.02 is.
 
 ## Executable
 

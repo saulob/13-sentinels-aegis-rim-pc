@@ -334,7 +334,7 @@ void TestReport(const fs::path& scratch) {
     std::sort(ours.begin(), ours.end());
     CHECK(theirs == ours && theirs.size() == 14);
 
-    // The description is limited to 500 characters, the log to 64 KiB.
+    // The description is limited to 500 characters, the log to 512 KiB.
     const auto long_description = BuildIncidentPackage(std::string(900, 'x'), log, Report(), Facts());
     CHECK(long_description && CountCharacters(long_description->Value("description")) == kMostDescriptionCharacters);
     const auto euro = BuildIncidentPackage(std::string("\xE2\x82\xAC") + std::string(699, 'x') + std::string(300, 'y'), log, Report(), Facts());
@@ -345,13 +345,13 @@ void TestReport(const fs::path& scratch) {
     CHECK(!BuildIncidentPackage(description, LogOf(MakeLog(folder, 13, "\n  \n", 5)), Report(), Facts()));
 
     std::string big = kHead;
-    for (int line = 0; big.size() < 400 * 1024; ++line) big += "frame " + std::to_string(line) + " presented in 16.6 ms, nothing unusual here\n";
+    for (int line = 0; big.size() < 900 * 1024; ++line) big += "frame " + std::to_string(line) + " presented in 16.6 ms, nothing unusual here\n";
     const GameLog big_log = LogOf(MakeLog(folder, 14, big, 5));
     const auto clipped = BuildIncidentPackage(description, big_log, Report(), Facts());
     CHECK(clipped && clipped->Value("log_text").size() <= kMostLogBytes && clipped->Value("log_clipped") == "yes");
-    CHECK(clipped && clipped->Value("log_text").starts_with("frame ") && clipped->Value("log_text").back() == '\n');
+    CHECK(clipped && clipped->Value("log_text").starts_with("Shortened for this report: ") && big.ends_with(LastBytes(clipped->Value("log_text"), 100000)) && clipped->Value("log_text").back() == '\n');
     CHECK(clipped && clipped->Value("gpu") == "NVIDIA GeForce RTX 4070" && clipped->Value("renderer") == "Vulkan");
-    CHECK(clipped && !Has(clipped->Value("log_text"), "Renderer: selected"));
+    CHECK(clipped && Has(clipped->Value("log_text"), "Renderer: selected"));
     if (clipped) CheckAgainstServiceRules(*clipped);
 
     ReportFacts odd = Report();
@@ -435,7 +435,7 @@ void TestClient(const fs::path& scratch) {
     CHECK(sent.outcome == ReportOutcome::kSent && sent.ticket == "13S-ABCDEF" && sent.credential == kReceipt && sent.submitted_at == 1700000000000);
     CHECK(wire.calls.size() == 1 && wire.calls[0].first == "https://reports.example/v1/reports");
     CHECK(wire.calls[0].second == IncidentRequestJson(package));
-    CHECK(wire.limits.connect_ms <= 15000 && wire.limits.total_ms <= 60000 && wire.limits.total_ms > 0 && wire.limits.most_reply_bytes <= 1 << 20);
+    CHECK(wire.limits.connect_ms <= 15000 && wire.limits.total_ms <= 180000 && wire.limits.total_ms > 0 && wire.limits.most_reply_bytes <= 1 << 20);
     for (const std::string& line : lines) CHECK(!Has(line, kReceipt) && !Has(line, "froze") && !Has(line, package.Value("log_text").substr(0, 20)));
     CHECK(!lines.empty());
 
@@ -454,7 +454,7 @@ void TestClient(const fs::path& scratch) {
         {HttpFailure::kNone, 429, R"({"error":"daily_limit"})", ReportOutcome::kDailyLimit},
         {HttpFailure::kNone, 429, "not json", ReportOutcome::kRecentLimit},
         {HttpFailure::kNone, 400, R"({"error":"bad_request"})", ReportOutcome::kRefused},
-        {HttpFailure::kNone, 413, R"({"error":"too_large"})", ReportOutcome::kRefused},
+        {HttpFailure::kNone, 413, R"({"error":"too_large"})", ReportOutcome::kTooLarge},
         {HttpFailure::kNone, 403, R"({"error":"origin_not_allowed"})", ReportOutcome::kRefused},
         {HttpFailure::kNone, 500, "oops", ReportOutcome::kServiceError},
         {HttpFailure::kNone, 502, R"({"error":"unavailable"})", ReportOutcome::kServiceError},

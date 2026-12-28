@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "code_shape.h"
 #include "code_signature.h"
 
 /* The logo scene's wait: the layout-finished test, then the button poll; either advances to the fade-out state. The
@@ -55,6 +56,7 @@ typedef struct {
 static const SceneShape kWestern = SHAPE(kSceneWestern, 26);
 static const SceneShape kRegisterTest = SHAPE(kSceneRegisterTest, 22);
 static const SceneShape kFallThrough = SHAPE(kSceneFallThrough, 22);
+static const SceneShape *const kShapes[] = {&kWestern, &kRegisterTest, &kFallThrough};
 enum { kCallLength = 5 };
 
 /* any_player_pressed: walks the player pads through the scene's input mask. */
@@ -140,14 +142,120 @@ SkipIntroLocate skip_intro_locate(const uint8_t *image, uint64_t size, const cha
     return skip_intro_locate_why(image, size, build, site, NULL, 0);
 }
 
-void skip_intro_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey) {
-    static const SceneShape *const kShapes[] = {&kWestern, &kRegisterTest, &kFallThrough};
+enum { kScenePoint, kCallPoint, kPollPoint, kPollLength = sizeof(kPoll) / sizeof(*kPoll) };
+
+static uint32_t known_point(const char *build, size_t point) {
+    for (size_t i = 0; i < sizeof(kBuilds) / sizeof(*kBuilds); ++i) {
+        if (strcmp(build, kBuilds[i].build)) continue;
+        return point == kScenePoint ? kBuilds[i].scene : point == kCallPoint ? kBuilds[i].scene + kBuilds[i].shape->call : kBuilds[i].poll;
+    }
+    return 0;
+}
+
+static int shape_known(const CodeReferences *references, const SceneShape *shape) {
+    for (size_t i = 0; i < sizeof(kBuilds) / sizeof(*kBuilds); ++i) {
+        if (kBuilds[i].shape == shape && code_reference(references, kBuilds[i].build)) return 1;
+    }
+    return 0;
+}
+
+static uint32_t known_nowhere(const void *context, size_t build, size_t place) {
+    (void)context, (void)build, (void)place;
+    return 0;
+}
+
+static uint32_t called_poll(const void *context, size_t site) {
+    (void)site;
+    return *(const uint32_t *)context;
+}
+
+/* The places of the second search, which starts from the call the first one found. */
+enum { kWaitCall, kWaitScene, kWaitPlaces, kMostBeforeCall = 0x40 };
+
+typedef struct {
+    const CodeReferences *references;
+    uint32_t call;
+} Wait;
+
+static uint32_t known_wait(const void *context, size_t build, size_t place) {
+    const Wait *const wait = context;
+    if (!code_reference(wait->references, kBuilds[build].build)) return 0;
+    return kBuilds[build].scene + (place == kWaitCall ? kBuilds[build].shape->call : 0);
+}
+
+static int before_call(const void *context, size_t site, uint32_t at) {
+    const Wait *const wait = context;
+    return site != kWaitScene || (at < wait->call && wait->call - at <= kMostBeforeCall);
+}
+
+/* Where the wait begins, by its structure just before the call. */
+static CodeShapePlace find_scene(const uint8_t *image, uint64_t size, const CodeReferences *references, uint32_t call) {
+    enum { SHAPES = sizeof(kShapes) / sizeof(*kShapes) };
+    CodeShape shapes[SHAPES][kWaitPlaces] = {{{0}}};
+    CodeShapePlace places[kWaitPlaces] = {{0}};
+    Wait wait = {references, call};
+    for (size_t i = 0; i < SHAPES; ++i)
+        if (shape_known(references, kShapes[i])) shapes[i][kWaitScene] = (CodeShape){kShapes[i]->code, kShapes[i]->length, 0};
+    places[kWaitCall] = (CodeShapePlace){CODE_FOUND_EXACT, call, 0, 0, 0, 0, 0};
+    const CodeShapeSearch search = {SHAPES, kWaitPlaces, kWaitPlaces, &shapes[0][0], sizeof(kBuilds) / sizeof(*kBuilds),
+                                    known_wait, &wait, NULL, before_call, NULL, NULL, NULL};
+    code_shape_find(image, size, &search, places);
+    return places[kWaitScene];
+}
+
+/* The scene's poll call by its structure: among the calls of the poll function, the one with the wait's code around it. */
+static CodeShapePlace find_call(const uint8_t *image, uint64_t size, const CodeReferences *references, uint32_t poll) {
+    enum { SHAPES = sizeof(kShapes) / sizeof(*kShapes) };
+    CodeShape shapes[SHAPES] = {{0}};
+    CodeShapePlace place = {0};
+    for (size_t i = 0; i < SHAPES; ++i)
+        if (shape_known(references, kShapes[i])) shapes[i] = (CodeShape){kShapes[i]->code, kShapes[i]->length, kShapes[i]->call};
+    const CodeShapeSearch search = {SHAPES, 1, 1, shapes, 0, known_nowhere, &poll, NULL, NULL, called_poll, NULL, NULL};
+    code_shape_find(image, size, &search, &place);
+    return place;
+}
+
+static void survey_points(const uint8_t *image, uint64_t size, const CodeReferences *references, size_t scenes, uint32_t scene,
+                          const SceneShape *shape, CodeSurvey *survey) {
+    static const char kSceneName[] = "logo scene code", kCallName[] = "button poll call", kPollName[] = "button poll function";
+    survey->known = known_point;
+    CodePoint *const code = code_survey_point(survey, kSceneName, 1, (uint32_t)scenes, scene, shape ? (uint32_t)shape->length : 0);
+    if (!shape) {
+        for (size_t i = 0; i < sizeof(kShapes) / sizeof(*kShapes); ++i) {
+            if (shape_known(references, kShapes[i])) code_survey_near(code, image, size, kShapes[i]->code, kShapes[i]->length, 0);
+        }
+        uint64_t poll = 0;
+        CodePoint *const call = code_survey_point(survey, kCallName, 1, 0, 0, kCallLength);
+        call->needs = kSceneName;
+        const size_t polls = code_signature_count(image, size, kPoll, kPollLength, &poll);
+        code_survey_near(code_survey_point(survey, kPollName, 1, (uint32_t)polls, (uint32_t)poll, kPollLength), image, size, kPoll,
+                         kPollLength, 0);
+        if (polls != 1) return;
+        const CodeShapePlace place = find_call(image, size, references, (uint32_t)poll);
+        code_survey_found(call, image, size, &place, kPollName);
+        if (call->found != 1) return;
+        const CodeShapePlace scene_place = find_scene(image, size, references, call->offset);
+        code_survey_found(code, image, size, &scene_place, kCallName);
+        return;
+    }
+    const uint32_t call = scene + shape->call;
+    int32_t displacement;
+    memcpy(&displacement, image + call + 1, 4);
+    const int64_t poll = (int64_t)call + kCallLength + displacement;
+    const int inside = poll >= 0 && (uint64_t)poll + kPollLength <= size;
+    code_survey_point(survey, kCallName, 1, (uint32_t)(poll >= 0 && (uint64_t)poll < size), call, kCallLength);
+    CodePoint *const function = code_survey_point(survey, kPollName, 1, (uint32_t)inside, (uint32_t)poll, kPollLength);
+    if (inside && !code_signature_matches(image + poll, kPoll, kPollLength)) function->problem = "code differs";
+}
+
+void skip_intro_survey_with(const uint8_t *image, uint64_t size, const CodeReferences *references, CodeSurvey *survey) {
     memset(survey, 0, sizeof(*survey));
     size_t scenes = 0;
     uint64_t scene = 0;
     const SceneShape *shape = NULL;
     for (size_t i = 0; i < sizeof(kShapes) / sizeof(*kShapes); ++i) {
         uint64_t first = 0;
+        if (!shape_known(references, kShapes[i])) continue;
         const size_t matches = code_signature_count(image, size, kShapes[i]->code, kShapes[i]->length, &first);
         if (matches && !scenes) {
             scene = first;
@@ -156,9 +264,10 @@ void skip_intro_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey) 
         scenes += matches;
     }
     code_survey_check(survey, "logo scene code", 1, (uint32_t)scenes, (uint32_t)scene);
+    survey_points(image, size, references, scenes, (uint32_t)scene, shape, survey);
     if (!shape) return;
     for (size_t i = 0; i < sizeof(kBuilds) / sizeof(*kBuilds); ++i) {
-        if (kBuilds[i].shape == shape) code_survey_like(survey, kBuilds[i].build);
+        if (kBuilds[i].shape == shape && code_reference(references, kBuilds[i].build)) code_survey_like(survey, kBuilds[i].build);
     }
     const uint32_t call = (uint32_t)scene + shape->call;
     int32_t displacement;
@@ -172,6 +281,8 @@ void skip_intro_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey) 
     check_site(image, size, &found, NULL, survey->problem, sizeof(survey->problem));
     code_survey_range(survey, call, kCallLength);
 }
+
+void skip_intro_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey) { skip_intro_survey_with(image, size, NULL, survey); }
 
 size_t skip_intro_stub_bytes(void) { return guest_hook_stub_size(); }
 

@@ -56,6 +56,23 @@ LzcntCompatStatus lzcnt_compat_check(const uint8_t *image, uint64_t size, uint64
 
 /* Counts the LZCNT instructions in the `code` ranges and compares them, in order, with every known build's. */
 void lzcnt_compat_survey(const uint8_t *image, uint64_t size, const CodeRange *code, size_t code_count, CodeSurvey *survey);
+/* The same against some of the known builds only. */
+void lzcnt_compat_survey_with(const uint8_t *image, uint64_t size, const CodeRange *code, size_t code_count,
+                              const CodeReferences *references, CodeSurvey *survey);
+
+/* An LZCNT, with the known shape (lzcnt_builds[build].shapes[shape]) whose bytes are around it. */
+typedef struct {
+    uint32_t offset;
+    uint8_t length; /* 0: no known shape is there, and `offset` is the instruction's */
+    uint8_t build, shape;
+    uint8_t others;       /* known shapes that also fit and begin or end elsewhere: other cuts of the same code */
+    uint8_t entered;      /* a direct jump leads into the shape; the caller fills it in (code_shape_entered) */
+    uint32_t instruction; /* where the LZCNT itself is, whatever is cut around it */
+} LzcntSite;
+
+/* Takes each LZCNT in the `code` ranges by itself. Returns how many sites there are; `sites` gets the first `most`. */
+size_t lzcnt_compat_sites(const uint8_t *image, uint64_t size, const CodeRange *code, size_t code_count,
+                          const CodeReferences *references, LzcntSite *sites, size_t most);
 
 /* Bytes of stub area the rewrite of any known build needs. */
 size_t lzcnt_compat_stub_bytes(void);

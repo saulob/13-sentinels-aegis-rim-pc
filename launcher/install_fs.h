@@ -4,8 +4,8 @@
 
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -36,6 +36,8 @@ bool OpensWithoutPrefix(const std::filesystem::path& path);
 // Tests only: an error the hook returns fails that operation.
 using FaultHook = std::function<std::error_code(std::string_view operation, const std::filesystem::path& path)>;
 void SetFaultHookForTesting(FaultHook hook);
+// Whether the hook fails an operation that several calls below make up.
+bool FailsInTest(const char* operation, const std::filesystem::path& path, FsError& error);
 
 bool CreateDirectories(const std::filesystem::path& dir, FsError& error);
 bool Rename(const std::filesystem::path& from, const std::filesystem::path& to, FsError& error);
@@ -46,6 +48,17 @@ bool SpaceAvailable(const std::filesystem::path& dir, uint64_t& available, FsErr
 // Deletes a file or a folder with its contents; a link inside is deleted itself, its target is not touched. A missing
 // path is a success.
 bool RemoveTree(const std::filesystem::path& path, FsError& error);
+
+enum class EntryKind { kMissing, kFile, kFolder, kLink, kSpecial, kUnknown };
+// What has this name, without following a link. kUnknown when the system does not tell.
+EntryKind KindOf(const std::filesystem::path& path);
+bool ListNames(const std::filesystem::path& dir, std::vector<std::filesystem::path>& names, FsError& error);
+
+// Renames again for a few seconds while the system refuses: a virus scanner can hold a freshly written folder for a moment.
+bool RenameWithRetry(const std::filesystem::path& from, const std::filesystem::path& to, FsError& error);
+
+// Deletes a folder that has nothing in it.
+bool RemoveEmptyFolder(const std::filesystem::path& path, FsError& error);
 
 // A symbolic link, or a junction or mount point on Windows.
 bool IsLink(const std::filesystem::path& path);
@@ -65,9 +78,33 @@ bool WriteNewFile(const std::filesystem::path& to, const void* data, size_t size
 
 // Whether the file the player chose is an ordinary one, also behind a link. False with `error` when the system cannot tell.
 bool IsOrdinaryFile(const std::filesystem::path& path, bool& ordinary, FsError& error);
-bool OpenToRead(const std::filesystem::path& path, std::ifstream& in, uint64_t& size, FsError& error);
-// `path` only names the file in `error`.
-bool ReadAt(std::ifstream& in, uint64_t offset, void* data, size_t size, const std::filesystem::path& path, FsError& error);
+
+// Calls `read_some(done, data, size)` until `size` bytes are there. It returns the bytes it read, 0 at the end of the file
+// and a negative number for an error. `received` counts the bytes that arrived; true when that is all of them.
+bool ReadAllWith(void* data, size_t size, const std::function<int64_t(size_t done, void* data, size_t size)>& read_some, size_t& received);
+
+class File;
+struct OpenFile {
+    OpenFile();
+    ~OpenFile();
+    OpenFile(const OpenFile&) = delete;
+    OpenFile& operator=(const OpenFile&) = delete;
+    std::unique_ptr<File> file;
+    uint64_t size = 0;
+    int64_t modified = 0;
+};
+bool OpenToRead(const std::filesystem::path& path, OpenFile& in, uint64_t& size, FsError& error);
+// `path` only names the file in `error`. False without an error when the file ended before `size` bytes.
+bool ReadAt(OpenFile& in, uint64_t offset, void* data, size_t size, size_t& received, const std::filesystem::path& path, FsError& error);
+// Whether the file still has the size and the time it was opened with.
+bool IsUnchanged(const OpenFile& in);
+
+// A new file; whatever had the name before is deleted, not written through.
+bool CreateToWrite(const std::filesystem::path& path, OpenFile& out, FsError& error);
+bool WriteTo(OpenFile& out, const void* data, size_t size, const std::filesystem::path& path, FsError& error);
+// Closes the file. One of kSyncBytes or more is written to the drive first, so that a late error is not lost.
+bool FinishWriting(OpenFile& out, const std::filesystem::path& path, FsError& error);
+inline constexpr uint64_t kSyncBytes = 16u << 20;
 
 struct TreeFile {
     std::filesystem::path relative;

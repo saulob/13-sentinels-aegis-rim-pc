@@ -58,6 +58,8 @@ CheatSitesLocate cheat_sites_locate(const uint8_t *image, uint64_t size, const c
 
 /* Looks for the same code in the image of any build. */
 void cheat_sites_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey);
+/* The same against some of the known builds only. */
+void cheat_sites_survey_with(const uint8_t *image, uint64_t size, const CodeReferences *references, CodeSurvey *survey);
 
 size_t cheat_sites_stub_bytes(void);
 

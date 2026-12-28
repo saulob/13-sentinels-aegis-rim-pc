@@ -15,6 +15,7 @@
 #include "build_diagnostics.h"
 #include "game_files.h"
 #include "install_fs.h"
+#include "pkg_extract.h"
 
 namespace tsr {
 
@@ -29,7 +30,6 @@ enum class InstallStatus {
     kIncomplete,
     kReadFailed,
     kOverlapping,
-    kForeignFolder,
     kNoSpace,
     kWriteFailed,
     kPrepareFailed,
@@ -77,9 +77,19 @@ struct InstallResult {
     bool needs_modules = false; // that update has to bring its own sce_module files
     uint64_t space_needed = 0, space_available = 0; // kNoSpace of a folder, when known
     std::string update_title_id, installed_title_id; // kUpdateForOtherTitle
+    // How an installation that failed for a technical reason ended. `stage` is empty for every other result.
+    std::string stage;
+    installfs::FsError cause; // what the system refused in the port's own folders, the first time it did
+    PackageFault fault;       // what is wrong with the package's data
+    std::string folder;       // the port's folder the failure is about, "game/prepared/..."; empty for the selected game
+    std::string rollback;     // why the earlier installation is not back in its place yet
+    uint64_t bytes_done = 0, bytes_total = 0;
+    bool repaired = false;         // it replaced an incomplete installation
+    std::vector<std::string> kept; // folders with files the port did not put into the one that was replaced
     uint64_t bytes = 0;
     size_t files = 0, linked = 0;
-    const GameBuild* build = nullptr; // the build that was installed
+    const GameBuild* build = nullptr;  // the build that was installed
+    const GameBuild* target = nullptr; // the build that was going to be
     bool ok() const {
         return status == InstallStatus::kInstalled || status == InstallStatus::kUpToDate;
     }
@@ -100,6 +110,7 @@ struct InstallHooks {
 // installed base build of its title (kUpdateNeedsBase when that is not installed). Install update (expected kUpdate)
 // refuses an update of another title than the active build's (kUpdateForOtherTitle) before anything is written. On any
 // failure or cancellation that build's current installation is left as it was. `path` is the .pkg file or the game folder.
+// Files of others in the build's folders do not stop an installation; they are kept beside the new one (installed_files.h).
 InstallResult InstallGame(InstallSource source, const std::filesystem::path& path, const GameRoots& roots,
                           const InstallHooks& hooks = {}, std::span<const GameBuild> builds = SupportedBuilds());
 InstallResult InstallFromPackage(const std::filesystem::path& package, const GameRoots& roots,
@@ -172,6 +183,9 @@ bool FinishInterruptedRemovals(const GameRoots& roots, std::span<const GameBuild
 
 // True when the game was chosen in the wrong action: the update package in Install game, or the reverse.
 bool RefusedPackageKind(InstallStatus status);
+
+// How much of the files was in place when an installation stopped; nothing before it started.
+std::string PercentDone(const InstallResult& result);
 
 struct InstallMessage {
     std::string title;

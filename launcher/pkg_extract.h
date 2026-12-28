@@ -16,11 +16,35 @@
 
 namespace tsr {
 
+// Why data of a package could not be used.
+struct PackageFault {
+    enum Kind {
+        kNone,
+        kSystem,         // PackageResult::error says which error
+        kUnexpectedEnd,  // the file ended before data it should have
+        kInvalidRange,   // the package points outside of itself
+        kInvalidBlock,   // a block with an impossible size
+        kDecompression,
+        kDecryption,
+        kNeverWritten,   // the place of the data holds only zeros, which encrypted data never does
+        kSourceChanged,  // another program changed the file
+    };
+    Kind kind = kNone;
+    uint64_t offset = 0, expected = 0, received = 0; // in the package file
+    uint64_t first_block = 0, block_count = 0, block = 0; // block_count 0: no blocks were being read
+    int decompression = 0; // zlib's code
+    bool source_changed = false;
+};
+const char* PackageFaultName(PackageFault::Kind kind);
+
 struct PackageResult {
     enum Code { kOk, kNotPackage, kUnsupported, kIncomplete, kReadFailed, kWriteFailed, kCancelled };
     Code code = kOk;
     std::string detail; // for the log, not the UI
-    installfs::FsError error; // kReadFailed: the system refused, so nothing is known about the contents
+    installfs::FsError error; // the system refused to read the package, or with kWriteFailed to write a file
+    PackageFault fault;       // kReadFailed
+    std::string file;         // the game file it happened in
+    uint64_t bytes_done = 0, bytes_total = 0; // of an extraction, when it failed
     uint64_t bytes_present = 0, bytes_expected = 0; // kIncomplete: a package shorter than its header says
     bool ok() const { return code == kOk; }
 };

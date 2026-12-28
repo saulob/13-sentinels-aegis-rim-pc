@@ -125,6 +125,12 @@ public:
             const std::vector<uint8_t> code = CheatCode("CUSA10602-1.04", CheatSite(site)).bytes;
             bytes_.replace(CheatAt(site), code.size(), reinterpret_cast<const char*>(code.data()), code.size());
         }
+        for (const CheatSite site : {CHEAT_SITE_TERMINAL, CHEAT_SITE_ACTIVE_UNIT}) { // each leads to a variable in the image
+            const uint32_t at = CheatAt(site) + uint32_t(CheatCode("CUSA10602-1.04", site).site);
+            std::string displacement;
+            AppendLe(displacement, (site == CHEAT_SITE_TERMINAL ? 0x100u : 0x108u) - (at + 4));
+            bytes_.replace(at, displacement.size(), displacement);
+        }
         const std::vector<uint8_t> wide = MakeWideBlob("CUSA10602-1.04").bytes;
         if (wide.size() > kWideEnd - kWide) {
             throw std::logic_error("no room for the code of the wide pictures");

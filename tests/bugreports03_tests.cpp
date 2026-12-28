@@ -10,9 +10,7 @@
 #include <set>
 #include <thread>
 
-#ifdef _WIN32
-#include <winioctl.h>
-#else
+#ifndef _WIN32
 #include <sys/stat.h>
 #endif
 
@@ -380,30 +378,6 @@ void WrongGame() {
     }
 }
 
-// A file of `size` bytes that takes no space for what was not written.
-bool MakeSparse(const fs::path& file, uint64_t size, const std::vector<std::pair<uint64_t, std::string>>& parts) {
-    Write(file, "");
-#ifdef _WIN32
-    const HANDLE handle = CreateFileW(Long(file).c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-    DWORD returned = 0;
-    const bool sparse = handle != INVALID_HANDLE_VALUE && DeviceIoControl(handle, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &returned, nullptr);
-    if (handle != INVALID_HANDLE_VALUE) {
-        CloseHandle(handle);
-    }
-    if (!sparse) {
-        return false;
-    }
-#endif
-    std::error_code ec;
-    fs::resize_file(Long(file), size, ec);
-    std::fstream out(Long(file), std::ios::binary | std::ios::in | std::ios::out);
-    for (const auto& [offset, bytes] : parts) {
-        out.seekp(static_cast<std::streamoff>(offset));
-        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    }
-    return !ec && bool(out.flush());
-}
-
 void IncompletePackage() {
     constexpr uint64_t kPresent = 396591104, kWhole = 550830080;
     std::string header = FakePackage(OlderUpdate()).substr(0, 0x4000);
@@ -728,40 +702,6 @@ void MissingFile() {
     CHECK(result.access.problem() == installfs::FsProblem::kNotFound && Says(result, "File not found"));
 }
 
-#ifdef _WIN32
-// Nobody else can open the file or folder in this scope.
-class Held {
-public:
-    explicit Held(const fs::path& path)
-        : handle_(CreateFileW(Long(path).c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr)) {
-        REQUIRE(handle_ != INVALID_HANDLE_VALUE);
-    }
-    ~Held() { CloseHandle(handle_); }
-    Held(const Held&) = delete;
-    Held& operator=(const Held&) = delete;
-
-private:
-    HANDLE handle_;
-};
-#else
-// Without the owner's rights in this scope.
-class Held {
-public:
-    explicit Held(const fs::path& path) : path_(path), rights_(fs::status(path).permissions()) {
-        REQUIRE(account_.ordinary());
-        fs::permissions(path, fs::perms::none);
-    }
-    ~Held() { fs::permissions(path_, rights_); }
-    Held(const Held&) = delete;
-    Held& operator=(const Held&) = delete;
-
-private:
-    const OrdinaryAccount account_;
-    fs::path path_;
-    fs::perms rights_;
-};
-#endif
-
 void FileWithoutPermission() {
     const Port port;
     const fs::path package = PutNamed(port, "game.pkg", LabGame(Base()));
@@ -836,14 +776,15 @@ void LargeFile() {
     const TempFolder folder;
     const fs::path file = folder.path() / "large.bin";
     REQUIRE(MakeSparse(file, kFarAway + 4096, {{0, "near"}, {kFarAway, "far away"}}));
-    std::ifstream in;
+    installfs::OpenFile in;
     uint64_t size = 0;
+    size_t received = 0;
     installfs::FsError error;
     CHECK(installfs::OpenToRead(file, in, size, error) && size == kFarAway + 4096);
     std::string bytes(8, '\0');
-    CHECK(installfs::ReadAt(in, kFarAway, bytes.data(), bytes.size(), file, error) && bytes == "far away");
-    CHECK(installfs::ReadAt(in, 0, bytes.data(), 4, file, error) && bytes == "nearaway");
-    CHECK(!installfs::ReadAt(in, size - 2, bytes.data(), 4, file, error) && error.operation == "read file");
+    CHECK(installfs::ReadAt(in, kFarAway, bytes.data(), bytes.size(), received, file, error) && bytes == "far away");
+    CHECK(installfs::ReadAt(in, 0, bytes.data(), 4, received, file, error) && bytes == "nearaway");
+    CHECK(!installfs::ReadAt(in, size - 2, bytes.data(), 4, received, file, error) && received == 2 && !error.failed());
 }
 void LargePackage() {
     const std::string whole = FakePackage(LabGame(Base()));

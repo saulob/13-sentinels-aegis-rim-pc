@@ -1473,7 +1473,7 @@ void NoGameData() {
     const Files game = Overlay(VariantGame(), {{"sce_module/libc.prx", Changed(MakeSpec("some module", kSdk, true), kCodeByte)}});
     for (const std::vector<std::string>& lines : {FolderReport(game), PackageReport(game)}) {
         const std::string report = Joined(lines);
-        CHECK(report.size() < (32u << 10));
+        CHECK(report.size() < (64u << 10));
         for (const char* contents : {"made-up", "signed by", "some module", "ORBI", "PSMP", "button atlas", "trophies of"}) {
             CHECK(!Has(report, contents));
         }

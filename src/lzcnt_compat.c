@@ -776,7 +776,38 @@ static int same_sequence(const uint8_t *image, uint64_t size, const CodeRange *c
     return count == build->count;
 }
 
-void lzcnt_compat_survey(const uint8_t *image, uint64_t size, const CodeRange *code, size_t code_count, CodeSurvey *survey) {
+size_t lzcnt_compat_sites(const uint8_t *image, uint64_t size, const CodeRange *code, size_t code_count,
+                          const CodeReferences *references, LzcntSite *sites, size_t most) {
+    size_t count = 0;
+    uint64_t at = 0, free_from = 0;
+    for (size_t length; (length = next_lzcnt(image, size, code, code_count, &at)) != 0; ++count) {
+        LzcntSite site = {(uint32_t)at, 0, 0, 0, 0, 0, (uint32_t)at};
+        uint32_t cuts[8];
+        size_t cut_count = 0;
+        for (size_t b = 0; b < LZCNT_BUILD_COUNT; ++b) {
+            if (!code_reference(references, lzcnt_builds[b].build)) continue;
+            for (size_t s = 0; s < lzcnt_builds[b].count; ++s) {
+                const LzcntShape *shape = &lzcnt_builds[b].shapes[s];
+                const uint64_t start = at - shape->first;
+                if (at < free_from + shape->first || start + shape->length > size || memcmp(image + start, shape->bytes, shape->length)) continue;
+                const uint32_t cut = (uint32_t)shape->first << 8 | shape->length;
+                size_t seen = 0;
+                while (seen < cut_count && cuts[seen] != cut) ++seen;
+                if (seen == cut_count && cut_count < sizeof(cuts) / sizeof(*cuts)) cuts[cut_count++] = cut;
+                if (shape->length <= site.length) continue;
+                site = (LzcntSite){(uint32_t)start, shape->length, (uint8_t)b, (uint8_t)s, 0, 0, (uint32_t)at};
+            }
+        }
+        site.others = (uint8_t)(cut_count ? cut_count - 1 : 0);
+        if (count < most) sites[count] = site;
+        at = site.length ? (uint64_t)site.offset + site.length : at + length;
+        free_from = at;
+    }
+    return count;
+}
+
+void lzcnt_compat_survey_with(const uint8_t *image, uint64_t size, const CodeRange *code, size_t code_count,
+                              const CodeReferences *references, CodeSurvey *survey) {
     memset(survey, 0, sizeof(*survey));
     uint32_t found = 0, first = 0;
     uint64_t at = 0;
@@ -785,7 +816,7 @@ void lzcnt_compat_survey(const uint8_t *image, uint64_t size, const CodeRange *c
     uint32_t starts[LZCNT_SITE_MAX];
     const LzcntBuild *same = NULL;
     for (size_t i = 0; i < LZCNT_BUILD_COUNT; ++i) {
-        if (!same_sequence(image, size, code, code_count, &lzcnt_builds[i], starts)) continue;
+        if (!code_reference(references, lzcnt_builds[i].build) || !same_sequence(image, size, code, code_count, &lzcnt_builds[i], starts)) continue;
         same = &lzcnt_builds[i];
         code_survey_like(survey, same->build);
         if (survey->range_count) continue;
@@ -797,6 +828,10 @@ void lzcnt_compat_survey(const uint8_t *image, uint64_t size, const CodeRange *c
     uint32_t expected = 0;
     for (size_t s = 0; same && s < same->count; ++s) expected += same->shapes[s].second ? 2 : 1;
     code_survey_check(survey, "LZCNT instructions", expected, found, first);
+}
+
+void lzcnt_compat_survey(const uint8_t *image, uint64_t size, const CodeRange *code, size_t code_count, CodeSurvey *survey) {
+    lzcnt_compat_survey_with(image, size, code, code_count, NULL, survey);
 }
 
 LzcntCompatStatus lzcnt_compat_apply(uint8_t *image, uint64_t size, const uint32_t *offsets, const LzcntShape *shapes,

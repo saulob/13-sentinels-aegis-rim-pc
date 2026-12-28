@@ -41,13 +41,13 @@ struct Answer {
 };
 
 // A reply is trusted only when the transfer finished and the body is JSON.
-Answer Ask(const ServiceConfig& config, const char* path, const std::string& body, const char* what) {
+Answer Ask(const ServiceConfig& config, const HttpLimits& limits, const char* path, const std::string& body, const char* what) {
     Answer answer;
     if (!config.endpoint.configured()) {
         answer.failure = ReportOutcome::kNotConfigured;
         return answer;
     }
-    const HttpReply reply = config.post(config.endpoint.url + path, body, config.limits);
+    const HttpReply reply = config.post(config.endpoint.url + path, body, limits);
     if (reply.failure != HttpFailure::kNone) {
         answer.failure = OutcomeOfFailure(reply.failure);
         Say(config, std::string("Bug report: ") + what + ": no answer (" + std::to_string(int(reply.failure)) + ")");
@@ -101,7 +101,8 @@ ReportOutcome OutcomeOfAnswer(int status, std::string_view error_code) {
     if (status >= 200 && status < 300) return ReportOutcome::kSent;
     if (error_code == "hourly_limit" || error_code == "limit") return ReportOutcome::kRecentLimit;
     if (error_code == "daily_limit") return ReportOutcome::kDailyLimit;
-    if (status == 400 || status == 403 || status == 413 || status == 415) return ReportOutcome::kRefused;
+    if (status == 413) return ReportOutcome::kTooLarge;
+    if (status == 400 || status == 403 || status == 415) return ReportOutcome::kRefused;
     if (status == 429) return ReportOutcome::kRecentLimit;
     return ReportOutcome::kServiceError;
 }
@@ -115,6 +116,7 @@ const char* OutcomeTitle(ReportOutcome outcome) {
     case ReportOutcome::kTimedOut: return "The report service did not answer in time";
     case ReportOutcome::kCertificate: return "The report service's security certificate was not accepted";
     case ReportOutcome::kRefused: return "The report was not accepted";
+    case ReportOutcome::kTooLarge: return "The report service does not take a report this large";
     case ReportOutcome::kServiceError: return "The report service could not take the report";
     case ReportOutcome::kNotConfigured: return "The report service is not available yet";
     }
@@ -133,6 +135,9 @@ const char* OutcomeAdvice(ReportOutcome outcome) {
     case ReportOutcome::kCertificate:
         return "Nothing was sent. The clock of this PC, a proxy or a security program may be interfering with secure connections.";
     case ReportOutcome::kRefused: return "Change the description or choose another log, then send it again.";
+    case ReportOutcome::kTooLarge:
+        return "Nothing was stored, and nothing was shortened or sent again. Your text is kept: press Save report to keep the whole "
+               "report on this PC and attach it to a GitHub issue, or choose a shorter log.";
     case ReportOutcome::kServiceError: return "This is not your fault. Try again in a few minutes; your text is kept.";
     case ReportOutcome::kNotConfigured:
         return "This version has no bug report service set up. Save the report on this PC and attach it to a GitHub issue "
@@ -143,7 +148,12 @@ const char* OutcomeAdvice(ReportOutcome outcome) {
 
 ReportReceipt FileReport(const ServiceConfig& config, const IncidentPackage& package) {
     ReportReceipt receipt;
-    const Answer answer = Ask(config, kReportsPath, IncidentRequestJson(package), "send");
+    const std::string body = IncidentRequestJson(package);
+    if (body.size() > kMostRequestBytes) {
+        receipt.outcome = ReportOutcome::kTooLarge;
+        return receipt;
+    }
+    const Answer answer = Ask(config, config.send_limits, kReportsPath, body, "send");
     if (!Ok(answer)) {
         receipt.outcome = answer.failure;
         return receipt;
@@ -167,7 +177,7 @@ StatusCheck FetchReportStatuses(const ServiceConfig& config, const std::vector<T
     std::string claims;
     for (size_t i = 0; i < std::min(reports.size(), kMostTrackedReports); ++i) claims += (claims.empty() ? "" : ",") + ClaimJson(reports[i]);
     if (claims.empty()) return check;
-    const Answer answer = Ask(config, kStatusPath, "{\"reports\":[" + claims + "]}", "status");
+    const Answer answer = Ask(config, config.limits, kStatusPath, "{\"reports\":[" + claims + "]}", "status");
     if (!Ok(answer)) {
         check.failure = answer.failure;
         return check;
@@ -189,7 +199,7 @@ StatusCheck FetchReportStatuses(const ServiceConfig& config, const std::vector<T
 
 SentReportRead FetchSentReport(const ServiceConfig& config, const TrackedReport& report) {
     SentReportRead read;
-    const Answer answer = Ask(config, kReadPath, ClaimJson(report), "read");
+    const Answer answer = Ask(config, config.read_limits, kReadPath, ClaimJson(report), "read");
     if (answer.status == 404) {
         read.reached = true;
         return read;
@@ -214,7 +224,7 @@ FeedbackAnswer SendTestFeedback(const ServiceConfig& config, const TrackedReport
     body.back() = ',';
     body += "\"revision\":" + std::to_string(report.status_updated_at) + ",\"result\":" + json::Quote(result) +
             ",\"launcher_version\":" + json::Quote(facts.launcher_version) + ",\"game_build\":" + json::Quote(facts.game_build) + "}";
-    const Answer answer = Ask(config, kFeedbackPath, body, "answer");
+    const Answer answer = Ask(config, config.limits, kFeedbackPath, body, "answer");
     const auto text = [&](const char* key) { return answer.body ? answer.body->StringOr(key) : std::string(); };
     if (answer.status == 0) return {FeedbackOutcome::kUnreachable, {}};
     const std::string stored = text("test_feedback");

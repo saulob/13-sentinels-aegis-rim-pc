@@ -46,6 +46,8 @@ ExitGameLocate exit_game_locate(const uint8_t *image, uint64_t size, const char 
 
 /* Looks for every site by its code alone and checks the ones found together. */
 void exit_game_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey);
+/* The same against some of the known builds only. */
+void exit_game_survey_with(const uint8_t *image, uint64_t size, const CodeReferences *references, CodeSurvey *survey);
 
 /* Asks the host to close; nonzero when the request was taken. */
 typedef int (*ExitGameHandler)(void);

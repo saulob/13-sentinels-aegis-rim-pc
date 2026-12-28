@@ -29,6 +29,9 @@
   -Group BugReports02 alone does it for report 13S-V7K86M: impossible guest descriptors over a simulated driver.
   -Group BugReports03 alone does it for reports 13S-842S39, 13S-4XLDFM, 13S-KP8KE5, 13S-GLSNW7 and 13S-PWJZ7P: a European base
   game with an unknown eboot.bin, on made-up games.
+  -Group BugReports04 alone does it for reports 13S-2HFTUB, 13S-YGD8FB and 13S-FHA699: an unsupported Asian version, repairing an
+  incomplete installation, packages that cannot be read or unpacked, and the build map of an unsupported version, on
+  made-up games and on the real images that are here.
   Script tests (Node.js, PowerShell) are about files both platforms share: they run once, here, in a row named Shared,
   also with -Platform. Together with other groups, or in a run of all of them, only the Windows half of these groups runs.
 
@@ -36,12 +39,12 @@
   holds everything (build\logs\validation\run_NNN).
 .PARAMETER Group
   Runtime, CPU, SaveData, Packages, Launcher, BugReportAdmin, Updater, Features, Audio, Video, Graphics, Imports,
-  UbuntuBuild, TestRunner, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03, or All (the
+  UbuntuBuild, TestRunner, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03, BugReports04, or All (the
   default). Several can be given.
 .PARAMETER Issue
   One or more issue numbers, instead of groups.
 .PARAMETER Platform
-  With -Issue, -Group BugReportAdmin, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02 or BugReports03: Windows, Linux or All
+  With -Issue, -Group BugReportAdmin, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03 or BugReports04: Windows, Linux or All
   (the default).
 .PARAMETER List
   Lists the groups and their steps and exits; with -Group or -Issue only those. Nothing is built or run.
@@ -60,6 +63,7 @@
   .\tools\test.ps1 -Group BugReports01
   .\tools\test.ps1 -Group BugReports02
   .\tools\test.ps1 -Group BugReports03
+  .\tools\test.ps1 -Group BugReports04
   .\tools\test.ps1 -Issue 1
   .\tools\test.ps1 -Issue 7
   .\tools\test.ps1 -Issue 7 -Platform Linux
@@ -92,7 +96,7 @@ try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch {
 trap { [Console]::WriteLine("error: $($_.Exception.Message) ($(Split-Path "$($_.InvocationInfo.ScriptName)" -Leaf):$($_.InvocationInfo.ScriptLineNumber))"); exit 1 }
 $root = $script:RepoRoot
 $buildDir = Join-Path $root 'build\cmake\clang64'
-$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03')
+$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04')
 # powershell -File passes "-Group A,B" as one string.
 $Group = @($Group | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($name in $Group) {
@@ -103,8 +107,8 @@ $byIssue = $PSBoundParameters.ContainsKey('Issue')
 $Issue = @($Issue | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().TrimStart('#') } | Where-Object { $_ } | Select-Object -Unique)
 if ($byIssue -and -not $Issue.Count) { Stop-Tool '-Issue needs an issue number.' }
 if ($byIssue -and $PSBoundParameters.ContainsKey('Group')) { Stop-Tool '-Issue and -Group cannot be used together.' }
-$onBothPlatforms = -not $byIssue -and "$Group" -in 'BugReportAdmin', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03'
-if (-not $byIssue -and -not $onBothPlatforms -and $PSBoundParameters.ContainsKey('Platform')) { Stop-Tool '-Platform needs -Issue, -Group BugReportAdmin, -Group DisplayRuntimeLogs, -Group FeatureParity, -Group BugReports01, -Group BugReports02 or -Group BugReports03.' }
+$onBothPlatforms = -not $byIssue -and "$Group" -in 'BugReportAdmin', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04'
+if (-not $byIssue -and -not $onBothPlatforms -and $PSBoundParameters.ContainsKey('Platform')) { Stop-Tool '-Platform needs -Issue, -Group BugReportAdmin, -Group DisplayRuntimeLogs, -Group FeatureParity, -Group BugReports01, -Group BugReports02, -Group BugReports03 or -Group BugReports04.' }
 
 # Name is the short one shown while the step runs; a test program's is its target.
 function Step([string]$GroupName, [string]$Title, [string]$Target = '', [scriptblock]$Block = $null, [string]$Name = '') {
@@ -318,7 +322,21 @@ $steps = @(
     (Step 'BugReports01' 'Vulkan pipeline cache over a simulated driver: worker caches, warm-up, refused pipelines and merges, stored files, diagnostics, counterproofs (no graphics card)' 'tsr-bugreports01-tests'),
     (Step 'BugReports02' 'guest descriptors no host conversion accepts, and the numbers a shader reads from every vertex format, over a simulated driver, with counterproofs (no graphics card)' 'tsr-bugreports02-tests'),
     (Step 'BugReports03' 'a European base game with an unknown eboot.bin: identity, modules, the installation with its update, files the system refuses, reports, the Play page at four scales (made-up games, no window)' 'tsr-bugreports03-tests'),
-    (Step 'BugReports03' 'counterproofs: each of its rules against the defect it is there for' 'tsr-bugreports03-counterproofs')
+    (Step 'BugReports03' 'counterproofs: each of its rules against the defect it is there for' 'tsr-bugreports03-counterproofs'),
+    (Step 'BugReports04' 'installations: the Asian versions told apart, incomplete and interrupted installations repaired, files of others kept, messages, reports, the notice at four scales, the nine builds (made-up games, no window)' 'tsr-bugreports04-install-tests'),
+    (Step 'BugReports04' 'packages: sizes and offsets around 2 and 4 GiB, damaged block maps, failed, short and stopped reads and writes, the failure at 30%, every byte (made-up packages)' 'tsr-bugreports04-package-tests'),
+    (Step 'BugReports04' 'counterproofs: each of its rules against the defect it is there for' 'tsr-bugreports04-counterproofs'),
+    (Step 'BugReports04' 'build map of an unsupported version: identities, every feature''s places, the nine builds, code found with its build unknown (made-up games; real images and game folders where they are here, else SKIPPED)' 'tsr-bugreports04-map-tests'),
+    (Step 'BugReports04' 'build map in a report: whole, several attempts, size limits, privacy, preview, saving, a stand-in for the service (no window, no network)' 'tsr-bugreports04-report-tests'),
+    (Step 'BugReports04' 'build map in the Bug Report service: stored, downloaded and copied whole (Node, disposable database)' -Block { Invoke-ServiceTests 'test/build_map.test.js' } -Name 'bugreports04-service'),
+    (Step 'BugReports04' 'counterproofs of the build map: each of its rules against the defect it is there for' 'tsr-bugreports04-map-counterproofs'),
+    (Step 'BugReports04' 'long logs in a report: sizes up to 100 MiB, a diagnosis anywhere in a log, languages, JSON and HTTP limits, preview, sending, My Reports, the service of before (made-up logs, no window, no network)' 'tsr-bugreports04-logs-tests'),
+    (Step 'BugReports04' 'long logs in the Bug Report service: stored, read back, copied, downloaded, deleted, kept, listed without logs, 0.1.0 on both sides; counterproofs (Node, disposable databases)' -Block { Invoke-ServiceTests @('test/extended_logs.test.js', 'test/extended_logs_counterproofs.test.js') } -Name 'bugreports04-logs-service'),
+    (Step 'BugReports04' 'counterproofs of long logs: each of their rules against the defect it is there for' 'tsr-bugreports04-logs-counterproofs'),
+    (Step 'BugReports04' 'an unknown version searched with its build, its region and its family of code unknown: cheats, letters, title textures, ultrawide, menu buttons, Skip Intro, LZCNT (real images where they are here, else SKIPPED)' 'tsr-bugreports04-discovery-tests'),
+    (Step 'BugReports04' 'a diagnosis kept whole in a report: its size, its place in the log, several attempts, a game played afterwards, preview and sending (made-up logs, no window, no network)' 'tsr-bugreports04-preservation-tests'),
+    (Step 'BugReports04' 'reports in the Bug Report service: downloaded and copied as stored, 0.1.0, local measurement; counterproofs (Node, disposable databases)' -Block { Invoke-ServiceTests 'test/missing_diagnostics.test.js' } -Name 'bugreports04-missing-service'),
+    (Step 'BugReports04' 'counterproofs of the search and of the kept diagnosis: each rule against the defect it is there for' 'tsr-bugreports04-discovery-counterproofs')
 )
 
 # The test programs that prove an issue's fix; one can belong to several issues.
@@ -342,6 +360,8 @@ $featureParity = [pscustomobject]@{ Number = 'FeatureParity'; Title = 'the same 
 $bugReports01 = [pscustomobject]@{ Number = 'BugReports01'; Title = 'start-up crashes 13S-M9BG2T and 13S-LG67LF'; Tests = @('tsr-bugreports01-tests') }
 $bugReports02 = [pscustomobject]@{ Number = 'BugReports02'; Title = 'exit on an impossible guest descriptor, report 13S-V7K86M, and one shader for different vertex formats'; Tests = @('tsr-bugreports02-tests') }
 $bugReports03 = [pscustomobject]@{ Number = 'BugReports03'; Title = 'the European base game with an unknown eboot.bin, reports 13S-842S39, 13S-4XLDFM, 13S-KP8KE5, 13S-GLSNW7 and 13S-PWJZ7P'; Tests = @('tsr-bugreports03-tests', 'tsr-bugreports03-counterproofs') }
+$bugReports04 = [pscustomobject]@{ Number = 'BugReports04'; Title = 'unsupported versions and their build map, long logs in a report, incomplete installations and unreadable packages, reports 13S-2HFTUB, 13S-YGD8FB and 13S-FHA699'; Tests = @('tsr-bugreports04-install-tests', 'tsr-bugreports04-package-tests', 'tsr-bugreports04-counterproofs', 'tsr-bugreports04-map-tests', 'tsr-bugreports04-report-tests', 'bugreports04-service', 'tsr-bugreports04-map-counterproofs', 'tsr-bugreports04-logs-tests', 'bugreports04-logs-service', 'tsr-bugreports04-logs-counterproofs', 'tsr-bugreports04-discovery-tests', 'tsr-bugreports04-preservation-tests', 'bugreports04-missing-service', 'tsr-bugreports04-discovery-counterproofs')
+    Parallel = 4; First = @('tsr-bugreports04-map-tests', 'tsr-bugreports04-discovery-tests', 'tsr-bugreports04-install-tests') }
 
 function Build-TestTargets([string[]]$Names) {
     Send-Stage 'Windows' 'Compiling'
@@ -371,10 +391,10 @@ function Invoke-TestExe([string]$Target, [hashtable]$Built) {
 
 if ($byIssue -or $onBothPlatforms) {
     . (Join-Path $PSScriptRoot '_issue_tests.ps1')
-    $chosen = @(if ($byIssue) { Select-Issues $issues $Issue } elseif ("$Group" -eq 'BugReportAdmin') { $bugReportAdmin } elseif ("$Group" -eq 'FeatureParity') { $featureParity } elseif ("$Group" -eq 'BugReports01') { $bugReports01 } elseif ("$Group" -eq 'BugReports02') { $bugReports02 } elseif ("$Group" -eq 'BugReports03') { $bugReports03 } else { $displayRuntimeLogs })
+    $chosen = @(if ($byIssue) { Select-Issues $issues $Issue } elseif ("$Group" -eq 'BugReportAdmin') { $bugReportAdmin } elseif ("$Group" -eq 'FeatureParity') { $featureParity } elseif ("$Group" -eq 'BugReports01') { $bugReports01 } elseif ("$Group" -eq 'BugReports02') { $bugReports02 } elseif ("$Group" -eq 'BugReports03') { $bugReports03 } elseif ("$Group" -eq 'BugReports04') { $bugReports04 } else { $displayRuntimeLogs })
     $plan = @(Get-IssuePlan $chosen $steps @(if ($Platform -eq 'All') { 'Windows', 'Linux' } else { $Platform }))
     if ($List) { Show-IssuePlan $chosen $plan; exit 0 }
-    exit (Invoke-IssueTests $plan $TimeoutSeconds)
+    exit (Invoke-IssueTests $plan $TimeoutSeconds $(if ($chosen.Count -eq 1) { $chosen[0] }))
 }
 
 $wanted = @(if ($Group -contains 'All') { $groupOrder } else { $groupOrder | Where-Object { $Group -contains $_ } })

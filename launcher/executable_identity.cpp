@@ -426,6 +426,17 @@ std::vector<std::string> DescribeSelf(Bytes file, const SelfImage& image) {
     return lines;
 }
 
+std::vector<SegmentPrint> LoadedSegments(const SelfImage& image) {
+    std::vector<SegmentPrint> segments;
+    for (size_t i = 0; i < image.headers.size(); ++i) {
+        const ProgramHeader& p = image.headers[i];
+        if (!NeverLoaded(p)) {
+            segments.push_back({i, p, image.present[i] ? Sha256Text(Part(image.elf, p.offset, p.filesz)) : std::string()});
+        }
+    }
+    return segments;
+}
+
 const char* FileKindName(FileKind kind) {
     switch (kind) {
     case FileKind::kOfficial: return "official";

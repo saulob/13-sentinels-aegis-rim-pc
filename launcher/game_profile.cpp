@@ -251,10 +251,15 @@ constexpr RecognizedEdition::File kAsia102Archives[] = {
 constexpr const char* kAsia102Modules[] = {"a8a1fe7c9fe728c54a188e96f6df09e639dd79bcee09c54700bca72dfe3c220d",
                                            "70ad28f25c59f26e31f7d41c99623b6c3867a75a3c2cc0769344239aee86f5be",
                                            "c4248504d66deefd698caf38edd0f884a2e05e5839795b22dadeb2b0108ea61d"};
+// As its one report shows it (13S-2HFTUB); its modules are those of the Japanese 1.00.
+constexpr RecognizedEdition::File kAsia100Archives[] = {{"ROBO_CN.CPK", 3860292400}, {"ROBO_KO.CPK", 1116175960}, {"ROBO_TW.CPK", 1124202072}};
 constexpr RecognizedEdition kRecognizedEditions[] = {
     {.title_id = "CUSA18093", .content_id = kAsiaContent, .layer = {"01.00", "01.02", false},
      .label = "CUSA18093 Asia, VERSION 01.02", .region = "Asia", .archives = kAsia102Archives, .eboot = {"eboot.bin", 14687079},
      .eboot_sha256 = "4efe0907a8705486ad123c938729c775fa32ed3f4875a82f75b8b5672a8ea1d6", .modules = kAsia102Modules},
+    {.title_id = "CUSA18093", .content_id = kAsiaContent, .layer = {"01.00", "01.00", false},
+     .label = "CUSA18093 Asia, VERSION 01.00", .region = "Asia", .archives = kAsia100Archives, .eboot = {"eboot.bin", 15999845},
+     .eboot_sha256 = "3cf17364284714c4dceb711f30bf8d4e6f1d619dca670eaf13067b203fa88297", .modules = kModulesJapan100},
 };
 
 // As github issue 4 and later player reports show it; the last two modules are the registered ones.

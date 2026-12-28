@@ -2421,7 +2421,7 @@ void SanitizedReport() {
     DrawFaults(DrawLikeTheRenderer, RefuseAlways, false);
     const auto diagnostics = driver.LogText();
     std::string log;
-    while (log.size() < 300 * 1024) {
+    while (log.size() < 700 * 1024) {
         log += "Loading C:\\Users\\Jogador\\Games\\13S\\user\\cache on PC-DO-JOGADOR\n";
     }
     log += diagnostics;

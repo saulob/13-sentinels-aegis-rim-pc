@@ -98,7 +98,7 @@ bool InstallFailureNotice::Draw(trg::Ui& ui) {
     if (report_) {
         ui.Spacer(4);
         if (ImGui::Button(Tr(opened_.empty() ? "View diagnostics" : "Close diagnostics"))) {
-            opened_ = opened_.empty() ? IncidentPreviewText(*report_) : std::string();
+            opened_.Set(opened_.empty() ? IncidentPreviewText(*report_) : std::string());
         }
         ImGui::SameLine();
         if (ImGui::Button(Tr("Save report"))) {
@@ -115,7 +115,7 @@ bool InstallFailureNotice::Draw(trg::Ui& ui) {
             ui.Help((std::string(Tr("Saved in the logs folder, under reports: ")) + Utf8(saved_.filename())).c_str());
         }
         if (!opened_.empty()) {
-            ReadOnlyBox("##diagnostics", opened_, kReportHeight * ui.scale());
+            opened_.Draw("##diagnostics", kReportHeight * ui.scale());
         }
     }
     ui.Spacer(4);

@@ -7,9 +7,11 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "incident_report.h"
 #include "install_source.h"
+#include "read_only_text.h"
 #include "trg/launcher.h"
 
 namespace tsr {
@@ -28,6 +30,8 @@ class InstallFailureNotice {
 public:
     // `report` is null when there is none. A saved copy goes into `reports_dir`.
     void Show(InstallMessage message, std::shared_ptr<const IncidentPackage> report, std::filesystem::path reports_dir);
+    // The report of the notice that is shown, when it took longer than the notice.
+    void Offer(std::shared_ptr<const IncidentPackage> report) { report_ = std::move(report); }
     void Clear() { *this = InstallFailureNotice(); }
     // True when the player asked for the Bug Report page.
     bool Draw(trg::Ui& ui);
@@ -36,7 +40,7 @@ private:
     InstallMessage message_;
     std::shared_ptr<const IncidentPackage> report_;
     std::filesystem::path reports_dir_;
-    std::string opened_; // the report while it is viewed
+    ReadOnlyText opened_; // the report while it is viewed
     std::filesystem::path saved_;
     bool save_failed_ = false;
 };

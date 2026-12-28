@@ -126,7 +126,7 @@ function Start-Validation([string]$Scope, [string]$Command, [bool]$ShowVerbose =
         Interactive = (-not $ShowVerbose -and (Test-ValidationTerminal)); Drawn = 0; LastDraw = 0.0; Tick = 0; Closed = $false; Percent = 0
         Units = (New-Object System.Collections.Generic.List[object]); Setup = $setup; Current = $setup; Writers = @{}
         Platform = ''; Stage = 'Preparing'; StageStart = 0.0; Info = [ordered]@{}; Warnings = [ordered]@{}; LastLine = ''; Owner = ''; LinuxUsed = $false
-        History = (New-TestHistory $HistoryPath); Filters = (New-Object System.Collections.Generic.List[object])
+        Lanes = 0; History = (New-TestHistory $HistoryPath); Filters = (New-Object System.Collections.Generic.List[object])
     }
     $v = $script:Validation
     $v.Filters = Get-ValidationFilters
@@ -230,8 +230,7 @@ function Set-ValidationInfo([string]$Name, [string]$Text) {
 
 function Start-ValidationUnit($Unit) {
     $v = $script:Validation
-    $Unit.State = 'RUNNING'
-    $Unit.Start = Get-ValidationNow
+    if ($Unit.State -ne 'RUNNING') { $Unit.State = 'RUNNING'; $Unit.Start = Get-ValidationNow }
     $v.Current = $Unit
     $null = Get-SuiteWriter $Unit
     if ($Unit.Platform -eq 'Linux') { $v.LinuxUsed = $true }
@@ -266,6 +265,9 @@ function Read-ValidationMarker([string]$Line) {
         '@@tsr-unit' { $v.Units.Add((New-ProgressUnit $parts[1] $parts[2] $parts[3] $parts[4] (Get-DurationEstimate $v.History (Get-TimingKey $parts[2] $parts[4])))) }
         '@@tsr-info' { Set-ValidationInfo $parts[1] ($parts[2..($parts.Count - 1)] -join '|') }
         '@@tsr-stage' { Set-ValidationStage $parts[1] (Protect-ValidationText $parts[2]) }
+        '@@tsr-lanes' { $v.Lanes = [int]$parts[1] }
+        # Running beside others: its lines come later, all together, after its "begin".
+        '@@tsr-run' { $unit = Get-ValidationUnit $parts[1] $parts[2]; if ($unit) { $unit.State = 'RUNNING'; $unit.Start = Get-ValidationNow; if ($unit.Platform -eq 'Linux') { $v.LinuxUsed = $true } } }
         '@@tsr-begin' { $unit = Get-ValidationUnit $parts[1] $parts[2]; if ($unit) { Start-ValidationUnit $unit } }
         '@@tsr-note' { $unit = Get-ValidationUnit $parts[1] $parts[2]; if ($unit) { $unit.Notes.Add((Protect-ValidationText $parts[3])) } }
         '@@tsr-end' {
@@ -301,14 +303,14 @@ function Write-ValidationProgress([switch]$Force) {
         if (-not $Force -and $now - $v.LastDraw -lt 0.5) { return }
         $escape = [char]27
         $text = if ($v.Drawn) { "$escape[$($v.Drawn)A`r" } else { '' }
-        $lines = Get-ProgressLines $v.Units.ToArray() $now $v.Percent $v.Platform $v.Stage $v.StageStart $v.Tick (Get-ValidationWidth)
+        $lines = Get-ProgressLines $v.Units.ToArray() $now $v.Percent $v.Platform $v.Stage $v.StageStart $v.Tick (Get-ValidationWidth) $v.Lanes
         foreach ($line in $lines) { $text += "$escape[2K$line`n" }
         [Console]::Out.Write($text)
         $v.Drawn = $lines.Count
         $v.Tick++
     } else {
         if ($Force -or $now - $v.LastDraw -lt 30) { return }
-        $lines = Get-ProgressLines $v.Units.ToArray() $now $v.Percent $v.Platform $v.Stage $v.StageStart 0 500
+        $lines = Get-ProgressLines $v.Units.ToArray() $now $v.Percent $v.Platform $v.Stage $v.StageStart 0 500 $v.Lanes
         [Console]::WriteLine("[$($v.Percent)%] $($lines[1] -replace ' \S$', '') | $($lines[2]) | $($lines[3])")
     }
     $v.LastDraw = $now

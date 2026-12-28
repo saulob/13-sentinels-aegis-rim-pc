@@ -4,10 +4,10 @@
 import { digestsMatch, sha256Hex } from './sha256.js';
 
 export const REPORT = {
-  bodyBytes: 192 * 1024,
+  bodyBytes: 4 * 1024 * 1024, // escaping can double the log; kMostRequestBytes of launcher/incident_client.h
   descriptionChars: 500,
   descriptionMinChars: 10,
-  logBytes: 64 * 1024,
+  logBytes: 512 * 1024,
   metadataChars: 64,
   detailChars: 96,
   previewChars: 140,
@@ -47,7 +47,15 @@ export function logDownloadName(report) {
   return LOG_FILE.test(report.log_file) ? `${report.ticket}-${report.log_file}` : `${report.ticket}.log`;
 }
 
-const utf8Bytes = (text) => new TextEncoder().encode(text).length;
+const encoder = new TextEncoder();
+const measured = new Uint8Array(REPORT.logBytes); // reused, so that measuring a log takes no memory of its size
+
+// Whether the text needs more than `limit` bytes, at most REPORT.logBytes, of UTF-8.
+function exceedsBytes(text, limit) {
+  if (text.length > limit) return true;
+  if (text.length * 3 <= limit) return false;
+  return encoder.encodeInto(text, measured.subarray(0, limit)).read < text.length;
+}
 
 // What the launcher's filter leaves in text: line feeds and tabs, no other control characters, no carriage returns.
 // eslint-disable-next-line no-control-regex
@@ -82,9 +90,9 @@ function description(msg) {
 function logText(msg) {
   const value = msg.log_text;
   if (typeof value !== 'string') throw new Refusal('bad_request', 'log_text');
-  if (utf8Bytes(value) > REPORT.logBytes) throw new Refusal('too_large', 'log_text');
-  if (HAS_FORBIDDEN.test(value) || value.includes('\r')) throw new Refusal('bad_request', 'log_text');
-  if (!value.trim()) throw new Refusal('bad_request', 'empty log');
+  if (exceedsBytes(value, REPORT.logBytes)) throw new Refusal('too_large', 'log_text');
+  if (HAS_FORBIDDEN.test(value)) throw new Refusal('bad_request', 'log_text');
+  if (!/\S/.test(value)) throw new Refusal('bad_request', 'empty log');
   return value;
 }
 

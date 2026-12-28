@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "incident_client.h"
+#include "read_only_text.h"
 #include "report_history.h"
 #include "trg/launcher.h"
 
@@ -79,7 +80,7 @@ private:
     std::string fresh_reply_;
     std::shared_ptr<Read> reading_;
     std::string sent_ticket_;
-    std::string sent_text_;
+    ReadOnlyText sent_text_;
     bool sent_gone_ = false;
     bool sent_failed_ = false;
     std::shared_ptr<Feedback> feedback_;

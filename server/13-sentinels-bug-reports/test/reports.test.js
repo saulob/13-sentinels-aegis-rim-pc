@@ -80,7 +80,7 @@ test('description, metadata and log are validated and nothing is rewritten', () 
   for (const body of [null, [], 'text', 7]) assert.equal(readReport(body).code, 'bad_request');
 });
 
-test('the log is limited to 64 KiB of UTF-8, not 64 K characters', () => {
+test('the log is limited to 512 KiB of UTF-8, not 512 K characters', () => {
   const edge = 'a'.repeat(REPORT.logBytes - 1) + '\n';
   assert.equal(readReport({ ...fixture(), log_text: edge }).code, undefined);
   assert.equal(readReport({ ...fixture(), log_text: `${edge}a` }).code, 'too_large');

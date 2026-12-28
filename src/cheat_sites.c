@@ -2,9 +2,11 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "cheat_hooks.h"
+#include "code_shape.h"
 #include "code_signature.h"
 #include "guest_hook.h"
 
@@ -275,22 +277,191 @@ CheatSitesLocate cheat_sites_locate(const uint8_t *image, uint64_t size, const c
     return result;
 }
 
-void cheat_sites_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey) {
+typedef struct {
+    uint32_t found, first;
+} Times;
+
+static const CodeForm *const kForms[] = {&kUsa, &kLater, &kJapan100, &kJapan103, &kAsia};
+enum { kFormCount = sizeof(kForms) / sizeof(*kForms) };
+
+/* The first of the builds compared with that has the form. */
+static const char *build_of(const CodeReferences *references, const CodeForm *form) {
+    for (size_t i = 0; i < kBuildCount; ++i) {
+        if (kBuilds[i].form == form && code_reference(references, kBuilds[i].build)) return kBuilds[i].build;
+    }
+    return NULL;
+}
+
+static uint32_t known_point(const char *build, size_t point) {
+    const BuildSites *known = sites_of(build);
+    return known && point < CHEAT_SITE_COUNT ? known->offsets[point] : 0;
+}
+
+static const uint8_t *variable_at(const uint8_t *image, uint64_t size, const CheatSiteFound *site);
+
+/* The getter `mov eax, [rdi + number]; ret` that is called right beside a call of the readiness test. Its few bytes are the
+ * same in getters of other classes, so its callers tell it. 0 when nothing of that kind is called, or several are. */
+static uint32_t count_beside_readiness(const uint8_t *image, uint64_t size, uint32_t ready) {
+    enum { BESIDE = 0x40, CALL_LENGTH = 5, GETTER_LENGTH = 7 };
+    uint32_t count = 0;
+    for (uint64_t at = 0; (at = code_next_call(image, size, ready, at)) != UINT64_MAX; ++at) {
+        const uint64_t last = at + BESIDE < size ? at + BESIDE : size;
+        for (uint64_t near = at > BESIDE ? at - BESIDE : 0; near < last; ++near) {
+            const uint32_t getter = near == at ? 0 : code_call_target(image, size, near);
+            if (!getter || (uint64_t)getter + GETTER_LENGTH > size || image[getter] != 0x8b || image[getter + 1] != 0x87 || image[getter + 6] != 0xc3)
+                continue;
+            if (count && count != getter) return 0;
+            count = getter;
+        }
+    }
+    return count;
+}
+
+typedef struct {
+    const uint8_t *image;
+    uint64_t size;
+    const CodeReferences *references;
+} Searched;
+
+static uint32_t known_place(const void *context, size_t build, size_t place) {
+    const CodeReferences *const references = ((const Searched *)context)->references;
+    return build < kBuildCount && code_reference(references, kBuilds[build].build) ? kBuilds[build].offsets[place] : 0;
+}
+
+static int is_found(const CodeShapePlace *place) { return place->how != CODE_FOUND_NOT && place->how != CODE_FOUND_CLOSED; }
+
+/* How far behind the count the function lies that a Meta-Skill's use calls, and behind the readiness the gauge's. */
+static const struct {
+    uint8_t use, gauge;
+} kMetaFunctions[kBuildCount] = {{0x70, 0x20}, {0x70, 0x20}, {0x70, 0x20}, {0x70, 0x20}, {0x70, 0x20}, {0x70, 0x20}, {0x70, 0x20}};
+
+/* 0 when the builds compared with do not agree. */
+static uint32_t known_distance(const CodeReferences *references, int gauge) {
+    uint32_t distance = 0;
+    for (size_t i = 0; i < kBuildCount; ++i) {
+        const uint32_t there = gauge ? kMetaFunctions[i].gauge : kMetaFunctions[i].use;
+        if (!code_reference(references, kBuilds[i].build)) continue;
+        if (distance && distance != there) return 0;
+        distance = there;
+    }
+    return distance;
+}
+
+/* The only call of a function in a part of the image, 0 when there is none or another one. */
+static uint32_t only_call(const Searched *searched, uint32_t function, uint64_t from, uint64_t to) {
+    const uint64_t call = code_next_call(searched->image, searched->size, function, from);
+    return call < to && code_next_call(searched->image, searched->size, function, call + 1) >= to ? (uint32_t)call : 0;
+}
+
+static void learn_call(const Searched *searched, CodeShapePlace *places, CheatSite site, CheatSite before, uint64_t from, uint64_t to) {
+    const uint32_t distance = known_distance(searched->references, site == CHEAT_SITE_META_GAUGE);
+    if (places[site].how != CODE_FOUND_NOT || !is_found(&places[before]) || !distance) return;
+    const uint32_t at = only_call(searched, places[before].at + distance, from, to);
+    if (at) places[site] = (CodeShapePlace){CODE_FOUND_RELATION, at, before, 0, 0, 0, 0};
+}
+
+static void learn_places(void *context, CodeShapePlace *places) {
+    enum { AFTER_USE = 0x40 };
+    const Searched *searched = context;
+    CodeShapePlace *const count = &places[CHEAT_SITE_META_COUNT], *const use = &places[CHEAT_SITE_META_USE];
+    if (count->how == CODE_FOUND_NOT && is_found(&places[CHEAT_SITE_META_READY])) {
+        const uint32_t at = count_beside_readiness(searched->image, searched->size, places[CHEAT_SITE_META_READY].at);
+        if (at) *count = (CodeShapePlace){CODE_FOUND_RELATION, at, CHEAT_SITE_META_READY, 0, 0, 0, 0};
+    }
+    learn_call(searched, places, CHEAT_SITE_META_USE, CHEAT_SITE_META_COUNT, 0, searched->size);
+    if (is_found(use)) learn_call(searched, places, CHEAT_SITE_META_GAUGE, CHEAT_SITE_META_READY, use->at + 1, (uint64_t)use->at + AFTER_USE);
+}
+
+static int place_fits(const void *context, size_t site, uint32_t at) {
+    const Searched *searched = context;
+    const CheatSiteFound found = {at, 4, 0, 1};
+    return site < kFirstLink || ((uint64_t)at + 4 <= searched->size && variable_at(searched->image, searched->size, &found));
+}
+
+/* The places the bytes of no known form lead to, by their structure. */
+static void find_shapes(const uint8_t *image, uint64_t size, const CodeReferences *references, const Pattern best[CHEAT_SITE_COUNT],
+                        CodeShapePlace places[CHEAT_SITE_COUNT]) {
+    CodeShape shapes[kFormCount][CHEAT_SITE_COUNT] = {{{0}}};
+    Pattern(*const patterns)[CHEAT_SITE_COUNT] = malloc(kFormCount * sizeof(*patterns));
+    Searched searched = {image, size, references};
+    for (unsigned site = 0; site < CHEAT_SITE_COUNT; ++site) {
+        const uint32_t found = best[site].found;
+        places[site].how = !found ? CODE_FOUND_NOT : found == 1 ? CODE_FOUND_EXACT : CODE_FOUND_CLOSED;
+        places[site].at = found ? best[site].first : 0;
+    }
+    for (size_t i = 0; patterns && i < kFormCount; ++i) {
+        if (!build_of(references, kForms[i])) continue;
+        for (unsigned site = 0; site < CHEAT_SITE_COUNT; ++site) {
+            read_pattern(kForms[i]->code[site], &patterns[i][site]);
+            shapes[i][site] = (CodeShape){patterns[i][site].code, patterns[i][site].length, patterns[i][site].hook};
+        }
+    }
+    const CodeShapeSearch search = {kFormCount, CHEAT_SITE_COUNT, CHEAT_SITE_COUNT, &shapes[0][0], kBuildCount, known_place, &searched, learn_places, place_fits, NULL, NULL, NULL};
+    if (patterns) code_shape_find(image, size, &search, places);
+    free(patterns);
+}
+
+static void survey_points(const uint8_t *image, uint64_t size, const CodeReferences *references, const CodeForm *form,
+                          const Pattern best[CHEAT_SITE_COUNT], const Times times[kFormCount][CHEAT_SITE_COUNT],
+                          const CodeShapePlace places[CHEAT_SITE_COUNT], CodeSurvey *survey) {
+    survey->known = known_point;
+    survey->undecided = "the offsets in the game's units and pilots come with the form; the code found names only some of them";
+    for (unsigned site = 0; site < CHEAT_SITE_COUNT; ++site) {
+        const Pattern *pattern = &best[site];
+        CodePoint *const point = code_survey_point(survey, kSites[site].name, 1, pattern->found, pattern->first, (uint32_t)pattern->hook_length);
+        code_survey_near(point, image, size, pattern->code, pattern->length, (uint32_t)pattern->hook);
+        for (size_t i = 0; !pattern->found && i < kFormCount && !point->other_form; ++i) {
+            if (kForms[i] == form || times[i][site].found != 1) continue;
+            point->other_form = build_of(references, kForms[i]);
+            point->other_offset = times[i][site].first;
+        }
+        if (site == CHEAT_SITE_META_COUNT && !pattern->found && best[CHEAT_SITE_META_READY].found != 1) point->needs = kSites[CHEAT_SITE_META_READY].name;
+        if (!pattern->found)
+            code_survey_found(point, image, size, &places[site], kSites[places[site].beside].name);
+        if (site < kFirstLink || point->found != 1) continue;
+        const CheatSiteFound found = {point->offset, 4, 0, 1};
+        const uint8_t *variable = variable_at(image, size, &found);
+        if (variable) code_survey_value(survey, site == CHEAT_SITE_TERMINAL ? "terminal variable" : "active unit variable", (uint32_t)(variable - image));
+        else point->problem = "leads to no variable of the image";
+    }
+}
+
+void cheat_sites_survey_with(const uint8_t *image, uint64_t size, const CodeReferences *references, CodeSurvey *survey) {
+    static const char kOtherCount[] = "another getter is called beside the Meta-Skill readiness";
     static const char *const kNames[kGroupCount] = {"damage and terminal", "EP", "weapon wait", "brain load",
                                                     "experience", "Meta-Chip gains", "Meta-Chips in hand", "Meta-Skills"};
-    static const CodeForm *const kForms[] = {&kUsa, &kLater, &kJapan100, &kJapan103, &kAsia};
     memset(survey, 0, sizeof(*survey));
+    Times times[kFormCount][CHEAT_SITE_COUNT] = {0};
     Pattern best[CHEAT_SITE_COUNT], tried[CHEAT_SITE_COUNT];
     const CodeForm *form = NULL;
     unsigned most = 0;
-    for (size_t i = 0; i < sizeof(kForms) / sizeof(*kForms); ++i) {
+    for (size_t i = 0; i < kFormCount; ++i) {
         unsigned once = 0;
+        if (!build_of(references, kForms[i])) continue;
         find_patterns(image, size, kForms[i], tried);
-        for (unsigned site = 0; site < CHEAT_SITE_COUNT; ++site) once += tried[site].found == 1;
+        for (unsigned site = 0; site < CHEAT_SITE_COUNT; ++site) {
+            once += tried[site].found == 1;
+            times[i][site] = (Times){tried[site].found, tried[site].first};
+        }
         if (form && once <= most) continue;
         form = kForms[i];
         most = once;
         memcpy(best, tried, sizeof(best));
+    }
+    if (!form) return;
+    const uint32_t ready = best[CHEAT_SITE_META_READY].found == 1 ? best[CHEAT_SITE_META_READY].first : 0;
+    const uint32_t counted = ready ? count_beside_readiness(image, size, ready) : 0;
+    if (!ready && best[CHEAT_SITE_META_COUNT].found) {
+        best[CHEAT_SITE_META_COUNT].found = 0;
+        --most;
+        for (size_t i = 0; i < kFormCount; ++i) times[i][CHEAT_SITE_META_COUNT].found = 0;
+    }
+    CodeShapePlace places[CHEAT_SITE_COUNT] = {{0}};
+    find_shapes(image, size, references, best, places);
+    survey_points(image, size, references, form, best, times, places, survey);
+    if (counted && best[CHEAT_SITE_META_COUNT].found == 1 && best[CHEAT_SITE_META_COUNT].first != counted) {
+        survey->points[CHEAT_SITE_META_COUNT].problem = kOtherCount;
+        snprintf(survey->problem, sizeof(survey->problem), "%s: %s", kSites[CHEAT_SITE_META_COUNT].name, kOtherCount);
     }
     for (size_t group = 0; group < kGroupCount; ++group) {
         uint32_t expected = 0, found = 0, offset = 0;
@@ -309,12 +480,14 @@ void cheat_sites_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey)
     if (most != CHEAT_SITE_COUNT) return;
     survey->validated = 1;
     for (size_t i = 0; i < kBuildCount; ++i) {
-        if (kBuilds[i].form == form) code_survey_like(survey, kBuilds[i].build);
+        if (kBuilds[i].form == form && code_reference(references, kBuilds[i].build)) code_survey_like(survey, kBuilds[i].build);
     }
     for (unsigned site = 0; site < kFirstLink; ++site) {
         code_survey_range(survey, best[site].first, (uint32_t)best[site].hook_length);
     }
 }
+
+void cheat_sites_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey) { cheat_sites_survey_with(image, size, NULL, survey); }
 
 /* ------------------------------------------------------------ installation --- */
 

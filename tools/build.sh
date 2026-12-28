@@ -65,6 +65,17 @@ linux_tests=(
     tsr-bugreports02-tests
     tsr-bugreports03-tests
     tsr-bugreports03-counterproofs
+    tsr-bugreports04-install-tests
+    tsr-bugreports04-package-tests
+    tsr-bugreports04-counterproofs
+    tsr-bugreports04-map-tests
+    tsr-bugreports04-report-tests
+    tsr-bugreports04-map-counterproofs
+    tsr-bugreports04-logs-tests
+    tsr-bugreports04-logs-counterproofs
+    tsr-bugreports04-discovery-tests
+    tsr-bugreports04-preservation-tests
+    tsr-bugreports04-discovery-counterproofs
     tsr-platform-parity-tests
     tsr-launcher-tests
     tsr-install-source-tests

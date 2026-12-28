@@ -24,6 +24,7 @@ constexpr float kDescriptionHeight = 112.0f;
 constexpr float kPreviewHeight = 300.0f;
 constexpr float kAlertTint = 0.16f, kAlertFlashTint = 0.5f;
 constexpr float kAlertFlashSeconds = 0.9f;
+constexpr size_t kQuickSourceBytes = 256 * 1024; // more is read and filtered away from the UI thread
 constexpr float kConfirmWidth = 440.0f, kConfirmButtonWidth = 150.0f;
 
 const char* kPrivacyHeadline = "Nothing is sent unless you press Send report.";
@@ -145,8 +146,9 @@ IncidentPage::IncidentPage(Places places)
 void IncidentPage::Draw(trg::Ui& ui, const ReportFacts& facts) {
     if (!logs_found_) FindLogs();
     CollectDelivery();
+    CollectPreparation();
     my_reports_.Collect();
-    const bool sending = delivery_ != nullptr;
+    const bool busy = delivery_ || preparation_;
     if (CheckDraft(description_, HasSource()) != problem_) problem_ = DraftProblem::kNone;
     KeepClearOfScrollbar(std::floor(trg::layout::kContentPadding * ui.scale()));
     AccentText(ui, kPrivacyHeadline);
@@ -164,14 +166,14 @@ void IncidentPage::Draw(trg::Ui& ui, const ReportFacts& facts) {
     }
     if (std::exchange(bring_form_into_view_, false)) ImGui::SetScrollHereY(0.0f);
     ui.Heading("1. Report the problem");
-    DrawDescription(ui, sending);
+    DrawDescription(ui, busy);
     ui.Heading(attempt_ ? "2. Choose the installation report or one game log" : "2. Choose one game log");
-    if (attempt_) DrawAttempt(ui, sending);
-    DrawLogs(ui, sending);
+    if (attempt_) DrawAttempt(ui, busy);
+    DrawLogs(ui, busy);
     ui.Heading("3. Preview what will be sent");
-    DrawPreview(ui, facts, sending);
+    DrawPreview(ui, facts, busy);
     ui.Heading("4. Send");
-    DrawSend(ui, facts, sending);
+    DrawSend(ui, facts, busy);
     ui.EndRows();
     my_reports_.Draw(ui, service_, facts);
     ui.EndRows();
@@ -209,15 +211,28 @@ std::shared_ptr<const IncidentPackage> IncidentPage::SetAttempt(std::shared_ptr<
     saved_report_.clear();
     save_failed_ = false;
     if (untouched) SetDescription(attempt_ ? AttemptDescription(*attempt_) : std::string());
+    attempt_preparation_ = nullptr;
     if (!attempt_) return nullptr;
-    std::optional<IncidentPackage> package =
-        BuildAttemptPackage(AttemptDescription(*attempt_), *attempt_, facts, GatherPrivateFacts(places_.install_folders));
+    const Build build = [attempt = attempt_, facts, private_facts = GatherPrivateFacts(places_.install_folders)] {
+        return BuildAttemptPackage(AttemptDescription(*attempt), *attempt, facts, private_facts);
+    };
+    if (attempt_->text.size() > kQuickSourceBytes) {
+        attempt_preparation_ = Start(build);
+        return nullptr;
+    }
+    std::optional<IncidentPackage> package = build();
     return package ? std::make_shared<const IncidentPackage>(std::move(*package)) : nullptr;
+}
+
+std::shared_ptr<const IncidentPackage> IncidentPage::TakeAttemptPackage() {
+    if (!attempt_preparation_ || !attempt_preparation_->done) return nullptr;
+    return std::move(std::exchange(attempt_preparation_, nullptr)->package);
 }
 
 void IncidentPage::ForgetPreview() {
     previewed_.reset();
-    preview_text_.clear();
+    preparation_.reset();
+    preview_text_.Clear();
     log_failed_ = false;
 }
 
@@ -245,39 +260,69 @@ void IncidentPage::CollectDelivery() {
     bring_result_into_view_ = true;
 }
 
-std::shared_ptr<const IncidentPackage> IncidentPage::BuildPackage(const ReportFacts& facts) {
+std::shared_ptr<IncidentPage::Preparation> IncidentPage::Start(Build build) {
+    auto preparation = std::make_shared<Preparation>();
+    std::thread([preparation, build = std::move(build)] {
+        if (std::optional<IncidentPackage> package = build()) {
+            preparation->package = std::make_shared<const IncidentPackage>(std::move(*package));
+        }
+        preparation->done = true;
+    }).detach();
+    return preparation;
+}
+
+void IncidentPage::Prepare(Purpose purpose, const ReportFacts& facts) {
+    if (preparation_ || !AcceptDraft()) return;
     log_failed_ = false;
+    purpose_ = purpose;
+    if (previewed_) return Use(previewed_);
+    const std::string description = description_;
     const PrivateFacts private_facts = GatherPrivateFacts(places_.install_folders);
-    std::optional<IncidentPackage> package = attempt_selected_
-                                                 ? BuildAttemptPackage(description_, *attempt_, facts, private_facts)
-                                                 : BuildIncidentPackage(description_, logs_[selected_], facts, private_facts);
+    Build build;
+    if (attempt_selected_) {
+        build = [=, attempt = attempt_] { return BuildAttemptPackage(description, *attempt, facts, private_facts); };
+    } else {
+        build = [=, log = logs_[selected_]] { return BuildIncidentPackage(description, log, facts, private_facts); };
+    }
+    if ((attempt_selected_ ? attempt_->text.size() : logs_[selected_].bytes) > kQuickSourceBytes) {
+        preparation_ = Start(std::move(build));
+        bring_result_into_view_ = purpose != Purpose::kPreview;
+        return;
+    }
+    std::optional<IncidentPackage> package = build();
+    Use(package ? std::make_shared<const IncidentPackage>(std::move(*package)) : nullptr);
+}
+
+void IncidentPage::CollectPreparation() {
+    if (preparation_ && preparation_->done) Use(std::exchange(preparation_, nullptr)->package);
+}
+
+// A send is only asked about here: the preview shows what a confirmed one holds.
+void IncidentPage::Use(std::shared_ptr<const IncidentPackage> package) {
     if (!package) {
         log_failed_ = true;
         bring_problem_into_view_ = true;
         FindLogs();
-        return nullptr;
+        return;
     }
-    return std::make_shared<const IncidentPackage>(std::move(*package));
+    if (purpose_ != Purpose::kSave) {
+        if (previewed_ != package) preview_text_.Set(IncidentPreviewText(*package));
+        previewed_ = std::move(package);
+        confirm_requested_ = purpose_ == Purpose::kSend;
+        return;
+    }
+    saved_report_ = SaveIncidentReport(*package, places_.logs_dir / "reports");
+    save_failed_ = saved_report_.empty();
+    bring_result_into_view_ = true;
+    if (!save_failed_) {
+        description_[0] = '\0';
+        ForgetPreview();
+    }
 }
 
 void IncidentPage::TogglePreview(const ReportFacts& facts) {
-    if (previewed_) {
-        ForgetPreview();
-        return;
-    }
-    if (!AcceptDraft()) return;
-    previewed_ = BuildPackage(facts);
-    if (previewed_) preview_text_ = IncidentPreviewText(*previewed_);
-}
-
-// Builds the report, shows it in the preview and asks for confirmation; the player sees exactly what a confirmed send holds.
-void IncidentPage::AskToSend(const ReportFacts& facts) {
-    if (!AcceptDraft()) return;
-    if (!previewed_) {
-        previewed_ = BuildPackage(facts);
-        if (previewed_) preview_text_ = IncidentPreviewText(*previewed_);
-    }
-    confirm_requested_ = previewed_ != nullptr;
+    if (previewed_) ForgetPreview();
+    else Prepare(Purpose::kPreview, facts);
 }
 
 void IncidentPage::StartDelivery() {
@@ -292,25 +337,12 @@ void IncidentPage::StartDelivery() {
     }).detach();
 }
 
-void IncidentPage::Save(const ReportFacts& facts) {
-    if (!AcceptDraft()) return;
-    std::shared_ptr<const IncidentPackage> package = previewed_ ? previewed_ : BuildPackage(facts);
-    if (!package) return;
-    saved_report_ = SaveIncidentReport(*package, places_.logs_dir / "reports");
-    save_failed_ = saved_report_.empty();
-    bring_result_into_view_ = true;
-    if (!save_failed_) {
-        description_[0] = '\0';
-        ForgetPreview();
-    }
-}
-
-void IncidentPage::DrawDescription(trg::Ui& ui, bool sending) {
+void IncidentPage::DrawDescription(trg::Ui& ui, bool busy) {
     ui.EndRows();
     const bool too_short = problem_ == DraftProblem::kDescriptionTooShort;
     if (too_short && std::exchange(bring_problem_into_view_, false)) ImGui::SetKeyboardFocusHere();
     const ImVec4 frame = ImGui::GetStyleColorVec4(ImGuiCol_FrameBg);
-    ImGui::BeginDisabled(sending);
+    ImGui::BeginDisabled(busy);
     ImGui::PushStyleColor(ImGuiCol_FrameBg, too_short ? AlertedColor(frame, ui.theme().warn_dot, ImGui::GetTime() - problem_time_) : frame);
     const ImGuiInputTextFlags flags = ImGuiInputTextFlags_WordWrap | ImGuiInputTextFlags_CallbackEdit;
     if (ImGui::InputTextMultiline("##description", description_, sizeof(description_), ImVec2(-FLT_MIN, kDescriptionHeight * ui.scale()),
@@ -331,13 +363,13 @@ void IncidentPage::DrawDescription(trg::Ui& ui, bool sending) {
     ui.Help("What were you doing, what went wrong, and does it happen every time?");
 }
 
-void IncidentPage::DrawAttempt(trg::Ui& ui, bool sending) {
+void IncidentPage::DrawAttempt(trg::Ui& ui, bool busy) {
     ui.RowLeft("The installation that was just refused", attempt_->game.c_str());
     ImGui::PushFont(nullptr, trg::layout::kTextHelp);
     AccentText(ui, "Technical report \xC2\xB7 no log and no game files");
     ImGui::PopFont();
     ui.RowControl();
-    ImGui::BeginDisabled(sending);
+    ImGui::BeginDisabled(busy);
     ImGui::AlignTextToFramePadding();
     if (ImGui::RadioButton(Tr("Use this report"), attempt_selected_) && !attempt_selected_) {
         attempt_selected_ = true;
@@ -347,7 +379,7 @@ void IncidentPage::DrawAttempt(trg::Ui& ui, bool sending) {
     ui.EndRows();
 }
 
-void IncidentPage::DrawLogs(trg::Ui& ui, bool sending) {
+void IncidentPage::DrawLogs(trg::Ui& ui, bool busy) {
     if (logs_.empty()) {
         if (attempt_) return;
         ui.Paragraph("No game log is available yet, so a report cannot be made. Start the game once and try again. With "
@@ -365,7 +397,7 @@ void IncidentPage::DrawLogs(trg::Ui& ui, bool sending) {
         LogRoleLine(ui, logs_[i].role);
         ui.RowControl();
         ImGui::PushID(int(i));
-        ImGui::BeginDisabled(sending);
+        ImGui::BeginDisabled(busy);
         ImGui::AlignTextToFramePadding();
         const bool selected = !attempt_selected_ && selected_ == i;
         if (ImGui::RadioButton(Tr("Use this log"), selected) && !selected) {
@@ -386,23 +418,23 @@ void IncidentPage::DrawLogs(trg::Ui& ui, bool sending) {
     if (DrawLogFacts(ui, log)) trg::OpenUrl(Utf8(log.path));
 }
 
-void IncidentPage::DrawPreview(trg::Ui& ui, const ReportFacts& facts, bool sending) {
-    ImGui::BeginDisabled(sending);
+void IncidentPage::DrawPreview(trg::Ui& ui, const ReportFacts& facts, bool busy) {
+    ImGui::BeginDisabled(busy);
     const bool clicked = ui.ButtonRow("Preview", "Shows exactly what will be sent, after the privacy filter.", PreviewButtonText(previewed_ != nullptr));
     ImGui::EndDisabled();
     if (clicked) TogglePreview(facts);
     ui.EndRows();
-    if (previewed_) ReadOnlyBox("##preview", preview_text_, kPreviewHeight * ui.scale());
+    if (previewed_) preview_text_.Draw("##preview", kPreviewHeight * ui.scale());
 }
 
-void IncidentPage::DrawSend(trg::Ui& ui, const ReportFacts& facts, bool sending) {
-    ImGui::BeginDisabled(sending || !service_.endpoint.configured());
+void IncidentPage::DrawSend(trg::Ui& ui, const ReportFacts& facts, bool busy) {
+    ImGui::BeginDisabled(busy || !service_.endpoint.configured());
     const bool send = ui.ButtonRow("Send report", "Sends what the preview shows to the developer, after you confirm.",
-                                   sending ? "Sending..." : "Send report", true);
+                                   delivery_ ? "Sending..." : "Send report", true);
     ImGui::EndDisabled();
-    if (send) AskToSend(facts);
+    if (send) Prepare(Purpose::kSend, facts);
     if (ui.ButtonRow("Save a copy", "Writes the same filtered report to a text file in the logs folder instead of sending it.", "Save report")) {
-        Save(facts);
+        Prepare(Purpose::kSave, facts);
     }
     if (ui.ButtonRow("Logs folder", "The game logs, and the copies saved here.", "Open logs folder")) {
         std::error_code ec;
@@ -446,6 +478,11 @@ void IncidentPage::DrawConfirmation(trg::Ui& ui) {
 }
 
 void IncidentPage::DrawResult(trg::Ui& ui) {
+    if (preparation_) {
+        ui.Spacer(4);
+        ui.StatusCard(trg::Status::kBusy, "Preparing the report...", "The selected log is long. Nothing is sent by this.");
+        return;
+    }
     if (delivery_) {
         ui.Spacer(4);
         ui.StatusCard(trg::Status::kBusy, "Sending your report...", "This takes a few seconds.");

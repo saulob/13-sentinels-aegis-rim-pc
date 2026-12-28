@@ -4,8 +4,10 @@
 #include <cstdarg>
 #include <cstdio>
 #include <functional>
+#include <future>
 #include <istream>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <utility>
@@ -13,6 +15,7 @@
 #include "boot_image.h"
 #include "capture_readback.h"
 #include "cheat_sites.h"
+#include "code_shape.h"
 #include "wide_view.h"
 #include "code_signature.h"
 #include "controller_prompts.h"
@@ -21,8 +24,10 @@
 #include "game_files.h"
 #include "lzcnt_compat.h"
 #include "menu_buttons.h"
+#include "mods/glyph_tables.h"
 #include "skip_intro.h"
 #include "source_stream.h"
+#include "title_facts.h"
 #include "tsr_resolution.h"
 
 namespace tsr {
@@ -31,8 +36,9 @@ namespace {
 using Bytes = std::vector<uint8_t>;
 
 constexpr uint64_t kMaxExecutable = 128ull << 20, kMaxModule = 64ull << 20;
-constexpr uint64_t kMaxEntry = 32ull << 20;
-constexpr size_t kMaxArchives = 16, kMaxNamedImports = 12, kMaxArchiveNames = 16, kMaxRepeated = 4;
+constexpr uint64_t kMaxEntry = 32ull << 20, kMaxTitleEntry = 96ull << 20; // a title atlas unpacks to about 64 MiB
+constexpr size_t kTitleWorkers = 3, kMostTitlesKept = 64;
+constexpr size_t kMaxArchives = 16, kMaxNamedImports = 12, kMaxArchiveNames = 16, kMaxRepeated = 4, kMaxLzcntSites = 160, kMaxTitleBytes = 768u << 20;
 
 constexpr struct {
     const char *import, *symbol;
@@ -127,6 +133,7 @@ struct Code {
     std::string unavailable; // why there is no image to look into
     std::vector<CodeRange> sites;
     std::map<std::string, size_t> forms; // known build -> features whose code has the same form
+    CodeMap map;
 };
 
 using RegisteredCheck = std::function<std::string(const GameBuild& build)>; // empty: the build's registered sites are there
@@ -173,8 +180,40 @@ void CountForms(Code& code, const CodeSurvey& found, std::span<const GameBuild> 
     }
 }
 
+PointState StateOf(const CodePoint& point, bool accepted) {
+    if (!point.expected) {
+        return PointState::kNotApplicable;
+    }
+    if (!point.found) {
+        return point.needs ? PointState::kUnresolved : PointState::kMissing;
+    }
+    if (point.found > point.expected) {
+        return PointState::kAmbiguous;
+    }
+    return point.problem ? PointState::kInvalid : accepted && !point.unchecked ? PointState::kVerified : PointState::kUnique;
+}
+
+// Only a whole set is accepted: short code that is there once can be another function when the rest of its form is missing.
+void MapPoints(const char* name, Code& code, const CodeSurvey& found) {
+    const bool accepted = found.validated && !found.problem[0];
+    for (size_t i = 0; i < found.point_count; ++i) {
+        SurveyedPoint point{name, found.points[i], StateOf(found.points[i], accepted), {}};
+        for (const std::string& build : code.map.compared) {
+            point.known.push_back(found.known ? found.known(build.c_str(), i) : 0);
+        }
+        code.map.points.push_back(std::move(point));
+    }
+    for (size_t i = 0; i < found.value_count; ++i) {
+        code.map.values.push_back({name, found.values[i]});
+    }
+    if (found.undecided) {
+        code.map.undecided.push_back({name, found.undecided});
+    }
+}
+
 FeatureSurvey SurveyCode(const char* name, Code& code, const CodeSurvey& found, std::span<const GameBuild> builds,
                          const RegisteredCheck& registered) {
+    MapPoints(name, code, found);
     FeatureSurvey feature{name, SurveyState::kNotChecked, {}, {}};
     for (const CodeCheck& check : std::span(found.checks, found.check_count)) {
         feature.details.push_back(
@@ -188,11 +227,15 @@ FeatureSurvey SurveyCode(const char* name, Code& code, const CodeSurvey& found, 
         feature.details.push_back(std::string("validator on the sites found: ") + (found.problem[0] ? found.problem : "accepts them"));
     }
     code.sites.insert(code.sites.end(), found.ranges, found.ranges + found.range_count);
+    for (const CodeRange& range : std::span(found.ranges, found.range_count)) {
+        code.map.replaced.push_back({name, range});
+    }
 
     if (code.build) {
         const std::string problem = registered(*code.build);
         feature.state = problem.empty() ? SurveyState::kVerified : SurveyState::kUnsupported;
         feature.reason = problem.empty() ? "the registered code of " + CodeBuildKey(*code.build) : problem;
+        code.map.fitting.push_back({name, problem.empty() ? std::vector{CodeBuildKey(*code.build)} : std::vector<std::string>()});
         return feature;
     }
     std::vector<std::string> fitting;
@@ -202,6 +245,7 @@ FeatureSurvey SurveyCode(const char* name, Code& code, const CodeSurvey& found, 
         }
     }
     feature.details.push_back("registered sites that fit: " + (fitting.empty() ? "none" : Join(fitting)));
+    code.map.fitting.push_back({name, fitting});
     feature.state = StateOf(found);
     feature.reason = ReasonOf(found, feature.state);
     return feature;
@@ -233,10 +277,19 @@ std::vector<SiteGroup> GroupsOf(std::span<const TsrResolutionSite> sites) {
     return groups;
 }
 
-CodeSurvey SurveyResolution(const Bytes& image) {
+std::span<const TsrResolutionSite> ResolutionSitesOf(std::span<const GameBuild> builds) {
+    const auto with = std::find_if(builds.begin(), builds.end(), [](const GameBuild& build) { return !build.resolution_sites.empty(); });
+    return with == builds.end() ? SupportedBuilds().front().resolution_sites : with->resolution_sites;
+}
+
+constexpr const char* kResolutionPoints[] = {
+    "colour target size 1", "colour target size 2", "colour target size 3", "colour target size 4", "screen size getter 1", "screen size getter 2",
+    "screen size getter 3", "screen size getter 4", "depth target size 1",  "depth target size 2",  "depth target size 3",  "depth target size 4"};
+
+CodeSurvey SurveyResolution(const Bytes& image, std::span<const GameBuild> builds) {
     static constexpr const char* kNames[] = {"colour target size", "screen size getters", "depth target size"};
     CodeSurvey survey{};
-    const std::span<const TsrResolutionSite> known = SupportedBuilds().front().resolution_sites;
+    const std::span<const TsrResolutionSite> known = ResolutionSitesOf(builds);
     std::vector<TsrResolutionSite> sites(known.begin(), known.end());
     const std::vector<SiteGroup> groups = GroupsOf(known);
     bool once = true;
@@ -247,7 +300,11 @@ CodeSurvey SurveyResolution(const Bytes& image) {
                           static_cast<uint32_t>(first));
         once = once && found == 1;
         for (size_t i = groups[g].first; i < groups[g].first + groups[g].count; ++i) {
-            sites[i].offset = static_cast<uint32_t>(first) + known[i].offset - known[groups[g].first].offset;
+            const uint32_t within = known[i].offset - known[groups[g].first].offset;
+            sites[i].offset = static_cast<uint32_t>(first) + within;
+            CodePoint* point = code_survey_point(&survey, i < std::size(kResolutionPoints) ? kResolutionPoints[i] : "render size", 1,
+                                                 static_cast<uint32_t>(found), sites[i].offset, sites[i].opcode_length + 4u);
+            code_survey_near(point, image.data(), image.size(), groups[g].code.data(), groups[g].code.size(), within);
         }
     }
     if (once) {
@@ -260,6 +317,74 @@ CodeSurvey SurveyResolution(const Bytes& image) {
     return survey;
 }
 
+// The render size sites are listed with the builds.
+void MapResolution(Code& code, std::span<const GameBuild> builds) {
+    const std::vector<const GameBuild*> compared = CodeBuilds(builds);
+    size_t index = 0;
+    for (SurveyedPoint& point : code.map.points) {
+        if (point.feature != kSurveyResolution) {
+            continue;
+        }
+        for (size_t b = 0; b < compared.size(); ++b) {
+            const std::span<const TsrResolutionSite> sites = compared[b]->resolution_sites;
+            point.known[b] = index < sites.size() ? sites[index].offset : 0;
+        }
+        ++index;
+    }
+}
+
+// The letters are data that a translation with letters of its own changes. Each edition has its own form of them.
+void MapFonts(Code& code, std::span<const GameBuild> builds) {
+    const std::vector<const GameBuild*> compared = CodeBuilds(builds);
+    const std::span<const uint8_t> image(code.image.bytes.data(), std::min<size_t>(code.image.bytes.size(), code.image.eboot_bytes));
+    const std::vector<mods::GlyphPageForm> forms = mods::FindGlyphPages(image, builds);
+    code.map.letters = mods::FindGlyphTables(image, builds);
+    // A known build that has the first font's letters in the form found here, but not this font.
+    const auto does_without = [&](size_t font) {
+        return std::any_of(compared.begin(), compared.end(), [&](const GameBuild* build) {
+            return !mods::GlyphPageAddress(*build, font) && std::any_of(forms.begin(), forms.end(), [&](const auto& form) {
+                return !form.font && form.found && form.sha256 == mods::GlyphPageSha256(*build, 0);
+            });
+        });
+    };
+    for (size_t font = 0; font < mods::GlyphFonts().size(); ++font) {
+        const bool found = std::any_of(forms.begin(), forms.end(), [&](const auto& form) { return form.font == font && form.found; });
+        for (const mods::GlyphPageForm& form : forms) {
+            if (form.font != font || (found && !form.found)) {
+                continue;
+            }
+            SurveyedPoint point{kSurveyFonts, {}, PointState::kMissing, {}};
+            point.found.name = form.name;
+            point.found.expected = found || !does_without(font);
+            point.found.found = static_cast<uint32_t>(form.found);
+            point.found.offset = static_cast<uint32_t>(form.address);
+            point.found.length = mods::kGlyphPageSize;
+            point.state = StateOf(point.found, true);
+            for (const GameBuild* build : compared) {
+                uint64_t known = 0;
+                for (const TextLanguage& language : build->text_languages) {
+                    known = mods::GlyphPageSha256(*build, font, language.key) == form.sha256 ? *mods::GlyphPageAddress(*build, font, language.key) : known;
+                }
+                point.known.push_back(static_cast<uint32_t>(known));
+            }
+            code.map.points.push_back(std::move(point));
+        }
+    }
+}
+
+// Code a direct jump leads into could not be replaced whole.
+void MarkEntered(std::span<const uint8_t> image, std::vector<LzcntSite>& sites) {
+    std::vector<CodeRange> ranges;
+    for (const LzcntSite& site : sites) {
+        ranges.push_back({site.offset, site.length});
+    }
+    std::vector<uint8_t> entered(sites.size());
+    code_shape_entered(image.data(), image.size(), ranges.data(), ranges.size(), entered.data());
+    for (size_t i = 0; i < sites.size(); ++i) {
+        sites[i].entered = entered[i];
+    }
+}
+
 std::vector<FeatureSurvey> SurveyCodeFeatures(Code& code, std::span<const GameBuild> builds) {
     if (code.image.bytes.empty()) {
         std::vector<FeatureSurvey> features;
@@ -270,15 +395,27 @@ std::vector<FeatureSurvey> SurveyCodeFeatures(Code& code, std::span<const GameBu
     }
     const uint8_t* image = code.image.bytes.data();
     const uint64_t size = code.image.bytes.size(), entry = code.image.entry;
+    std::vector<const char*> keys;
+    for (const GameBuild* build : CodeBuilds(builds)) {
+        code.map.compared.push_back(BuildKey(*build));
+    }
+    for (const std::string& key : code.map.compared) {
+        keys.push_back(key.c_str());
+    }
+    const CodeReferences known{keys.data(), keys.size()};
     CodeSurvey cpu{}, intro{}, exit{}, readback{}, menu{}, cheats{}, wide{};
-    lzcnt_compat_survey(image, size, code.executable.data(), code.executable.size(), &cpu);
-    skip_intro_survey(image, size, &intro);
-    exit_game_survey(image, size, &exit);
-    capture_readback_survey(image, size, &readback);
-    menu_buttons_survey(image, size, &menu);
-    cheat_sites_survey(image, size, &cheats);
-    wide_view_survey(image, size, &wide);
-    const CodeSurvey resolution = SurveyResolution(code.image.bytes);
+    lzcnt_compat_survey_with(image, size, code.executable.data(), code.executable.size(), &known, &cpu);
+    skip_intro_survey_with(image, size, &known, &intro);
+    exit_game_survey_with(image, size, &known, &exit);
+    capture_readback_survey_with(image, size, &known, &readback);
+    menu_buttons_survey_with(image, size, &known, &menu);
+    cheat_sites_survey_with(image, size, &known, &cheats);
+    wide_view_survey_with(image, size, &known, &wide);
+    const CodeSurvey resolution = SurveyResolution(code.image.bytes, builds);
+    code.map.lzcnt.resize(kMaxLzcntSites);
+    code.map.lzcnt.resize(std::min(kMaxLzcntSites, lzcnt_compat_sites(image, size, code.executable.data(), code.executable.size(), &known,
+                                                                      code.map.lzcnt.data(), code.map.lzcnt.size())));
+    MarkEntered(code.image.bytes, code.map.lzcnt);
 
     const auto cpu_check = [&](const GameBuild& build) -> std::string {
         const LzcntBuild* known = nullptr;
@@ -337,6 +474,8 @@ std::vector<FeatureSurvey> SurveyCodeFeatures(Code& code, std::span<const GameBu
     features.push_back(SurveyCode(kSurveyMenuButtons, code, menu, builds, menu_check));
     features.push_back(SurveyCode(kSurveyCheats, code, cheats, builds, cheats_check));
     features.push_back(SurveyCode(kSurveyWideView, code, wide, builds, wide_check));
+    MapResolution(code, builds);
+    MapFonts(code, builds);
     return features;
 }
 
@@ -782,6 +921,18 @@ struct EntryPrint {
     uint32_t size = 0, crc = 0;
 };
 
+// A packed file says itself what it unpacks to, whatever the archive's table says.
+uint64_t UnpackedSize(std::span<const uint8_t> stored) {
+    if (stored.size() < 16 || std::string_view(reinterpret_cast<const char*>(stored.data()), 8) != "CRILAYLA") {
+        return stored.size();
+    }
+    uint32_t size = 0;
+    for (int i = 3; i >= 0; --i) {
+        size = size << 8 | stored[8 + i];
+    }
+    return uint64_t(size) + 0x100;
+}
+
 EntryPrint PrintOf(const GameSource& source, const Archive& archive, const std::string& path) {
     EntryPrint print;
     const CpkEntry* entry = archive.contents.Find(path);
@@ -790,7 +941,8 @@ EntryPrint PrintOf(const GameSource& source, const Archive& archive, const std::
     }
     print.found = true;
     Bytes data;
-    if (entry->size > kMaxEntry || entry->extract_size > kMaxEntry || !source.ReadRange(archive.name, entry->offset, entry->size, data)) {
+    if (entry->size > kMaxEntry || entry->extract_size > kMaxEntry || !source.ReadRange(archive.name, entry->offset, entry->size, data) ||
+        UnpackedSize(data) > kMaxEntry) {
         return print;
     }
     if (entry->compressed() || std::string_view(reinterpret_cast<const char*>(data.data()), std::min<size_t>(data.size(), 8)) == "CRILAYLA") {
@@ -901,6 +1053,73 @@ FeatureSurvey SurveyPrompts(const GameSource& source, const std::vector<Archive>
     return feature;
 }
 
+struct UnpackedTitle {
+    uint32_t size = 0, crc = 0;
+    std::vector<std::string> made; // nothing when it cannot be unpacked
+};
+
+std::mutex title_guard;
+std::map<std::string, std::shared_future<UnpackedTitle>> titles_done;
+TitleWork title_work;
+
+// Unpacking an atlas is the survey's dearest step: equal stored bytes are unpacked once.
+std::shared_future<UnpackedTitle> UnpackTitle(Bytes stored, bool packed, bool texture) {
+    const std::string key = TitleKey(stored, texture);
+    const std::lock_guard lock(title_guard);
+    const auto found = titles_done.find(key);
+    if (found != titles_done.end()) {
+        ++title_work.reused;
+        return found->second;
+    }
+    if (titles_done.size() >= kMostTitlesKept) {
+        titles_done.clear();
+    }
+    ++title_work.unpacked;
+    return titles_done[key] = std::async(std::launch::async, [data = std::move(stored), packed, texture]() mutable {
+               if (packed) {
+                   data = CrilaylaDecompress(data);
+               }
+               UnpackedTitle title;
+               if (!data.empty()) {
+                   title = {static_cast<uint32_t>(data.size()), Crc32(data), texture ? TitleTextureFacts(data) : TitleLayoutFacts(data)};
+               }
+               return title;
+           }).share();
+}
+
+// Exit Game's label art and layout are made for these files, which differ by language and version.
+std::vector<EntryFact> TitleFiles(const GameSource& source, const std::vector<Archive>& archives) {
+    std::vector<std::pair<EntryFact, std::shared_future<UnpackedTitle>>> titles;
+    uint64_t total = 0;
+    for (const Archive& archive : archives) {
+        for (const char* path : {"gui/title.ftx", "gui/title.mbs"}) {
+            const CpkEntry* entry = archive.contents.Find(path);
+            Bytes stored;
+            if (!entry || total >= kMaxTitleBytes || entry->size > kMaxTitleEntry || entry->extract_size > kMaxTitleEntry ||
+                !source.ReadRange(archive.name, entry->offset, entry->size, stored) || UnpackedSize(stored) > kMaxTitleEntry) {
+                continue;
+            }
+            const bool packed = entry->compressed() || std::string_view(reinterpret_cast<const char*>(stored.data()), std::min<size_t>(stored.size(), 8)) == "CRILAYLA";
+            total += UnpackedSize(stored);
+            if (titles.size() >= kTitleWorkers) {
+                titles[titles.size() - kTitleWorkers].second.wait();
+            }
+            titles.push_back({EntryFact{archive.name, path, 0, 0, {}}, UnpackTitle(std::move(stored), packed, std::string_view(path).ends_with(".ftx"))});
+        }
+    }
+    std::vector<EntryFact> facts;
+    for (auto& [fact, job] : titles) {
+        const UnpackedTitle& title = job.get();
+        if (!title.made.empty()) {
+            fact.size = title.size;
+            fact.crc = title.crc;
+            fact.made = title.made;
+            facts.push_back(std::move(fact));
+        }
+    }
+    return facts;
+}
+
 size_t CountOverlaps(std::vector<CodeRange> sites) {
     std::sort(sites.begin(), sites.end(), [](const CodeRange& a, const CodeRange& b) { return a.offset < b.offset; });
     size_t overlaps = 0;
@@ -924,6 +1143,19 @@ const char* SurveyStateName(SurveyState state) {
     case SurveyState::kNotChecked: return "NOT CHECKED";
     }
     return "NOT CHECKED";
+}
+
+const char* PointStateName(PointState state) {
+    switch (state) {
+    case PointState::kVerified: return "VERIFIED";
+    case PointState::kUnique: return "UNIQUE";
+    case PointState::kAmbiguous: return "AMBIGUOUS";
+    case PointState::kInvalid: return "INVALID";
+    case PointState::kMissing: return "MISSING";
+    case PointState::kUnresolved: return "UNRESOLVED";
+    case PointState::kNotApplicable: return "NOT_APPLICABLE";
+    }
+    return "UNRESOLVED";
 }
 
 const FeatureSurvey* BuildSurvey::Find(std::string_view name) const {
@@ -951,6 +1183,17 @@ GameExecutables ReadExecutables(const GameSource& source, const std::string& sfo
         }
     }
     return files;
+}
+
+TitleWork TitleWorkSoFar() {
+    const std::lock_guard lock(title_guard);
+    return title_work;
+}
+
+void ForgetTitleWork() {
+    const std::lock_guard lock(title_guard);
+    titles_done.clear();
+    title_work = {};
 }
 
 BuildSurvey SurveyBuild(const GameSource& source, const std::string& sfo, const GameExecutables& files, std::span<const GameBuild> builds) {
@@ -998,6 +1241,21 @@ BuildSurvey SurveyBuild(const GameSource& source, const std::string& sfo, const 
     survey.features.push_back(SurveyLocation(kSurveyInterface, kInterfaceEntries, archives, selection, game));
     survey.features.push_back(SurveyVoices(archives, selection, game));
     survey.archives = DescribeArchives(archives);
+    survey.title_files = TitleFiles(source, archives);
+    for (const Archive& archive : archives) {
+        if (!archive.problem.empty()) {
+            survey.unlisted.push_back(archive.name);
+        } else if (HoldsFont(archive)) {
+            survey.fonts.push_back(archive.name);
+        }
+    }
+    survey.code = std::move(code.map);
+    survey.code.looked = !code.image.bytes.empty();
+    survey.code.linked = survey.code.looked && code.image.error.empty();
+    survey.code.problem = code.unavailable;
+    survey.code.build = code.build;
+    survey.code.size = code.image.bytes.size();
+    survey.code.entry = code.image.entry;
 
     constexpr size_t kComparedForms = 4;
     survey.compared_forms = code.forms.empty() ? 0 : kComparedForms;

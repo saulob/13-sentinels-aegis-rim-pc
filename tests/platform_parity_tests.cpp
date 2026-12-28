@@ -316,7 +316,7 @@ void TestNoLinuxStubs() {
 // in the sources of the game on both.
 void TestSharedPatches() {
     current = "shared patches";
-    const char* shared[] = {"src/skip_intro.c", "src/exit_game.c", "src/exit_game_assets.c", "src/guest_hook.c", "src/code_signature.c",
+    const char* shared[] = {"src/skip_intro.c", "src/exit_game.c", "src/exit_game_assets.c", "src/guest_hook.c", "src/code_signature.c", "src/code_shape.c",
                             "src/capture_readback.c", "src/menu_buttons.c", "src/cheats.c", "src/cheat_sites.c", "src/cheat_hooks.c",
                             "src/wide_view.c", "launcher/aspect.c", "launcher/aspect_rows.cpp", "gpu/shim/tsr_picture.h",
                             "gpu/shadps4/video_core/surface_capture.cpp",
@@ -331,7 +331,7 @@ void TestSharedPatches() {
     }
     current = "CMake";
     const std::string cmake = Source("CMakeLists.txt");
-    CHECK(Has(cmake, "set(TSR_HOOK_SOURCES src/guest_hook.c src/code_signature.c src/skip_intro.c src/exit_game.c src/exit_game_assets.c"));
+    CHECK(Has(cmake, "set(TSR_HOOK_SOURCES src/guest_hook.c src/code_signature.c src/code_shape.c src/skip_intro.c src/exit_game.c src/exit_game_assets.c"));
     CHECK(Has(cmake, "set(TSR_GAME_SOURCES src/loader.c src/isa_emulate.c src/lzcnt_compat.c ${TSR_PLATFORM_SOURCES} ${TSR_RUNTIME_SOURCES}\n    ${TSR_HOOK_SOURCES})"));
     CHECK(Has(cmake, "set(TSR_PLATFORM_SOURCES src/runtime_log_posix.c)"));
     current = "";

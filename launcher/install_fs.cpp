@@ -16,8 +16,10 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cwctype>
+#include <thread>
 #include <utility>
 
 #include "utf8.h"
@@ -29,6 +31,7 @@ namespace fs = std::filesystem;
 
 constexpr size_t kCopyBlock = 4u << 20;
 constexpr int kMaxDepth = 64;
+constexpr int kRenameAttempts = 10;
 
 FaultHook& Hook() {
     static FaultHook hook;
@@ -69,6 +72,8 @@ bool Injected(FsError& error, const char* operation, const fs::path& path) {
     return code && !Fail(error, operation, path, code);
 }
 
+} // namespace
+
 #ifdef _WIN32
 class File {
 public:
@@ -77,7 +82,7 @@ public:
     File(const File&) = delete;
     File& operator=(const File&) = delete;
 
-    bool OpenRead(const fs::path& path) {
+    bool OpenRead(const fs::path& path, bool = false) {
         handle_ = CreateFileW(Extended(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                               nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
         return handle_ != INVALID_HANDLE_VALUE;
@@ -92,10 +97,35 @@ public:
         DWORD got = 0;
         return ReadFile(handle_, data, static_cast<DWORD>(size), &got, nullptr) ? static_cast<int64_t>(got) : -1;
     }
+    int64_t ReadAt(uint64_t offset, void* data, size_t size) {
+        OVERLAPPED at{};
+        at.Offset = static_cast<DWORD>(offset);
+        at.OffsetHigh = static_cast<DWORD>(offset >> 32);
+        DWORD got = 0;
+        if (ReadFile(handle_, data, static_cast<DWORD>(size), &got, &at)) {
+            return static_cast<int64_t>(got);
+        }
+        return GetLastError() == ERROR_HANDLE_EOF ? 0 : -1;
+    }
+    bool Stamp(uint64_t& size, int64_t& modified) const {
+        BY_HANDLE_FILE_INFORMATION info;
+        if (!GetFileInformationByHandle(handle_, &info)) {
+            return false;
+        }
+        size = static_cast<uint64_t>(info.nFileSizeHigh) << 32 | info.nFileSizeLow;
+        modified = static_cast<int64_t>(static_cast<uint64_t>(info.ftLastWriteTime.dwHighDateTime) << 32 | info.ftLastWriteTime.dwLowDateTime);
+        return true;
+    }
+    bool Sync() { return FlushFileBuffers(handle_); }
     bool Write(const void* data, size_t size) {
         DWORD put = 0;
-        SetLastError(ERROR_SUCCESS);
-        return WriteFile(handle_, data, static_cast<DWORD>(size), &put, nullptr) && put == size;
+        if (!WriteFile(handle_, data, static_cast<DWORD>(size), &put, nullptr)) {
+            return false;
+        }
+        if (put != size) {
+            SetLastError(ERROR_DISK_FULL);
+        }
+        return put == size;
     }
     bool Close() {
         const HANDLE handle = std::exchange(handle_, INVALID_HANDLE_VALUE);
@@ -113,8 +143,8 @@ public:
     File(const File&) = delete;
     File& operator=(const File&) = delete;
 
-    bool OpenRead(const fs::path& path) {
-        fd_ = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    bool OpenRead(const fs::path& path, bool follow = false) {
+        fd_ = open(path.c_str(), O_RDONLY | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW));
         return fd_ >= 0;
     }
     bool CreateNew(const fs::path& path) {
@@ -129,6 +159,31 @@ public:
         } while (got < 0 && errno == EINTR);
         return got;
     }
+    int64_t ReadAt(uint64_t offset, void* data, size_t size) {
+        static_assert(sizeof(off_t) == 8);
+        ssize_t got;
+        do {
+            got = pread(fd_, data, size, static_cast<off_t>(offset));
+        } while (got < 0 && errno == EINTR);
+        return got;
+    }
+    bool Stamp(uint64_t& size, int64_t& modified) const {
+        struct stat info;
+        if (fstat(fd_, &info) != 0) {
+            return false;
+        }
+        size = static_cast<uint64_t>(info.st_size);
+        modified = static_cast<int64_t>(info.st_mtim.tv_sec) * 1000000000 + info.st_mtim.tv_nsec;
+        return true;
+    }
+    // A file system that cannot sync says EINVAL or ENOTSUP, which is no failure to write.
+    bool Sync() {
+        int result;
+        do {
+            result = fsync(fd_);
+        } while (result != 0 && errno == EINTR);
+        return result == 0 || errno == EINVAL || errno == ENOTSUP;
+    }
     bool Write(const void* data, size_t size) {
         const char* bytes = static_cast<const char*>(data);
         while (size > 0) {
@@ -137,6 +192,7 @@ public:
                 continue;
             }
             if (put <= 0) {
+                errno = put == 0 ? ENOSPC : errno;
                 return false;
             }
             bytes += put;
@@ -154,7 +210,7 @@ private:
 };
 #endif
 
-enum class EntryKind { kMissing, kFile, kFolder, kLink, kSpecial, kUnknown };
+namespace {
 
 struct Entry {
     EntryKind kind = EntryKind::kUnknown;
@@ -431,18 +487,6 @@ fs::path Extended(const fs::path& path) {
     return path;
 }
 
-namespace {
-
-void ForgetLastError() {
-#ifdef _WIN32
-    SetLastError(ERROR_SUCCESS);
-#else
-    errno = 0;
-#endif
-}
-
-} // namespace
-
 bool IsOrdinaryFile(const fs::path& path, bool& ordinary, FsError& error) {
     ordinary = false;
     if (Injected(error, "look at file", path)) {
@@ -460,29 +504,92 @@ bool IsOrdinaryFile(const fs::path& path, bool& ordinary, FsError& error) {
     return true;
 }
 
-bool OpenToRead(const fs::path& path, std::ifstream& in, uint64_t& size, FsError& error) {
+OpenFile::OpenFile() = default;
+OpenFile::~OpenFile() = default;
+
+bool ReadAllWith(void* data, size_t size, const std::function<int64_t(size_t, void*, size_t)>& read_some, size_t& received) {
+    received = 0;
+    while (received < size) {
+        const size_t wanted = std::min(size - received, kCopyBlock);
+        const int64_t got = read_some(received, static_cast<char*>(data) + received, wanted);
+        if (got <= 0 || static_cast<uint64_t>(got) > wanted) {
+            return false;
+        }
+        received += static_cast<size_t>(got);
+    }
+    return true;
+}
+
+bool OpenToRead(const fs::path& path, OpenFile& in, uint64_t& size, FsError& error) {
     if (Injected(error, "open file", path)) {
         return false;
     }
-    std::error_code ec;
-    size = fs::file_size(Extended(path), ec);
-    if (ec) {
-        return Fail(error, "read file size", path, ec);
+    in.file = std::make_unique<File>();
+    if (!in.file->OpenRead(path, true)) {
+        return Fail(error, "open file", path, LastError());
     }
-    ForgetLastError();
-    in.open(Extended(path), std::ios::binary);
-    return in.is_open() || Fail(error, "open file", path, LastError());
+    if (!in.file->Stamp(in.size, in.modified)) {
+        return Fail(error, "read file size", path, LastError());
+    }
+    size = in.size;
+    return true;
 }
 
-bool ReadAt(std::ifstream& in, uint64_t offset, void* data, size_t size, const fs::path& path, FsError& error) {
+bool ReadAt(OpenFile& in, uint64_t offset, void* data, size_t size, size_t& received, const fs::path& path, FsError& error) {
+    received = 0;
     if (Injected(error, "read file", path)) {
         return false;
     }
-    in.clear();
-    ForgetLastError();
-    in.seekg(static_cast<std::streamoff>(offset));
-    in.read(static_cast<char*>(data), static_cast<std::streamsize>(size));
-    return static_cast<size_t>(in.gcount()) == size || Fail(error, "read file", path, LastError());
+    std::error_code code;
+    const auto read_some = [&](size_t done, void* to, size_t wanted) {
+        const int64_t got = in.file->ReadAt(offset + done, to, wanted);
+        if (got < 0) {
+            code = LastError();
+        }
+        return got;
+    };
+    const bool whole = ReadAllWith(data, size, read_some, received);
+    return code ? Fail(error, "read file", path, code) : whole;
+}
+
+bool IsUnchanged(const OpenFile& in) {
+    uint64_t size = 0;
+    int64_t modified = 0;
+    return in.file && in.file->Stamp(size, modified) && size == in.size && modified == in.modified;
+}
+
+bool CreateToWrite(const fs::path& path, OpenFile& out, FsError& error) {
+    if (Injected(error, "create file", path) || !RemoveEntry(Extended(path), error)) {
+        return false;
+    }
+    out.file = std::make_unique<File>();
+    out.size = 0;
+    return out.file->CreateNew(path) || Fail(error, "create file", path, LastError());
+}
+
+bool WriteTo(OpenFile& out, const void* data, size_t size, const fs::path& path, FsError& error) {
+    if (Injected(error, "write", path)) {
+        return false;
+    }
+    for (size_t done = 0; done < size;) {
+        const size_t part = std::min(size - done, kCopyBlock);
+        if (!out.file->Write(static_cast<const char*>(data) + done, part)) {
+            return Fail(error, "write", path, LastError());
+        }
+        done += part;
+    }
+    out.size += size;
+    return true;
+}
+
+bool FinishWriting(OpenFile& out, const fs::path& path, FsError& error) {
+    if (Injected(error, "flush", path)) {
+        return false;
+    }
+    if (out.size >= kSyncBytes && !out.file->Sync()) {
+        return Fail(error, "flush", path, LastError());
+    }
+    return out.file->Close() || Fail(error, "flush", path, LastError());
 }
 
 fs::path FullName(const fs::path& path) {
@@ -515,6 +622,10 @@ void SetFaultHookForTesting(FaultHook hook) {
     Hook() = std::move(hook);
 }
 
+bool FailsInTest(const char* operation, const fs::path& path, FsError& error) {
+    return Injected(error, operation, path);
+}
+
 bool CreateDirectories(const fs::path& dir, FsError& error) {
     if (Injected(error, "create folder", dir)) {
         return false;
@@ -531,6 +642,20 @@ bool Rename(const fs::path& from, const fs::path& to, FsError& error) {
     std::error_code ec;
     fs::rename(Extended(from), Extended(to), ec);
     return !ec || Fail(error, "rename", from, ec);
+}
+
+bool RenameWithRetry(const fs::path& from, const fs::path& to, FsError& error) {
+    for (int attempt = 0; attempt < kRenameAttempts; ++attempt) {
+        error = {};
+        if (Rename(from, to, error)) {
+            return true;
+        }
+        if (error.problem() == FsProblem::kNotFound || error.problem() == FsProblem::kDiskFull) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    }
+    return false;
 }
 
 bool HardLink(const fs::path& existing, const fs::path& link, FsError& error) {
@@ -565,8 +690,31 @@ bool RemoveTree(const fs::path& path, FsError& error) {
     return !Injected(error, "remove", path) && RemoveEntry(Extended(path), error);
 }
 
+bool RemoveEmptyFolder(const fs::path& path, FsError& error) {
+    std::error_code code;
+    return DeleteEntry(Extended(path), code) || Fail(error, "remove", path, code);
+}
+
 bool IsLink(const fs::path& path) {
-    return EntryOf(Extended(path)).kind == EntryKind::kLink;
+    return KindOf(path) == EntryKind::kLink;
+}
+
+EntryKind KindOf(const fs::path& path) {
+    return EntryOf(Extended(path)).kind;
+}
+
+bool ListNames(const fs::path& dir, std::vector<fs::path>& names, FsError& error) {
+    if (Injected(error, "list folder", dir)) {
+        return false;
+    }
+    std::error_code code;
+    if (!ChildrenOf(Extended(dir), names, code)) {
+        return Fail(error, "list folder", dir, code);
+    }
+    for (fs::path& name : names) {
+        name = name.filename();
+    }
+    return true;
 }
 
 CopyOutcome CopyFileTo(const fs::path& from, const fs::path& to, uint64_t size,

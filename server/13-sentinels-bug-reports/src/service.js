@@ -6,7 +6,7 @@ import { toHex } from './sha256.js';
 
 export const SERVICE = '13-sentinels-bug-reports';
 export const PROTOCOL = 1;
-export const WORKER_BUILD = '2026-12-26-bug-report-admin-parity';
+export const WORKER_BUILD = '2026-12-27-missing-diagnostics';
 
 // host: { sql: { all, get, run, transaction? }, now(), randomBytes(n), log(text) }
 export class ReportService {

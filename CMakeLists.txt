@@ -119,7 +119,7 @@ else()
     set(TSR_PLATFORM_SOURCES src/runtime_log_posix.c)
 endif()
 
-set(TSR_HOOK_SOURCES src/guest_hook.c src/code_signature.c src/skip_intro.c src/exit_game.c src/exit_game_assets.c
+set(TSR_HOOK_SOURCES src/guest_hook.c src/code_signature.c src/code_shape.c src/skip_intro.c src/exit_game.c src/exit_game_assets.c
     src/exit_game_data.c src/capture_readback.c src/menu_buttons.c src/cheat_sites.c src/cheat_hooks.c src/wide_view.c)
 # The hook stubs save xmm0-7 only, and the cheats' sites lie inside functions that use the others.
 set_source_files_properties(src/cheat_hooks.c PROPERTIES COMPILE_OPTIONS -mgeneral-regs-only)

@@ -852,7 +852,7 @@ void ReportOfMods() {
     for (const bool long_run : {false, true}) {
         const About about(long_run ? "a long log" : "a short log");
         std::string text = log;
-        for (int i = 0; long_run && text.size() < 300 * 1024; ++i) {
+        for (int i = 0; long_run && text.size() < 700 * 1024; ++i) {
             text += "frame " + std::to_string(i) + " presented, nothing unusual here\n";
         }
         const fs::path file = temp.path() / (long_run ? "13_sentinels_aegis_rim_002.log" : "13_sentinels_aegis_rim_001.log");

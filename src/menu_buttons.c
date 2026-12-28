@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "code_shape.h"
 #include "code_signature.h"
 
 #define ANY4 CODE_ANY, CODE_ANY, CODE_ANY, CODE_ANY
@@ -152,10 +153,14 @@ static size_t find_layout(const uint8_t *image, uint64_t size, uint32_t query, u
     return count;
 }
 
-/* The first link between the sites that does not hold, or NULL. */
-static const char *broken_link(const uint8_t *image, uint64_t size, const Form *form, const MenuButtonsSites *sites) {
+enum { kQueryPoint, kLayoutPoint, kSetupPoint, kDefaultsPoint, kPickerPoint, kIconsPoint };
+
+/* The first link between the sites that does not hold and the site it starts from, or NULL. */
+static const char *broken_link(const uint8_t *image, uint64_t size, const Form *form, const MenuButtonsSites *sites, unsigned *at) {
+    *at = kLayoutPoint;
     if (relative_target(image, sites->layout + 4, kCallLength) != (int64_t)sites->query)
         return "the layout test does not read the setting";
+    *at = kSetupPoint;
     if (relative_target(image, sites->setup, kCallLength) != (int64_t)sites->layout)
         return "the key setup does not ask the layout test";
     if (sites->setup < form->table_reference ||
@@ -163,6 +168,7 @@ static const char *broken_link(const uint8_t *image, uint64_t size, const Form *
         relative_target(image, sites->setup - form->table_reference, kLeaLength) + kFirstEntry * kEntrySize !=
             (int64_t)sites->defaults)
         return "the key setup does not start from the default Confirm and Cancel";
+    *at = kPickerPoint;
     if (relative_target(image, sites->picker + form->picker_call, kCallLength) != (int64_t)sites->layout)
         return "the icon picker does not ask the layout test";
     const int64_t table = relative_target(image, sites->picker + form->picker_table, kLeaLength);
@@ -179,7 +185,13 @@ typedef struct {
     size_t query, layout, setup, defaults, picker, icons;
 } Found;
 
-static Found search(const uint8_t *image, uint64_t size) {
+static int form_known(const CodeReferences *references, const Form *form) {
+    for (size_t i = 0; i < sizeof(kBuilds) / sizeof(*kBuilds); ++i)
+        if (kBuilds[i].form == form && code_reference(references, kBuilds[i].build)) return 1;
+    return 0;
+}
+
+static Found search(const uint8_t *image, uint64_t size, const CodeReferences *references) {
     Found found;
     memset(&found, 0, sizeof(found));
     found.query = find(image, size, &kQueryPattern, &found.sites.query);
@@ -187,6 +199,7 @@ static Found search(const uint8_t *image, uint64_t size) {
     found.defaults = find(image, size, &kDefaultsPattern, &found.sites.defaults);
     for (size_t i = 0; i < sizeof(kForms) / sizeof(*kForms); ++i) {
         uint32_t setup, picker, icons;
+        if (!form_known(references, kForms[i])) continue;
         const size_t setups = find(image, size, &kForms[i]->setup, &setup);
         const size_t pickers = find(image, size, &kForms[i]->picker, &picker);
         const size_t cases = find(image, size, &kForms[i]->icons, &icons);
@@ -218,7 +231,7 @@ MenuButtonsLocate menu_buttons_locate(const uint8_t *image, uint64_t size, const
     for (size_t i = 0; build && i < sizeof(kBuilds) / sizeof(*kBuilds); ++i)
         if (!strcmp(build, kBuilds[i].build)) known = &kBuilds[i];
     if (!known) return MENU_BUTTONS_UNKNOWN_BUILD;
-    const Found found = search(image, size);
+    const Found found = search(image, size, NULL);
     const MenuButtonsSites *at = &found.sites, *expected = &known->sites;
     if (!unique(found.query, at->query, expected->query, "enter button query", why, why_size) ||
         !unique(found.layout, at->layout, expected->layout, "layout test", why, why_size) ||
@@ -227,7 +240,8 @@ MenuButtonsLocate menu_buttons_locate(const uint8_t *image, uint64_t size, const
         !unique(found.picker, at->picker, expected->picker, "icon picker", why, why_size) ||
         !unique(found.icons, at->icons, expected->icons, "Confirm and Cancel icons", why, why_size))
         return MENU_BUTTONS_MISMATCH;
-    const char *broken = found.form == known->form ? broken_link(image, size, found.form, at) : "the code has another form";
+    unsigned place;
+    const char *broken = found.form == known->form ? broken_link(image, size, found.form, at, &place) : "the code has another form";
     if (broken) {
         snprintf(why, why_size, "%s", broken);
         return MENU_BUTTONS_MISMATCH;
@@ -236,9 +250,98 @@ MenuButtonsLocate menu_buttons_locate(const uint8_t *image, uint64_t size, const
     return MENU_BUTTONS_FOUND;
 }
 
-void menu_buttons_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey) {
+static uint32_t known_point(const char *build, size_t point) {
+    for (size_t i = 0; i < sizeof(kBuilds) / sizeof(*kBuilds); ++i) {
+        const MenuButtonsSites *s = &kBuilds[i].sites;
+        const uint32_t places[] = {s->query, s->layout, s->setup, s->defaults, s->picker, s->icons};
+        if (!strcmp(build, kBuilds[i].build)) return point < sizeof(places) / sizeof(*places) ? places[point] : 0;
+    }
+    return 0;
+}
+
+/* What calls the layout test, told apart by what it reads: the key setup starts from the defaults and the icon picker goes on
+ * through a jump table with a case for Confirm and one for Cancel. A place two callers fit is not told. */
+typedef struct {
+    uint32_t setup, picker, icons;
+    unsigned setups, pickers;
+} Callers;
+
+static int is_rip_lea(const uint8_t *at) { return (at[0] == 0x48 || at[0] == 0x4c) && at[1] == 0x8d && (at[2] & 0xc7) == 5; }
+
+static uint32_t function_before(const uint8_t *image, uint64_t at) {
+    static const uint8_t kOpening[] = {0x55, 0x48, 0x89, 0xe5};
+    enum { MOST = 0x40 };
+    for (uint64_t back = sizeof(kOpening); back <= MOST && back <= at; ++back)
+        if (!memcmp(image + at - back, kOpening, sizeof(kOpening))) return (uint32_t)(at - back);
+    return 0;
+}
+
+static Callers read_callers(const uint8_t *image, uint64_t size, uint32_t layout, uint32_t defaults) {
+    enum { SETUP_REACH = 0x500, TABLE_REACH = 0x40, CASE_REACH = 0x1000 };
+    Callers callers = {0, 0, 0, 0, 0};
+    const int64_t table = (int64_t)defaults - kFirstEntry * kEntrySize;
+    for (uint64_t call = 0; layout && (call = code_next_call(image, size, layout, call)) != UINT64_MAX; ++call) {
+        for (uint64_t at = call > SETUP_REACH ? call - SETUP_REACH : 0; defaults && at + kLeaLength <= call; ++at) {
+            if (!is_rip_lea(image + at) || relative_target(image, at, kLeaLength) != table) continue;
+            callers.setup = (uint32_t)call;
+            ++callers.setups;
+            break;
+        }
+        for (uint64_t at = call + kCallLength; at < call + TABLE_REACH && at + kLeaLength <= size; ++at) {
+            int64_t confirm, cancel;
+            if (!is_rip_lea(image + at)) continue;
+            const int64_t cases = relative_target(image, at, kLeaLength);
+            const uint32_t function = function_before(image, call);
+            if (function && jump_case(image, size, cases, kConfirmIcon, &confirm) && jump_case(image, size, cases, kCancelIcon, &cancel) &&
+                confirm > (int64_t)call && confirm < (int64_t)call + CASE_REACH && cancel > (int64_t)call && cancel < (int64_t)call + CASE_REACH &&
+                confirm != cancel && (uint64_t)confirm < size && image[confirm] != 0xcc) {
+                callers.picker = function;
+                callers.icons = (uint32_t)confirm;
+                ++callers.pickers;
+            }
+            break;
+        }
+    }
+    return callers;
+}
+
+static void survey_relation(CodePoint *point, const uint8_t *image, uint64_t size, uint32_t at, unsigned times, const char *from) {
+    if (point->found || times != 1) return;
+    const CodeShapePlace place = {CODE_FOUND_RELATION, at, 0, 0, 0, 0, 0};
+    code_survey_found(point, image, size, &place, from);
+}
+
+static void survey_points(const uint8_t *image, uint64_t size, const CodeReferences *references, const Found *found, CodeSurvey *survey) {
+    static const char kQueryName[] = "enter button query";
+    survey->known = known_point;
+    CodePoint *const query = code_survey_point(survey, kQueryName, 1, (uint32_t)found->query, found->sites.query, (uint32_t)kQueryPattern.length);
+    code_survey_near(query, image, size, kQueryPattern.code, kQueryPattern.length, 0);
+    CodePoint *const layout = code_survey_point(survey, "layout test", 1, (uint32_t)found->layout, found->sites.layout, (uint32_t)kLayoutPattern.length);
+    if (!found->query) layout->needs = kQueryName;
+    CodePoint *const setup = code_survey_point(survey, "key setup", 1, (uint32_t)found->setup, found->sites.setup, 0);
+    CodePoint *const defaults = code_survey_point(survey, "default Confirm and Cancel", 1, (uint32_t)found->defaults, found->sites.defaults,
+                                                  (uint32_t)kDefaultsPattern.length);
+    code_survey_near(defaults, image, size, kDefaultsPattern.code, kDefaultsPattern.length, 0);
+    CodePoint *const picker = code_survey_point(survey, "icon picker", 1, (uint32_t)found->picker, found->sites.picker, 0);
+    CodePoint *const icons = code_survey_point(survey, "Confirm and Cancel icons", 1, (uint32_t)found->icons, found->sites.icons, 0);
+    for (size_t i = 0; i < sizeof(kForms) / sizeof(*kForms); ++i) {
+        const Form *form = kForms[i];
+        if (!form_known(references, form)) continue;
+        code_survey_near(setup, image, size, form->setup.code, form->setup.length, 0);
+        code_survey_near(picker, image, size, form->picker.code, form->picker.length, 0);
+        code_survey_near(icons, image, size, form->icons.code, form->icons.length, 0);
+    }
+    if (found->layout != 1) return;
+    const Callers callers = read_callers(image, size, found->sites.layout, found->defaults == 1 ? found->sites.defaults : 0);
+    survey_relation(setup, image, size, callers.setup, callers.setups, defaults->name);
+    survey_relation(picker, image, size, callers.picker, callers.pickers, layout->name);
+    survey_relation(icons, image, size, callers.icons, callers.pickers, picker->name);
+}
+
+void menu_buttons_survey_with(const uint8_t *image, uint64_t size, const CodeReferences *references, CodeSurvey *survey) {
     memset(survey, 0, sizeof(*survey));
-    const Found found = search(image, size);
+    const Found found = search(image, size, references);
+    survey_points(image, size, references, &found, survey);
     code_survey_check(survey, "enter button query", 1, (uint32_t)found.query, found.sites.query);
     code_survey_check(survey, "layout test", 1, (uint32_t)found.layout, found.sites.layout);
     code_survey_check(survey, "key setup", 1, (uint32_t)found.setup, found.sites.setup);
@@ -246,13 +349,17 @@ void menu_buttons_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey
     code_survey_check(survey, "icon picker", 1, (uint32_t)found.picker, found.sites.picker);
     code_survey_check(survey, "Confirm and Cancel icons", 1, (uint32_t)found.icons, found.sites.icons);
     for (size_t i = 0; found.form && i < sizeof(kBuilds) / sizeof(*kBuilds); ++i)
-        if (kBuilds[i].form == found.form) code_survey_like(survey, kBuilds[i].build);
+        if (kBuilds[i].form == found.form && code_reference(references, kBuilds[i].build)) code_survey_like(survey, kBuilds[i].build);
     if (found.query != 1 || found.layout != 1 || found.setup != 1 || found.defaults != 1 || found.picker != 1 || found.icons != 1)
         return;
-    const char *broken = broken_link(image, size, found.form, &found.sites);
+    unsigned place;
+    const char *broken = broken_link(image, size, found.form, &found.sites, &place);
     survey->validated = 1;
+    if (broken) survey->points[place].problem = broken;
     snprintf(survey->problem, sizeof(survey->problem), "%s", broken ? broken : "");
 }
+
+void menu_buttons_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey) { menu_buttons_survey_with(image, size, NULL, survey); }
 
 int menu_buttons_select(const uint8_t *image, uint64_t size, const char *build, int wanted) {
     if (!wanted) {

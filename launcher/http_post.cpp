@@ -129,7 +129,7 @@ bool ParseHttpResponse(const std::string& raw, HttpReply& reply, bool* framed) {
     reply.status = status;
     if (headers.find("\r\ntransfer-encoding:") != std::string::npos && headers.find("chunked") != std::string::npos) {
         if (framed) *framed = true;
-        return DecodeChunked(body, reply.body);
+        return body.ends_with("\r\n") && DecodeChunked(body, reply.body);
     }
     if (const size_t at = headers.find("\r\ncontent-length:"); at != std::string::npos) {
         if (framed) *framed = true;
@@ -462,8 +462,10 @@ HttpReply PostJsonOverHttps(const std::string& url, const std::string& body, con
                           std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n";
     request += body;
     const Clock::time_point send_by = std::min(deadline, Clock::now() + std::chrono::milliseconds(limits.send_ms));
-    if (const HttpFailure failure = connection.Send(request, send_by); failure != HttpFailure::kNone) {
-        reply.failure = failure;
+    // A server that refuses the size answers before it has read everything, and stops reading.
+    const HttpFailure sent = connection.Send(request, send_by);
+    if (sent != HttpFailure::kNone && sent != HttpFailure::kUnreachable) {
+        reply.failure = sent;
         return reply;
     }
     std::string raw;

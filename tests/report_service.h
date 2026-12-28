@@ -22,6 +22,7 @@ public:
         std::string status = "new";
         int64_t revision = 0;
         std::string message, fixed_version, feedback;
+        std::string sent = {}; // the request it came with
     };
     struct Call {
         std::string path, body;
@@ -31,7 +32,10 @@ public:
     ~ReportService() { Release(); }
 
     tsr::PostJson Transport() const {
-        return [state = state_](const std::string& url, const std::string& body, const tsr::HttpLimits&) { return Answer(*state, url, body); };
+        return [state = state_](const std::string& url, const std::string& body, const tsr::HttpLimits& limits) {
+            const tsr::HttpReply reply = Answer(*state, url, body);
+            return reply.body.size() > limits.most_reply_bytes ? tsr::HttpReply{tsr::HttpFailure::kUnreachable, reply.status, ""} : reply;
+        };
     }
 
     void Put(Report report) {
@@ -43,7 +47,8 @@ public:
         const std::lock_guard lock(state_->mutex);
         for (Report& report : state_->reports) {
             if (report.ticket == ticket) {
-                report = {report.ticket, report.receipt, std::string(status), report.revision + 1000, std::string(message), std::string(fixed_version), ""};
+                report = {report.ticket, report.receipt, std::string(status), report.revision + 1000, std::string(message), std::string(fixed_version), "",
+                          report.sent};
             }
         }
     }
@@ -73,6 +78,12 @@ public:
     void BeforeTestRequests(bool before) {
         const std::lock_guard lock(state_->mutex);
         state_->before_test_requests = before;
+    }
+    // Services from before 512 KiB logs take less.
+    void Take(size_t log_bytes, size_t body_bytes) {
+        const std::lock_guard lock(state_->mutex);
+        state_->most_log_bytes = log_bytes;
+        state_->most_body_bytes = body_bytes;
     }
     // Requests wait inside the transport until Release.
     void Hold() {
@@ -106,6 +117,7 @@ private:
         std::vector<Call> calls;
         tsr::HttpFailure failure = tsr::HttpFailure::kNone;
         bool lose_replies = false, before_test_requests = false, held = false;
+        size_t most_log_bytes = 512 * 1024, most_body_bytes = 4 * 1024 * 1024;
     };
 
     static std::string Text(const char* key, const std::string& value) { return std::string("\"") + key + "\":" + tsr::json::Quote(value); }
@@ -142,6 +154,21 @@ private:
         return refused ? reply(409, R"({"error":"already_answered",)" + stored) : reply(200, "{" + stored);
     }
 
+    static tsr::HttpReply Submit(State& state, const std::string& body, const tsr::json::Value& request) {
+        if (body.size() > state.most_body_bytes || request.StringOr("log_text").size() > state.most_log_bytes) {
+            return {tsr::HttpFailure::kNone, 413, R"({"error":"too_large"})"};
+        }
+        const Report report{std::string("13S-NEW") + "ABCDEFGH"[state.reports.size() % 8] + "AA", std::string(64, 'd'), "new", 1000, "", "", "", body};
+        state.reports.push_back(report);
+        return {tsr::HttpFailure::kNone, 201, "{" + Text("ticket", report.ticket) + "," + Text("receipt", report.receipt) + ",\"submitted_at\":1000}"};
+    }
+
+    static tsr::HttpReply ReadBack(State& state, const tsr::json::Value& claim) {
+        const Report* report = Owned(state, claim);
+        if (!report || report->sent.empty()) return {tsr::HttpFailure::kNone, 404, R"({"error":"not_found"})"};
+        return {tsr::HttpFailure::kNone, 200, "{\"report\":" + report->sent + "}"};
+    }
+
     static tsr::HttpReply Answer(State& state, const std::string& url, const std::string& body) {
         std::unique_lock lock(state.mutex);
         const size_t at = url.find("/v1/");
@@ -163,6 +190,10 @@ private:
             reply = {tsr::HttpFailure::kNone, 200, "{\"reports\":[" + list + "]}"};
         } else if (path == "/v1/reports/feedback") {
             reply = Feedback(state, *request);
+        } else if (path == "/v1/reports") {
+            reply = Submit(state, body, *request);
+        } else if (path == "/v1/reports/read") {
+            reply = ReadBack(state, *request);
         }
         return state.lose_replies ? tsr::HttpReply{tsr::HttpFailure::kTimedOut, 0, ""} : reply;
     }

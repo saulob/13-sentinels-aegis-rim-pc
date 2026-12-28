@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -32,6 +33,28 @@ std::optional<uint64_t> GlyphPageAddress(const GameBuild& build, size_t font, st
 std::string_view GlyphPageSha256(const GameBuild& build, size_t font, std::string_view language = {});
 // The bytes at that address are the game's own page.
 bool IsOriginalGlyphPage(std::span<const uint8_t> page, const GameBuild& build, size_t font, std::string_view language = {});
+
+// A first page as the known builds have it, looked for anywhere in an image.
+struct GlyphPageForm {
+    size_t font = 0;
+    const char* name = ""; // the font and whose letters it has
+    std::string_view sha256;
+    size_t found = 0;
+    uint64_t address = 0; // of the first one
+};
+std::vector<GlyphPageForm> FindGlyphPages(std::span<const uint8_t> image, std::span<const GameBuild> builds);
+
+// A table of letters found by how it is made, whoever's letters it has: a first page whose printable ASCII letters are the
+// atlas cells 0 to 94 in their order. Only how it is made is told, nothing of the letters' pictures.
+struct GlyphTable {
+    uint64_t address = 0;
+    std::string sha256; // of its first page
+    const char* known = nullptr; // whose letters they are, when a build compared with has them
+    size_t pages = 0; // up to the next table; 0 for the last one, whose end nothing tells
+    size_t letters = 0, letters_beyond_ascii = 0; // in the first page
+    uint32_t last_cell = 0;
+};
+std::vector<GlyphTable> FindGlyphTables(std::span<const uint8_t> image, std::span<const GameBuild> builds);
 
 struct GlyphRecord {
     uint8_t font = 0;

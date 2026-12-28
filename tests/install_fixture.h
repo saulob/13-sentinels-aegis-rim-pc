@@ -770,8 +770,16 @@ inline constexpr std::string_view kImageKeyCipher =
 
 inline constexpr size_t kPfsBlock = 0x10000;
 
+// Where InnerFileSystem lays things. With `unused_before`, a block that belongs to nothing goes in front of that file.
+struct InnerLayout {
+    std::string unused_before;
+    size_t unused = 0;
+    std::map<std::string, size_t> first; // a file's first block
+    std::map<std::string, size_t> inode; // a file's place among the inodes
+};
+
 // The inner file system of a package: a header, the inodes, then the folders and files in whole blocks.
-inline std::string InnerFileSystem(const Files& files) {
+inline std::string InnerFileSystem(const Files& files, InnerLayout* layout = nullptr) {
     std::vector<std::string> folders{""};
     for (const auto& [path, contents] : files) {
         for (size_t slash = path.find('/'); slash != std::string::npos; slash = path.find('/', slash + 1)) {
@@ -812,7 +820,19 @@ inline std::string InnerFileSystem(const Files& files) {
 
     std::string inodes, blocks;
     size_t next = 2;
-    for (const std::string& data : contents) {
+    const size_t folders_end = contents.size() - files.size();
+    auto file = files.begin();
+    for (size_t i = 0; i < contents.size(); ++i) {
+        const std::string& data = contents[i];
+        if (layout && i >= folders_end) {
+            const std::string& name = file++->first;
+            if (name == layout->unused_before) {
+                layout->unused = next++;
+                blocks.resize((next - 2) * kPfsBlock);
+            }
+            layout->first[name] = next;
+            layout->inode[name] = i;
+        }
         const size_t count = std::max<size_t>(1, (data.size() + kPfsBlock - 1) / kPfsBlock);
         std::string node;
         AppendLe(node, uint16_t(0x8000));
@@ -845,10 +865,11 @@ inline std::string InnerFileSystem(const Files& files) {
     return header + inodes + blocks;
 }
 
-inline void EncryptSector(std::string& image, size_t at, tsr::crypto::AesKey& tweak_key, tsr::crypto::AesKey& data_key) {
+// `from` is where `image` starts in the whole image.
+inline void EncryptSector(std::string& image, size_t at, tsr::crypto::AesKey& tweak_key, tsr::crypto::AesKey& data_key, uint64_t from = 0) {
     constexpr size_t kSector = 0x1000;
     uint8_t tweak[16] = {};
-    const uint64_t sector = at / kSector;
+    const uint64_t sector = (from + at) / kSector;
     std::memcpy(tweak, &sector, sizeof(sector));
     tweak_key.Encrypt(tweak, sizeof(tweak));
     uint64_t low, high;
@@ -871,14 +892,78 @@ inline void EncryptSector(std::string& image, size_t at, tsr::crypto::AesKey& tw
     }
 }
 
+// Where the parts of a fake package are: the image in the file, the block image in the image.
+inline constexpr size_t kPackagePfs = 0x4000, kPackagePfsc = 0x20000;
+
+// Encrypts `image`, which starts at `from` in the whole image; what is in front of the block image stays as it is.
+inline void EncryptImage(std::string& image, uint64_t from = 0) {
+    uint8_t image_key[32], seed[20] = {1}, keys[32];
+    for (uint8_t i = 0; i < 32; ++i) {
+        image_key[i] = uint8_t(0x40 + i);
+    }
+    for (uint8_t i = 0; i < 16; ++i) {
+        seed[4 + i] = uint8_t(0xA0 + i);
+        if (from == 0) {
+            image[0x370 + i] = static_cast<char>(seed[4 + i]);
+        }
+    }
+    tsr::crypto::AesKey tweak_key, data_key;
+    if (!tsr::crypto::HmacSha256(image_key, sizeof(image_key), seed, sizeof(seed), keys) ||
+        !tweak_key.Init(tsr::crypto::AesMode::kEcb, keys) || !data_key.Init(tsr::crypto::AesMode::kEcb, keys + 16)) {
+        throw std::runtime_error("no package keys");
+    }
+    for (size_t at = from == 0 ? kPackagePfsc : 0; at < image.size(); at += 0x1000) {
+        EncryptSector(image, at, tweak_key, data_key, from);
+    }
+}
+
+// What is in front of the image: the header, the keys and param.sfo.
+inline std::string PackageHead(const std::string& sfo, uint64_t image_size) {
+    constexpr size_t kTable = 0x1000, kKeys = 0x2000, kImageKey = 0x2800, kSfo = 0x3000;
+    std::string out(kPackagePfs, '\0');
+    PutBe(out, 0x00, uint32_t(0x7F434E54));
+    PutBe(out, 0x10, uint32_t(3));
+    PutBe(out, 0x18, uint32_t(kTable));
+    PutBe(out, 0x410, uint64_t(kPackagePfs));
+    PutBe(out, 0x418, image_size);
+    PutBe(out, 0x430, kPackagePfs + image_size);
+    PutBe(out, 0x43C, uint32_t(std::min<uint64_t>(image_size, 0x40000000)));
+    const auto entry = [&](size_t row, uint32_t id, uint32_t flags, size_t offset, size_t size) {
+        PutBe(out, kTable + row * 32, id);
+        PutBe(out, kTable + row * 32 + 12, flags);
+        PutBe(out, kTable + row * 32 + 16, uint32_t(offset));
+        PutBe(out, kTable + row * 32 + 20, uint32_t(size));
+    };
+    entry(0, 0x10, 0, kKeys, 0x800);
+    entry(1, 0x20, 3u << 12, kImageKey, 256);
+    entry(2, 0x1000, 0, kSfo, sfo.size());
+    const std::vector<uint8_t> entry_cipher = FromHex(kEntryKeyCipher);
+    out.replace(kKeys + 32 + 7 * 32 + 3 * 256, 256, reinterpret_cast<const char*>(entry_cipher.data()), 256);
+
+    uint8_t seal[64], iv_key[32], entry_key[32];
+    for (uint8_t i = 0; i < 32; ++i) {
+        entry_key[i] = uint8_t(0x10 + i);
+    }
+    std::memcpy(seal, out.data() + kTable + 32, 32);
+    std::memcpy(seal + 32, entry_key, 32);
+    std::vector<uint8_t> image_cipher = FromHex(kImageKeyCipher);
+    tsr::crypto::AesKey seal_key;
+    if (!tsr::crypto::Sha256(seal, sizeof(seal), iv_key) || !seal_key.Init(tsr::crypto::AesMode::kCbc, iv_key + 16) ||
+        !seal_key.Encrypt(image_cipher.data(), image_cipher.size(), iv_key)) {
+        throw std::runtime_error("cannot seal the image key");
+    }
+    out.replace(kImageKey, 256, reinterpret_cast<const char*>(image_cipher.data()), 256);
+    out.replace(kSfo, sfo.size(), sfo);
+    return out;
+}
+
 // A fake package that holds `files`, with their sce_sys/param.sfo as its metadata entry.
 inline std::string FakePackage(Files files) {
-    constexpr size_t kTable = 0x1000, kKeys = 0x2000, kImageKey = 0x2800, kSfo = 0x3000, kPfs = 0x4000, kPfsc = 0x20000;
     const std::string sfo = files.at("sce_sys/param.sfo");
     files.erase("sce_sys/param.sfo");
 
     const std::string inner = InnerFileSystem(files);
-    std::string image(kPfsc, '\0');
+    std::string image(kPackagePfsc, '\0');
     std::string compressed = "PFSC";
     compressed.resize(0x0C);
     AppendLe(compressed, uint32_t(kPfsBlock));
@@ -893,57 +978,8 @@ inline std::string FakePackage(Files files) {
     compressed.resize(kPfsBlock);
     image += compressed + inner;
 
-    uint8_t entry_key[32], image_key[32], seed[20] = {1};
-    for (uint8_t i = 0; i < 32; ++i) {
-        entry_key[i] = uint8_t(0x10 + i);
-        image_key[i] = uint8_t(0x40 + i);
-    }
-    for (uint8_t i = 0; i < 16; ++i) {
-        seed[4 + i] = uint8_t(0xA0 + i);
-        image[0x370 + i] = static_cast<char>(seed[4 + i]);
-    }
-    uint8_t keys[32];
-    tsr::crypto::AesKey tweak_key, data_key;
-    if (!tsr::crypto::HmacSha256(image_key, sizeof(image_key), seed, sizeof(seed), keys) ||
-        !tweak_key.Init(tsr::crypto::AesMode::kEcb, keys) || !data_key.Init(tsr::crypto::AesMode::kEcb, keys + 16)) {
-        throw std::runtime_error("no package keys");
-    }
-    for (size_t at = kPfsc; at < image.size(); at += 0x1000) {
-        EncryptSector(image, at, tweak_key, data_key);
-    }
-
-    std::string out(kPfs, '\0');
-    PutBe(out, 0x00, uint32_t(0x7F434E54));
-    PutBe(out, 0x10, uint32_t(3));
-    PutBe(out, 0x18, uint32_t(kTable));
-    PutBe(out, 0x410, uint64_t(kPfs));
-    PutBe(out, 0x418, uint64_t(image.size()));
-    PutBe(out, 0x430, uint64_t(kPfs + image.size()));
-    PutBe(out, 0x43C, uint32_t(image.size()));
-    const auto entry = [&](size_t row, uint32_t id, uint32_t flags, size_t offset, size_t size) {
-        PutBe(out, kTable + row * 32, id);
-        PutBe(out, kTable + row * 32 + 12, flags);
-        PutBe(out, kTable + row * 32 + 16, uint32_t(offset));
-        PutBe(out, kTable + row * 32 + 20, uint32_t(size));
-    };
-    entry(0, 0x10, 0, kKeys, 0x800);
-    entry(1, 0x20, 3u << 12, kImageKey, 256);
-    entry(2, 0x1000, 0, kSfo, sfo.size());
-    const std::vector<uint8_t> entry_cipher = FromHex(kEntryKeyCipher);
-    out.replace(kKeys + 32 + 7 * 32 + 3 * 256, 256, reinterpret_cast<const char*>(entry_cipher.data()), 256);
-
-    uint8_t seal[64], iv_key[32];
-    std::memcpy(seal, out.data() + kTable + 32, 32);
-    std::memcpy(seal + 32, entry_key, 32);
-    std::vector<uint8_t> image_cipher = FromHex(kImageKeyCipher);
-    tsr::crypto::AesKey seal_key;
-    if (!tsr::crypto::Sha256(seal, sizeof(seal), iv_key) || !seal_key.Init(tsr::crypto::AesMode::kCbc, iv_key + 16) ||
-        !seal_key.Encrypt(image_cipher.data(), image_cipher.size(), iv_key)) {
-        throw std::runtime_error("cannot seal the image key");
-    }
-    out.replace(kImageKey, 256, reinterpret_cast<const char*>(image_cipher.data()), 256);
-    out.replace(kSfo, sfo.size(), sfo);
-    return out + image;
+    EncryptImage(image);
+    return PackageHead(sfo, image.size()) + image;
 }
 
 // ------------------------------------------------------------ the port folder ---

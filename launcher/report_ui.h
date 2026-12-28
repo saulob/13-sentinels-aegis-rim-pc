@@ -1,7 +1,6 @@
 // Small drawing helpers of the Bug Report page and its My Reports section.
 #pragma once
 
-#include <cfloat>
 #include <ctime>
 #include <string>
 
@@ -34,12 +33,6 @@ inline void HelpLine(const ImVec4& color, const std::string& text, bool wrap = f
     if (wrap) ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
     ImGui::PopFont();
-}
-
-// Text that cannot change: ImGui never writes to a read-only buffer.
-inline void ReadOnlyBox(const char* id, std::string& text, float height) {
-    ImGui::InputTextMultiline(id, text.data(), text.size() + 1, ImVec2(-FLT_MIN, height),
-                              ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_WordWrap);
 }
 
 // `milliseconds` since the epoch, as the service counts them.

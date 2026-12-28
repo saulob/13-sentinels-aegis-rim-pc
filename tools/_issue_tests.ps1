@@ -1,4 +1,4 @@
-# tools\test.ps1 -Issue, -Group BugReportAdmin, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02 and BugReports03: the chosen tests, each once per platform, on Windows and in UbuntuBuild.
+# tools\test.ps1 -Issue, -Group BugReportAdmin, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03 and BugReports04: the chosen tests, each once per platform, on Windows and in UbuntuBuild.
 # Dot-sourced by tools\test.ps1, whose build and result functions it uses.
 
 function Select-Issues([object[]]$Known, [string[]]$Numbers) {
@@ -162,7 +162,8 @@ function Get-IssueExitCode([object[]]$Plan) {
     return 0
 }
 
-function Invoke-IssueTests([object[]]$Plan, [int]$Seconds) {
+# A group with Parallel runs that many Windows programs at once, the ones it names in First before the others.
+function Invoke-IssueTests([object[]]$Plan, [int]$Seconds, $Group = $null) {
     if (-not $env:TSR_TEST_IMAGES) {
         . (Join-Path $PSScriptRoot 'release-inputs.ps1')
         $cache = Join-Path $root 'cache\test-images'
@@ -176,6 +177,11 @@ function Invoke-IssueTests([object[]]$Plan, [int]$Seconds) {
         foreach ($entry in $Plan | Where-Object { $_.Row -eq $row }) { Send-Unit $row $entry.Platform 'test' $entry.Target }
     }
     Send-Info 'Platforms' (@($rows | Where-Object { $_ -ne 'Shared' }) -join ', ')
+    if ($Group -and $Group.PSObject.Properties['Parallel']) {
+        . (Join-Path $PSScriptRoot '_parallel_tests.ps1')
+        Invoke-ParallelTests $Plan $Seconds $Group.Parallel $Group.First
+        return Get-IssueExitCode $Plan
+    }
     foreach ($row in $rows) {
         $entries = @($Plan | Where-Object { $_.Row -eq $row })
         switch ($row) {

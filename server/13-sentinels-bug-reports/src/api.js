@@ -52,7 +52,8 @@ export async function readBounded(request, maxBytes) {
   if (declared !== null && !(/^[0-9]{1,12}$/.test(declared) && Number(declared) <= maxBytes)) return { code: 'too_large' };
   if (!request.body) return { text: '' };
   const reader = request.body.getReader();
-  const chunks = [];
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let text = '';
   let total = 0;
   for (;;) {
     const { done, value } = await reader.read();
@@ -62,16 +63,15 @@ export async function readBounded(request, maxBytes) {
       await reader.cancel();
       return { code: 'too_large' };
     }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(total);
-  let at = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, at);
-    at += chunk.byteLength;
+    try {
+      text += decoder.decode(value, { stream: true });
+    } catch {
+      await reader.cancel();
+      return { code: 'bad_request', detail: 'encoding' };
+    }
   }
   try {
-    return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
+    return { text: text + decoder.decode() };
   } catch {
     return { code: 'bad_request', detail: 'encoding' };
   }

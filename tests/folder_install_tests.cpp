@@ -1584,17 +1584,15 @@ void ForeignFolders() {
         const Port port;
         const auto target = [&](const GameBuild& build) { return image ? port.Paths(build).image_dir : port.Paths(build).app0; };
         WriteTree(target(base), photos);
-        const fs::path source = port.Source("game", CompleteGame(base));
-        const InstallResult result = Unchanged(port, source, kBase, Status::kForeignFolder, Replacing());
-        CHECK(Says(result, "holds other files"));
-        CHECK(ReadTree(target(base)) == photos);
-        Remove(target(base));
-        fs::create_directories(target(base));
-        CHECK(Expect(port.Install(source, kBase), Status::kInstalled));
+        const auto kept = [&](const GameBuild& build) { return ReadTree(target(build).parent_path() / (std::string(build.folder) + ".kept-files")); };
+        const InstallResult result = port.Install(port.Source("game", CompleteGame(base)), kBase, Replacing());
+        CHECK(Expect(result, Status::kInstalled) && port.Holds(base, CompleteGame(base)));
+        CHECK(Says(result, "Files that are not part of the game were kept in game/"));
+        CHECK(kept(base) == photos);
 
         WriteTree(target(update), photos);
-        Unchanged(port, port.Source("update", UpdateAlone(update)), kUpdate, Status::kForeignFolder);
-        CHECK(ReadTree(target(update)) == photos);
+        CHECK(Expect(port.Install(port.Source("update", UpdateAlone(update)), kUpdate), Status::kInstalled));
+        CHECK(port.Ready(update) && kept(update) == photos && port.Clean());
     }
 }
 

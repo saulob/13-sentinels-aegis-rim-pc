@@ -40,6 +40,26 @@ constexpr FontTables kTables[] = {
                                      {0x785c80, "ba2764bf25f66590b46c4f273b0138d21fe2a8d16705157610552466030cf910"}}}},
 };
 
+// `sum` is PageSum of the page, so that only an equal one has to be hashed.
+struct KnownForm {
+    size_t font;
+    const char* name;
+    std::string_view sha256;
+    uint64_t sum;
+};
+constexpr KnownForm kForms[] = {
+    {0, "font letters, western", kWestern[0], 0xc7f3ddf79143a3a6},
+    {1, "fontbt letters, western", kWestern[1], 0xee5c0d3d44079c74},
+    {2, "fontdigi letters, western", kWestern[2], 0x6568fea4b4b6c312},
+    {0, "font letters, Japanese", kJapanese[0], 0xa434da3af8337303},
+    {1, "fontbt letters, Japanese", kJapanese[1], 0xe499a1f6bdf1dfbe},
+    {0, "font letters, Traditional Chinese", "ed89ff9c1ce9bec983a73f40dcdb9ad79b9945e2f8ce5d994b0e6a522044a0de", 0xb5f6ff904f57098f},
+    {1, "fontbt letters, Traditional Chinese", "e5bd979b1596b6e2243b500555461c4b65fa2e9fd140f1009d295854ea1717ed", 0x832982d6ff38e7f9},
+    {0, "font letters, Simplified Chinese", "9cd2dfe9c9ef46073a5059b6d7efaf07f527b71947c816a019f5be3f5771a51b", 0xa8129ecc53e73219},
+    {1, "fontbt letters, Simplified Chinese", "ba2764bf25f66590b46c4f273b0138d21fe2a8d16705157610552466030cf910", 0x930212cbcfe2dd9a},
+};
+constexpr uint64_t kSumFactor = 0x100000001b3;
+
 const Page* FindPage(const GameBuild& build, size_t font, std::string_view language) {
     if (font >= std::size(kFonts) || build.text_languages.empty()) return nullptr;
     if (language.empty()) language = build.text_languages.front().key;
@@ -74,6 +94,75 @@ std::string_view GlyphPageSha256(const GameBuild& build, size_t font, std::strin
 
 bool IsOriginalGlyphPage(std::span<const uint8_t> page, const GameBuild& build, size_t font, std::string_view language) {
     return page.size() == kGlyphPageSize && Sha256Hex(page) == GlyphPageSha256(build, font, language);
+}
+
+std::vector<GlyphPageForm> FindGlyphPages(std::span<const uint8_t> image, std::span<const GameBuild> builds) {
+    std::vector<GlyphPageForm> forms;
+    std::vector<uint64_t> sums;
+    for (const KnownForm& form : kForms) {
+        const bool known = std::any_of(builds.begin(), builds.end(), [&](const GameBuild& build) {
+            return std::any_of(build.text_languages.begin(), build.text_languages.end(),
+                               [&](const TextLanguage& language) { return GlyphPageSha256(build, form.font, language.key) == form.sha256; });
+        });
+        if (known) {
+            forms.push_back({form.font, form.name, form.sha256});
+            sums.push_back(form.sum);
+        }
+    }
+    uint64_t sum = 0, leaving = 1;
+    for (size_t i = 0; i < kGlyphPageSize; ++i) leaving *= kSumFactor;
+    for (size_t end = 0; end < image.size(); ++end) {
+        sum = sum * kSumFactor + image[end] - (end >= kGlyphPageSize ? image[end - kGlyphPageSize] * leaving : 0);
+        if (end + 1 < kGlyphPageSize) continue;
+        const size_t at = end + 1 - kGlyphPageSize;
+        for (size_t i = 0; i < forms.size(); ++i) {
+            if (sum == sums[i] && Sha256Hex(image.subspan(at, kGlyphPageSize)) == forms[i].sha256 && !forms[i].found++) forms[i].address = at;
+        }
+    }
+    return forms;
+}
+
+namespace {
+
+uint32_t CellOf(std::span<const uint8_t> page, size_t letter) { return page[letter * kGlyphRecordSize] | uint32_t(page[letter * kGlyphRecordSize + 1]) << 8; }
+
+bool IsFirstPage(std::span<const uint8_t> page) {
+    constexpr size_t kFirst = 0x20, kEnd = 0x7F;
+    if (CellOf(page, kEnd - 1) != kEnd - 1 - kFirst) return false; // what almost everything else fails
+    for (size_t letter = 0; letter < kEnd; ++letter) {
+        if (CellOf(page, letter) != (letter < kFirst ? 0 : letter - kFirst)) return false;
+    }
+    return true;
+}
+
+} // namespace
+
+std::vector<GlyphTable> FindGlyphTables(std::span<const uint8_t> image, std::span<const GameBuild> builds) {
+    constexpr size_t kMostPages = 256, kAsciiEnd = 0x80;
+    std::vector<GlyphTable> tables;
+    const std::vector<GlyphPageForm> forms = image.size() < kGlyphPageSize ? std::vector<GlyphPageForm>() : FindGlyphPages(image, builds);
+    for (size_t at = 0; at + kGlyphPageSize <= image.size(); ++at) {
+        const std::span<const uint8_t> page = image.subspan(at, kGlyphPageSize);
+        if (!IsFirstPage(page)) continue;
+        GlyphTable table;
+        table.address = at;
+        table.sha256 = Sha256Hex(page);
+        const auto known = std::find_if(forms.begin(), forms.end(), [&](const GlyphPageForm& form) { return form.sha256 == table.sha256; });
+        table.known = known == forms.end() ? nullptr : known->name;
+        for (size_t letter = 0x20; letter < 256; ++letter) {
+            const uint32_t cell = CellOf(page, letter);
+            const bool drawn = letter == 0x20 || cell;
+            table.letters += drawn;
+            table.letters_beyond_ascii += drawn && letter >= kAsciiEnd;
+            table.last_cell = std::max(table.last_cell, cell);
+        }
+        tables.push_back(std::move(table));
+    }
+    for (size_t i = 0; i + 1 < tables.size(); ++i) {
+        const uint64_t distance = tables[i + 1].address - tables[i].address;
+        if (distance % kGlyphPageSize == 0 && distance / kGlyphPageSize <= kMostPages) tables[i].pages = size_t(distance / kGlyphPageSize);
+    }
+    return tables;
 }
 
 std::vector<GlyphRecord> ChangedGlyphs(size_t font, std::span<const uint8_t> original, std::span<const uint8_t> changed) {

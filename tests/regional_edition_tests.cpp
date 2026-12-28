@@ -79,7 +79,7 @@ void OldEdition() {
 
 void NewEdition() {
     const RecognizedEdition* edition = EditionOfSfo(AsiaSfo());
-    CHECK(RecognizedEditions().size() == 1);
+    CHECK(RecognizedEditions().size() == 2);
     CHECK(edition == &RecognizedEditions().front());
     CHECK(edition && std::string_view(edition->label) == kEditionLabel && std::string_view(edition->region) == "Asia");
     for (const std::span<const GameBuild> builds : {SupportedBuilds(), Labs()}) {
@@ -177,7 +177,7 @@ void UnknownAppVer() {
 }
 
 void UnknownVersion() {
-    for (const char* version : {"01.00", "01.03", "01.20", "1.02", ""}) {
+    for (const char* version : {"01.03", "01.20", "1.00", "1.02", ""}) {
         const std::string sfo = AsiaSfo({.version = version});
         CHECK(EditionOfSfo(sfo) == nullptr);
         for (const std::span<const GameBuild> builds : {SupportedBuilds(), WithEdition()}) {
@@ -1163,13 +1163,10 @@ void NothingWasInstalled() {
     CHECK(Has(last_install.files, "sce_module/libc.prx: ") && !Has(last_install.files, "not found"));
     CHECK(port.GameFiles().empty() && port.Clean());
 
-    // A file written where nothing was installed makes a folder that is not the installer's to replace.
-    const fs::path stray = port.Paths(New()).app0 / "eboot.bin";
-    Write(stray, cut);
-    CHECK(Expect(InstallAny(port, kFolder, source), Status::kForeignFolder));
-    CHECK(Read(stray) == cut);
-    REQUIRE(Remove(port.Paths(New()).app0));
+    // A file nobody knows, where nothing was installed, is kept beside the installed game.
+    Write(port.Paths(New()).app0 / "eboot.bin", cut);
     CHECK(Expect(InstallAny(port, kFolder, source), Status::kInstalled));
+    CHECK(Read(port.roots().prepared / (std::string(New().folder) + ".kept-files") / "eboot.bin") == cut);
     CHECK(Holds(port, New(), TheEdition()));
 }
 

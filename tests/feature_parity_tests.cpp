@@ -685,7 +685,8 @@ void UnknownExecutables() {
     for (const GameBuild& build : SupportedBuilds()) {
         CHECK(std::string_view(FinishedLayer(build).sfo_version) != "01.02"); // CUSA18093 VERSION 01.02 has no build
     }
-    CHECK(RecognizedEditions().size() == 1 && std::string_view(RecognizedEditions().front().layer.sfo_version) == "01.02");
+    CHECK(RecognizedEditions().size() == 2 && std::string_view(RecognizedEditions().front().layer.sfo_version) == "01.02" &&
+          std::string_view(RecognizedEditions().back().layer.sfo_version) == "01.00");
 }
 
 // --------------------------------------------------------------------- counterproofs ---

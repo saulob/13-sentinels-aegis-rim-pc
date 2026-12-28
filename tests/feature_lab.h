@@ -24,8 +24,13 @@ inline std::string ReadWhole(const fs::path& file) {
 }
 
 inline fs::path RealGame(const GameBuild& real) {
-    const fs::path game = SourceFolder() / "game";
-    for (const fs::path& folder : {game / "prepared" / real.folder, game / "work" / (std::string("view-") + real.version)}) {
+    // Where the tests run elsewhere than the checkout, as in UbuntuBuild, TSR_TEST_GAMES names its prepared games.
+    const char* given = std::getenv("TSR_TEST_GAMES");
+    fs::path prepared = given && *given ? PathFromUtf8(given) : SourceFolder() / "game" / "prepared";
+    if (!prepared.has_filename()) {
+        prepared = prepared.parent_path();
+    }
+    for (const fs::path& folder : {prepared / real.folder, prepared.parent_path() / "work" / (std::string("view-") + real.version)}) {
         const GameCheck named = CheckSfoIdentity(ReadWhole(folder / "sce_sys" / "param.sfo"));
         if (named.state == GameFileState::kValid && named.build == &real && Exists(folder / "eboot.bin")) {
             return folder;

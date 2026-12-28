@@ -291,7 +291,56 @@ static uint32_t find_layout_getter(const uint8_t *image, uint64_t size, ExitGame
     return count;
 }
 
-void exit_game_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey) {
+enum { kGetterPoint, kReadPoint, kDispatchPoint = kReadPoint + EXIT_GAME_FLAG_READS, kBindPoint, kTexturePoint, kLayoutPoint };
+
+static uint32_t known_point(const char *build, size_t point) {
+    for (size_t i = 0; i < sizeof(kBuilds) / sizeof(*kBuilds); ++i) {
+        const ExitGameSites *s = &kBuilds[i];
+        if (strcmp(build, s->build)) continue;
+        switch (point) {
+        case kGetterPoint: return s->flag_getter;
+        case kDispatchPoint: return s->confirm_dispatch;
+        case kBindPoint: return s->layout_bind;
+        case kTexturePoint: return s->texture_copy;
+        case kLayoutPoint: return s->resource_layout_getter;
+        default: return point < kDispatchPoint ? s->flag_reads[point - kReadPoint] : 0;
+        }
+    }
+    return 0;
+}
+
+static CodePoint *bytes_point(const uint8_t *image, uint64_t size, CodeSurvey *survey, const char *name, uint32_t found, uint32_t offset,
+                              uint32_t replaced, const uint8_t *bytes, size_t length, uint32_t site) {
+    short signature[16];
+    CodePoint *const point = code_survey_point(survey, name, 1, found, offset, replaced);
+    for (size_t i = 0; i < length; ++i) signature[i] = bytes[i];
+    code_survey_near(point, image, size, signature, length, site);
+    return point;
+}
+
+static void survey_points(const uint8_t *image, uint64_t size, const ExitGameSites *found, const uint32_t counts[6], CodeSurvey *survey) {
+    static const char *const kReads[EXIT_GAME_FLAG_READS] = {"title flag read 1", "title flag read 2", "title flag read 3",
+                                                             "title flag read 4", "title flag read 5", "title flag read 6",
+                                                             "title flag read 7"};
+    static const char kGetterName[] = "title flag getter";
+    survey->known = known_point;
+    code_survey_point(survey, kGetterName, 1, counts[0], found->flag_getter, 12);
+    for (uint32_t i = 0; i < EXIT_GAME_FLAG_READS; ++i) {
+        const uint32_t times = counts[1] > EXIT_GAME_FLAG_READS ? counts[1] : i < counts[1];
+        CodePoint *const read = code_survey_point(survey, kReads[i], 1, times, found->flag_reads[i], 5);
+        if (!counts[1]) read->needs = kGetterName;
+    }
+    bytes_point(image, size, survey, "confirm dispatch", counts[2], found->confirm_dispatch, 6, kDispatch, sizeof(kDispatch), 0);
+    CodePoint *const bind = code_survey_point(survey, "title layout bind", 1, counts[3], found->layout_bind, 7);
+    if (!counts[1]) bind->needs = kReads[0];
+    bytes_point(image, size, survey, "texture copy", counts[4], found->texture_copy, 5, kTextureCopy, sizeof(kTextureCopy), 3);
+    bytes_point(image, size, survey, "layout resource getter", counts[5], found->resource_layout_getter, 0, kLayoutGetter,
+                sizeof(kLayoutGetter), 0);
+    if (counts[3]) code_survey_value(survey, "title layout resource field", found->layout_resource);
+    if (counts[5]) code_survey_value(survey, "parsed layout field", found->parsed_layout);
+}
+
+void exit_game_survey_with(const uint8_t *image, uint64_t size, const CodeReferences *references, CodeSurvey *survey) {
     ExitGameSites found = {0};
     uint32_t getters = 0, reads = 0;
     memset(survey, 0, sizeof(*survey));
@@ -319,17 +368,22 @@ void exit_game_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey) {
     const uint32_t layouts = find_layout_getter(image, size, &found);
     code_survey_check(survey, "layout resource getter", 1, layouts, found.resource_layout_getter);
     for (size_t i = 0; binds && layouts && i < sizeof(kBuilds) / sizeof(*kBuilds); ++i)
-        if (kBuilds[i].layout_resource == found.layout_resource && kBuilds[i].parsed_layout == found.parsed_layout)
+        if (code_reference(references, kBuilds[i].build) && kBuilds[i].layout_resource == found.layout_resource && kBuilds[i].parsed_layout == found.parsed_layout)
             code_survey_like(survey, kBuilds[i].build);
+    const uint32_t counts[] = {getters, reads, dispatches, binds, copies, layouts};
+    survey_points(image, size, &found, counts, survey);
     if (getters != 1 || reads != EXIT_GAME_FLAG_READS || dispatches != 1 || binds != 1 || copies != 1 || layouts != 1) return;
     const char *bad = check_sites(image, size, &found);
     survey->validated = 1;
+    if (bad) survey->points[kReadPoint + NAVIGATION_READ].problem = bad;
     snprintf(survey->problem, sizeof(survey->problem), "%s", bad ? bad : "");
     for (int i = 0; i < EXIT_GAME_FLAG_READS; ++i) code_survey_range(survey, found.flag_reads[i], 5);
     code_survey_range(survey, found.confirm_dispatch, 6);
     code_survey_range(survey, found.layout_bind, 7);
     code_survey_range(survey, found.texture_copy, 5);
 }
+
+void exit_game_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey) { exit_game_survey_with(image, size, NULL, survey); }
 
 size_t exit_game_stub_bytes(void) {
     return EXIT_GAME_HOOK_COUNT * guest_hook_stub_size();

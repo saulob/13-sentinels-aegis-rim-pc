@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "log_scrubber.h"
+#include "report_log.h"
 
 namespace tsr {
 namespace json {
@@ -22,7 +23,6 @@ class Value;
 inline constexpr size_t kMostGameLogs = 5;
 inline constexpr size_t kFewestDescriptionCharacters = 10;
 inline constexpr size_t kMostDescriptionCharacters = 500;
-inline constexpr size_t kMostLogBytes = 64 * 1024;
 
 // How far a session got: kGameStarted left the launcher for the game, kGameplay reached the game's own code.
 enum class LogActivity { kLauncher, kGameStarted, kGameplay };
@@ -65,7 +65,7 @@ enum class DraftProblem { kNone, kDescriptionTooShort, kNoLog };
 DraftProblem CheckDraft(std::string_view description, bool has_log);
 
 // The fields of the installed game and this PC that go with every report. The renderer, graphics card, driver and
-// render resolution are read from the start of the selected log.
+// render resolution are read from the selected log.
 struct ReportFacts {
     std::string launcher_version;
     std::string game_build;
@@ -99,16 +99,11 @@ struct IncidentField {
 
 struct IncidentPackage {
     std::vector<IncidentField> fields;
+    std::string whole_diagnosis; // for the saved copy alone: the installation report that log_text could not hold
     const std::string& Value(std::string_view key) const;
 };
 
-// The end of `text`, at most `most` bytes, starting on a whole line.
-std::string LastBytes(std::string_view text, size_t most);
-
-// The first whole lines of `text`, at most `most` bytes; when some are left out, a last line says how many.
-std::string FirstLines(std::string_view text, size_t most);
-
-// Scrubs the log's text and bounds it. nullopt when the log cannot be read or holds nothing.
+// Scrubs the log's text and bounds it; see LogForReport. nullopt when the log cannot be read or holds nothing.
 std::optional<IncidentPackage> BuildIncidentPackage(std::string_view description, const GameLog& log, const ReportFacts& facts,
                                                     const PrivateFacts& private_facts);
 

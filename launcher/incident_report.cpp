@@ -32,8 +32,7 @@ constexpr std::string_view kTicketPrefix = "13S-";
 constexpr std::string_view kTicketAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 constexpr size_t kTicketLength = 10, kSha256Length = 64;
 constexpr size_t kSessionHeadBytes = 128 * 1024;
-// More than the report keeps, so that scrubbing cannot leave it short.
-constexpr size_t kLogTailBytes = 256 * 1024;
+constexpr uint64_t kSessionBytes = 4 * 1024 * 1024; // refused installations can stand in front of the game's first line
 
 // src/loader.c, launcher/launcher.cpp and src/runtime_thread.c write these.
 constexpr std::string_view kGameStartMarks[] = {"Launcher: closed, starting the game", "TSR: game build"};
@@ -60,7 +59,7 @@ constexpr FieldName kFieldNames[] = {
     {"driver", "Driver"},
     {"render_resolution", "Render resolution"},
     {"log_file", "Selected log"},
-    {"log_clipped", "Log shortened to its end"},
+    {"log_clipped", "Log shortened"},
     {kLogTextKey, "Log after privacy filtering"},
 };
 
@@ -74,26 +73,25 @@ bool IsGameLogName(std::string_view name) {
            std::all_of(name.begin(), name.end(), [](char c) { return c >= '0' && c <= '9'; });
 }
 
-std::string ReadPart(const fs::path& file, uintmax_t offset, size_t size) {
-    std::ifstream in(file, std::ios::binary);
-    std::string text(size, '\0');
-    in.seekg(std::streamoff(offset));
-    in.read(text.data(), std::streamsize(size));
-    text.resize(size_t(std::max<std::streamsize>(in.gcount(), 0)));
-    return text;
-}
-
 struct Session {
     LogActivity activity = LogActivity::kLauncher;
     bool closed_in_launcher = false;
 };
 
 Session ReadSession(const fs::path& file) {
-    const std::string head = ReadPart(file, 0, kSessionHeadBytes);
-    const auto holds = [&](std::string_view mark) { return head.find(mark) != std::string::npos; };
-    if (holds(kGuestCodeMark)) return {LogActivity::kGameplay, false};
-    if (std::any_of(std::begin(kGameStartMarks), std::end(kGameStartMarks), holds)) return {LogActivity::kGameStarted, false};
-    return {LogActivity::kLauncher, holds(kLauncherClosedMark)};
+    constexpr size_t kMarkBytes = 64; // a mark can stand across two blocks
+    bool started = false, closed = false;
+    std::string text;
+    for (uint64_t at = 0; at < kSessionBytes; at += kSessionHeadBytes) {
+        const std::string block = ReadLogPart(file, at, kSessionHeadBytes);
+        text = text.substr(text.size() - std::min(text.size(), kMarkBytes)) + block;
+        const auto holds = [&](std::string_view mark) { return text.find(mark) != std::string::npos; };
+        if (holds(kGuestCodeMark)) return {LogActivity::kGameplay, false};
+        started = started || std::any_of(std::begin(kGameStartMarks), std::end(kGameStartMarks), holds);
+        closed = closed || holds(kLauncherClosedMark);
+        if (block.size() < kSessionHeadBytes) break;
+    }
+    return started ? Session{LogActivity::kGameStarted, false} : Session{LogActivity::kLauncher, closed};
 }
 
 std::time_t SystemTimeOf(fs::file_time_type written) {
@@ -215,19 +213,6 @@ std::string_view Between(std::string_view text, std::string_view from, std::stri
     text.remove_prefix(start + from.size());
     const size_t end = to.empty() ? std::string_view::npos : text.find(to);
     return text.substr(0, end);
-}
-
-// The game's "Mods: " lines, written when it starts and so left out of the end of a long log.
-std::string ModLines(std::string_view log_start) {
-    constexpr size_t kMostModBytes = 4 * 1024;
-    std::string lines;
-    for (size_t at = 0; at < log_start.size();) {
-        const size_t end = std::min(log_start.find('\n', at), log_start.size());
-        const std::string_view line = log_start.substr(at, end - at);
-        if (line.starts_with("Mods: ") && lines.size() + line.size() < kMostModBytes) lines.append(line) += '\n';
-        at = end + 1;
-    }
-    return lines;
 }
 
 // nullopt when the description, once filtered, is too short.
@@ -393,47 +378,26 @@ const std::string& IncidentPackage::Value(std::string_view key) const {
     return found == fields.end() ? missing : found->value;
 }
 
-std::string LastBytes(std::string_view text, size_t most) {
-    if (text.size() <= most) return std::string(text);
-    std::string_view tail = text.substr(text.size() - most);
-    const size_t line = tail.find('\n');
-    if (line != std::string_view::npos && line + 1 < tail.size()) tail.remove_prefix(line + 1);
-    return std::string(tail);
-}
-
-std::string FirstLines(std::string_view text, size_t most) {
-    if (text.size() <= most) return std::string(text);
-    constexpr size_t kNoticeBytes = 64;
-    const size_t room = most > kNoticeBytes ? most - kNoticeBytes : 0;
-    const size_t line = room ? text.rfind('\n', room - 1) : std::string_view::npos;
-    const size_t kept = line == std::string_view::npos ? 0 : line + 1;
-    const std::string_view rest = text.substr(kept);
-    const size_t left_out = size_t(std::count(rest.begin(), rest.end(), '\n')) + (rest.ends_with('\n') ? 0 : 1);
-    return std::string(text.substr(0, kept)) + "... " + std::to_string(left_out) + " more lines do not fit this report\n";
+static LogDiagnostics ReadGraphics(const fs::path& file, const LogOutline& outline, const PrivateFacts& private_facts) {
+    const auto read = [&](uint64_t at) { return ReadLogDiagnostics(ScrubText(ReadLogPart(file, at, kSessionHeadBytes), private_facts)); };
+    LogDiagnostics found = read(0);
+    if (!outline.first_start || !*outline.first_start) return found;
+    const LogDiagnostics game = read(*outline.first_start);
+    for (std::string LogDiagnostics::* field : {&LogDiagnostics::renderer, &LogDiagnostics::gpu, &LogDiagnostics::driver, &LogDiagnostics::render_resolution}) {
+        if ((found.*field).empty()) found.*field = game.*field;
+    }
+    return found;
 }
 
 std::optional<IncidentPackage> BuildIncidentPackage(std::string_view description, const GameLog& log, const ReportFacts& facts,
                                                     const PrivateFacts& private_facts) {
-    std::error_code ec;
-    const uintmax_t size = fs::file_size(log.path, ec);
-    if (ec || size == 0) return std::nullopt;
-    const uintmax_t offset = size > kLogTailBytes ? size - kLogTailBytes : 0;
-    std::string raw = ReadPart(log.path, offset, size_t(size - offset));
-    if (raw.empty()) return std::nullopt;
-    if (offset > 0) {
-        const size_t line = raw.find('\n');
-        if (line != std::string::npos) raw.erase(0, line + 1);
-    }
-    const std::string scrubbed = ScrubText(raw, private_facts);
-    std::string text = LastBytes(scrubbed, kMostLogBytes);
-    if (text.find_first_not_of(" \t\n") == std::string::npos) return std::nullopt;
-    const bool clipped = offset > 0 || text.size() < scrubbed.size();
-    const std::string start = ScrubText(ReadPart(log.path, 0, kSessionHeadBytes), private_facts);
-    const LogDiagnostics graphics = ReadLogDiagnostics(start);
-    if (const std::string mods = clipped ? ModLines(start) : std::string(); !mods.empty() && text.find(mods) == std::string::npos) {
-        text = mods + LastBytes(text, kMostLogBytes - mods.size());
-    }
-    return MakePackage(description, facts, graphics, log.name, clipped, std::move(text), private_facts);
+    const LogOutline outline = OutlineLog(log.path);
+    std::optional<ReportLog> read = LogForReport(log.path, outline, private_facts);
+    if (!read || read->text.find_first_not_of(" \t\n") == std::string::npos) return std::nullopt;
+    std::optional<IncidentPackage> package = MakePackage(description, facts, ReadGraphics(log.path, outline, private_facts), log.name,
+                                                         read->shortened, std::move(read->text), private_facts);
+    if (package) package->whole_diagnosis = std::move(read->whole_diagnosis);
+    return package;
 }
 
 std::string AttemptDescription(const AttemptReport& attempt) {
@@ -453,8 +417,10 @@ std::optional<IncidentPackage> BuildAttemptPackage(std::string_view description,
     selected.cusa = attempt.title_id;
     selected.eboot_sha256 = attempt.eboot_sha256;
     const std::string log_name = IsGameLogName(attempt.log_name) ? attempt.log_name : kNoLogName;
-    return MakePackage(description, selected, {}, log_name, scrubbed.size() > kMostLogBytes, FirstLines(scrubbed, kMostLogBytes),
-                       private_facts);
+    ReportLog report = DiagnosisForReport(scrubbed);
+    std::optional<IncidentPackage> package = MakePackage(description, selected, {}, log_name, report.shortened, std::move(report.text), private_facts);
+    if (package) package->whole_diagnosis = std::move(report.whole_diagnosis);
+    return package;
 }
 
 std::string IncidentPreviewText(const IncidentPackage& package) {
@@ -502,6 +468,7 @@ fs::path SaveIncidentReport(const IncidentPackage& package, const fs::path& fold
     fs::path file = folder / ("tsr_report_" + std::string(stamp) + ".txt");
     std::ofstream out(file, std::ios::binary | std::ios::trunc);
     out << IncidentPreviewText(package);
+    if (!package.whole_diagnosis.empty()) out << "\n" << Tr("The whole installation report, which does not fit what is sent") << ":\n" << package.whole_diagnosis;
     return out.flush() ? file : fs::path();
 }
 

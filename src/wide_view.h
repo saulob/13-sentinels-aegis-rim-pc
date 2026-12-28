@@ -74,6 +74,8 @@ WideViewLocate wide_view_locate(const uint8_t *image, uint64_t size, const char 
                                 char *why, size_t why_size);
 
 void wide_view_survey(const uint8_t *image, uint64_t size, CodeSurvey *survey);
+/* The same against some of the known builds only. */
+void wide_view_survey_with(const uint8_t *image, uint64_t size, const CodeReferences *references, CodeSurvey *survey);
 
 size_t wide_view_stub_bytes(void);
 

@@ -55,13 +55,14 @@ differs. The same file size, title ID or version is not enough.
 |---|---|
 | **Supported build**: one of the nine above | Installs and plays it |
 | **Equivalent variant**: another file, but everything the game loads from it is identical to a listed one | Installs it as that build |
-| **Recognized edition awaiting validation**: CUSA18093 Asia, `gd`, APP_VER 01.00, VERSION 01.02 | Names it and installs nothing: it is **not supported** |
+| **Recognized edition awaiting validation**: CUSA18093 Asia, `gd`, APP_VER 01.00, VERSION 01.00 or 01.02 | Names it and installs nothing: it is **not supported** |
 | **Unknown edition**: any other version of the game | Installs nothing |
 
-The Asian VERSION 01.02 has the title ID of the supported Asian game (VERSION 01.01), but its executable, modules and
-archives are others. It is known only from a player's report: none of its features or languages, Korean included, has
-been validated. For a recognized or unknown edition the launcher makes a technical report, which is what is needed to
-look into supporting it (see [below](#not-supported-yet-and-executable-not-recognized)).
+The Asian VERSIONs 01.00 and 01.02 have the title ID of the supported Asian game (VERSION 01.01), but their executables,
+modules and archives are others. Each is known only from a player's report: none of their features or languages, Korean
+included, has been validated. A package's file name does not decide this; its param.sfo does. For a recognized or unknown
+edition the launcher makes a technical report, which is what is needed to look into supporting it
+(see [below](#not-supported-yet-and-executable-not-recognized)).
 
 ## Using it
 
@@ -341,6 +342,7 @@ Windows 10 1903+ with [MSYS2](https://www.msys2.org/) CLANG64:
 .\tools\test.ps1               # focused headless tests
 .\tools\test.ps1 -Issue 12     # only the tests of a GitHub issue, on Windows and Linux (WSL2)
 .\tools\test.ps1 -Group BugReports03  # the unrecognized European base game
+.\tools\test.ps1 -Group BugReports04  # incomplete installations, unreadable packages, unsupported versions
 ```
 
 The output is `build\cmake\clang64\bin\13_sentinels_aegis_rim.exe` (launcher and game in one program) and the update

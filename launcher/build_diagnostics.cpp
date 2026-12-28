@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdarg>
+#include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <string_view>
 #include <system_error>
 
+#include "build_map.h"
 #include "build_survey.h"
 #include "install_fs.h"
 #include "utf8.h"
@@ -22,8 +24,8 @@ using Bytes = std::vector<uint8_t>;
 
 constexpr uint64_t kMaxExecutable = 128ull << 20;
 constexpr size_t kMaxSourceFiles = 5000;
-constexpr size_t kMaxListedFiles = 60;
-constexpr size_t kMaxShownValue = 120, kMaxShownName = 64, kMaxStructureLines = 24, kMaxLine = 1000;
+constexpr size_t kMaxListedFiles = 400;
+constexpr size_t kMaxShownValue = 120, kMaxShownName = 64, kMaxStructureLines = 64, kMaxLine = 1000;
 
 class FolderSource final : public GameSource {
 public:
@@ -525,7 +527,16 @@ UnsupportedReport DiagnoseUnsupportedBuild(const GameSource& source, const std::
     }
     DescribeSurvey(out, survey);
     DescribeSummary(out, sfo, report.game, executables, survey, builds);
-    DescribeFiles(out, files);
+    Lines listing;
+    DescribeFiles(listing, files);
+    const std::vector<std::string>& listed = listing.Take();
+    // The log gets every place; what a report cannot hold is left out there, in front of the player's whole log.
+    const std::vector<std::string> map = DescribeBuildMap({source, executables, survey, files, builds}, SIZE_MAX);
+    for (const std::vector<std::string>* lines : {&map, &listed}) {
+        for (const std::string& line : *lines) {
+            out.Add("%s", line.c_str());
+        }
+    }
     out.Add("%s", kDiagnosticsEnd);
     report.recognized = true;
     report.lines = std::move(out.Take());

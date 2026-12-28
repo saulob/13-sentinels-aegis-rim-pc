@@ -212,7 +212,7 @@ void MyReports::Collect() {
         if (reading_->ticket == sent_ticket_) {
             sent_failed_ = !reading_->result.reached;
             sent_gone_ = reading_->result.reached && !reading_->result.package;
-            sent_text_ = reading_->result.package ? IncidentPreviewText(*reading_->result.package) : std::string();
+            sent_text_.Set(reading_->result.package ? IncidentPreviewText(*reading_->result.package) : std::string());
         }
         reading_.reset();
     }
@@ -263,7 +263,7 @@ bool MyReports::Remember(const IncidentPackage& package, const ReportReceipt& re
 
 void MyReports::ForgetSentReport() {
     sent_ticket_.clear();
-    sent_text_.clear();
+    sent_text_.Clear();
     sent_gone_ = false;
     sent_failed_ = false;
 }
@@ -287,7 +287,7 @@ void MyReports::Open(const std::string& ticket) {
 
 void MyReports::ReadSentReport(const TrackedReport& report, const ServiceConfig& service) {
     sent_ticket_ = report.ticket;
-    sent_text_.clear();
+    sent_text_.Clear();
     sent_gone_ = false;
     sent_failed_ = false;
     reading_ = std::make_shared<Read>();
@@ -464,7 +464,7 @@ void MyReports::DrawActions(trg::Ui& ui, const TrackedReport& report, const Serv
 void MyReports::DrawSentReport(trg::Ui& ui) {
     if (sent_failed_) HelpLine(ui.theme().warn_dot, Tr("Could not load the report. Try again in a moment."));
     if (sent_gone_) HelpLine(ui.theme().warn_dot, Tr("This report is no longer available online."));
-    if (!sent_text_.empty()) ReadOnlyBox("##sent", sent_text_, kSentReportHeight * ui.scale());
+    if (!sent_text_.empty()) sent_text_.Draw("##sent", kSentReportHeight * ui.scale());
 }
 
 bool MyReports::ConfirmRemoval(trg::Ui& ui) {

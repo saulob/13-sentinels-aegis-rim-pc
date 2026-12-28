@@ -894,12 +894,16 @@ private:
             selected_base_ = {request.source, PathFromUtf8(picked)};
         }
         if (StartInstallTask(install_, request, PathFromUtf8(picked), RootsOf(paths_), std::move(hooks), outcome_)) {
+            ++install_attempts_;
             Log("installing the game from %s", picked.c_str());
         }
     }
 
     // Runs every frame so a finished install is picked up whichever page is open.
     void PollInstall() {
+        if (std::shared_ptr<const IncidentPackage> report = incident_page_->TakeAttemptPackage()) {
+            install_failure_.Offer(std::move(report));
+        }
         if (install_.Finish() == trg::Task::State::kIdle) {
             return;
         }
@@ -918,6 +922,9 @@ private:
             } else {
                 Log("game installed: %zu files (%zu linked), %llu bytes", outcome->files, outcome->linked,
                     static_cast<unsigned long long>(outcome->bytes));
+                for (const std::string& folder : outcome->kept) {
+                    Log("files that are not part of the game were kept in %s", folder.c_str());
+                }
                 if (outcome->build) {
                     Log("final prepared build: %s (%s)", outcome->build->label, outcome->build->folder);
                 }
@@ -935,7 +942,7 @@ private:
             if (stayed_on_newer) {
                 status += " " + std::string(active->label) + Tr(" remains the installed version that starts.");
             }
-            launcher_->SetStatus(status, 6.0);
+            launcher_->SetStatus(status, outcome->kept.empty() ? 6.0 : 15.0);
             RefreshPrompts();
             return;
         }
@@ -948,7 +955,7 @@ private:
             launcher_->SetStatus(std::string(message.title) + ". " + message.text, 6.0);
             return;
         }
-        for (const std::string& line : outcome->diagnostics) {
+        for (const std::string& line : AttemptLogLines(*outcome, install_attempts_)) {
             std::printf("%s\n", line.c_str());
         }
         Log("game install failed: %s (%s)", message.title.c_str(), outcome->detail.c_str());
@@ -1416,6 +1423,7 @@ private:
     PlacementTracker placement_;
     int frames_ = 0;
     double play_started_ = 0.0;
+    size_t install_attempts_ = 0;
     std::shared_ptr<InstallResult> outcome_;
     trg::Task install_;
     std::shared_ptr<PromptsResult> prompts_outcome_;

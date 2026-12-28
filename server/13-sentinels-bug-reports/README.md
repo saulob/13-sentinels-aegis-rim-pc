@@ -19,13 +19,22 @@ Nothing deploys it automatically. The steps below are run by hand.
 | `/admin/api/reports[/<ticket>[/log\|/status]]` | GET, POST, DELETE | you | list, read, download the log, set the status, delete; Bearer token |
 
 Requests are JSON over HTTPS (`Content-Type: application/json`). A request that carries an `Origin` header (a web page)
-is refused, there are no CORS headers, bodies are cut at 192 KiB while read, and fields are validated before the
+is refused, there are no CORS headers, bodies are cut while read (4 MiB for a report, 8 KiB for
+the lookups, 1 KiB for an answer), and fields are validated before the
 Durable Object is touched. Answers: `400 bad_request`, `403 origin_not_allowed`, `404 not_found`, `413 too_large`,
 `415 unsupported_media_type`, `429 hourly_limit | daily_limit | limit` (with `Retry-After`), `502 unavailable`.
 
 Limits: 3 reports per hour and 10 per day per connection address (IPv6 by /64), 300 a day in all, in-memory bursts
 (`src/limits.js`) and an optional edge limit (`REPORT_LIMITER`, 20 requests a minute per address). The newest 500 reports
 are kept 180 days, their statuses 365 days. A report is the fields in `src/reports.js` (`READERS`), nothing else.
+
+A log is stored whole up to 512 KiB of UTF-8 (`REPORT.logBytes`); a longer one is refused with `413 too_large`, never cut.
+500 such logs are 250 MiB. One row stays far below the 8 MB a SQLite-backed Durable Object allows, the tables of 0.1.0 hold it
+without a migration, and the dashboard's list never reads the logs. A request is decoded while it arrives and its log measured without a second
+copy. `test/missing_diagnostics.test.js` prints how long 64 to 512 KiB take on this computer; that says nothing certain
+about the 10 ms of CPU a request has on Cloudflare's free plan, which only the deployed Worker can show. Until a Worker of build `2026-12-27-extended-logs` or
+later is deployed, reports with more than 64 KiB of log are refused; the launcher then says so and keeps the report. Deploy
+the Worker before publishing a launcher that sends them; 0.1.0 keeps working with both.
 
 Statuses: New, Investigating, Awaiting player test, Fixed (with a version), Cannot reproduce, Duplicate, Not a bug, Closed,
 and an optional message to the player of up to 500 characters. How to use the dashboard, and the update order, are in

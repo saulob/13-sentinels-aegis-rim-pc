@@ -33,17 +33,28 @@ function Get-ProgressPercent($Units, [bool]$Closed) {
     return $percent
 }
 
-# Nothing when a remaining unit has no history.
-function Get-ProgressEta($Units, [double]$Now) {
-    $left = 0.0
+# Nothing when a remaining unit has no history. With $Lanes each platform runs beside the other, Windows that many at once.
+function Get-ProgressEta($Units, [double]$Now, [int]$Lanes = 0) {
+    $sums = @{}
+    $longest = @{}
     $units = @($Units)
     if (-not $units.Count) { return $null }
     foreach ($unit in $units) {
         if (Test-UnitEnded $unit) { continue }
         if ($null -eq $unit.Estimate) { return $null }
-        if ($unit.State -eq 'WAITING') { $left += $unit.Estimate; continue }
-        $elapsed = [Math]::Max(0, $Now - $unit.Start)
-        $left += [Math]::Max($unit.Estimate - $elapsed, $script:ProgressOverrun * $elapsed)
+        $one = $unit.Estimate
+        if ($unit.State -ne 'WAITING') {
+            $elapsed = [Math]::Max(0, $Now - $unit.Start)
+            $one = [Math]::Max($unit.Estimate - $elapsed, $script:ProgressOverrun * $elapsed)
+        }
+        $lane = if ($Lanes) { "$($unit.Platform)" } else { '' }
+        $sums[$lane] += $one
+        $longest[$lane] = [Math]::Max([double]$longest[$lane], $one)
+    }
+    $left = 0.0
+    foreach ($lane in $sums.Keys) {
+        $once = if ($lane -eq 'Windows') { [Math]::Max(1, $Lanes) } else { 1 }
+        $left = [Math]::Max($left, [Math]::Max($longest[$lane], $sums[$lane] / $once))
     }
     return $left
 }
@@ -61,10 +72,10 @@ function Limit-Text([string]$Text, [int]$Width) {
 
 function Get-ProgressSpinner([long]$Tick) { '|/-\'[[int]($Tick % 4)] }
 
-function Get-ProgressLines($Units, [double]$Now, [int]$Percent, [string]$Platform, [string]$Stage, [double]$StageStart, [long]$Tick, [int]$Width) {
+function Get-ProgressLines($Units, [double]$Now, [int]$Percent, [string]$Platform, [string]$Stage, [double]$StageStart, [long]$Tick, [int]$Width, [int]$Lanes = 0) {
     $tests = @($Units | Where-Object { $_.Kind -eq 'test' })
     $done = @($tests | Where-Object { Test-UnitEnded $_ })
-    $eta = Get-ProgressEta $Units $Now
+    $eta = Get-ProgressEta $Units $Now $Lanes
     $passed = @($done | Where-Object { $_.State -eq 'PASS' }).Count
     $failed = @($done | Where-Object { Test-UnitFailed $_ }).Count
     $tail = ' ({0}) {1}' -f (Format-RunTime ($Now - $StageStart)), (Get-ProgressSpinner $Tick)
