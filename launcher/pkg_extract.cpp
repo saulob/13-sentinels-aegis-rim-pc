@@ -31,6 +31,7 @@ constexpr uint32_t kFirstMetadataEntry = 0x400;
 constexpr uint32_t kEntryEncrypted = 0x80000000;
 constexpr uint32_t kFakeImageKeyIndex = 3;
 constexpr size_t kMaxEntries = 4096;
+constexpr uint64_t kAesBlock = 16;
 constexpr uint64_t kXtsSector = 0x1000;
 constexpr uint64_t kBlockSize = 0x10000;
 constexpr size_t kInodeSize = 0xA8;
@@ -258,10 +259,22 @@ bool RsaDecrypt(const RsaKeyset& keyset, const uint8_t* cipher, std::array<uint8
     return true;
 }
 
-// AES-128-CBC with the IV and key from SHA-256(entry || dk3), in place. A partial last block stays as it is.
+bool IsEncrypted(const Entry& entry) {
+    return (entry.flags1 & kEntryEncrypted) != 0;
+}
+
+// The entry table has the size of the contents; an encrypted entry is stored in whole AES blocks.
+uint64_t StoredSize(const Entry& entry) {
+    const uint64_t size = entry.size;
+    return IsEncrypted(entry) ? (size + kAesBlock - 1) / kAesBlock * kAesBlock : size;
+}
+
+// AES-128-CBC with the IV and key from SHA-256(entry || dk3), in place. Only whole blocks are accepted.
 bool DecryptWithIvKey(const uint8_t (&ivkey)[32], uint8_t* data, size_t size) {
-    const size_t whole = size & ~size_t(15);
-    if (whole == 0) {
+    if (size % kAesBlock != 0) {
+        return false;
+    }
+    if (size == 0) {
         return true;
     }
     AesKey key;
@@ -270,7 +283,7 @@ bool DecryptWithIvKey(const uint8_t (&ivkey)[32], uint8_t* data, size_t size) {
     }
     uint8_t iv[16];
     std::memcpy(iv, ivkey, sizeof(iv));
-    return key.Decrypt(data, whole, iv);
+    return key.Decrypt(data, size, iv);
 }
 
 bool WriteWholeFile(const fs::path& path, const uint8_t* data, size_t size, installfs::FsError& error) {
@@ -314,8 +327,10 @@ struct Package::Impl {
         return nullptr;
     }
 
+    bool IsInside(uint64_t offset, uint64_t size) const { return offset <= file_size && size <= file_size - offset; }
+
     bool ReadAt(uint64_t offset, void* data, size_t size) {
-        if (offset > file_size || size > file_size - offset) {
+        if (!IsInside(offset, size)) {
             return Faulty(PackageFault::kInvalidRange, offset, size);
         }
         size_t received = 0;
@@ -363,6 +378,32 @@ struct Package::Impl {
         std::memcpy(input, entry.raw, 32);
         std::memcpy(input + 32, dk3.data(), 32);
         return crypto::Sha256(input, sizeof(input), ivkey);
+    }
+
+    // Whether another entry starts in the padding of this one's last block.
+    bool IsPaddingTaken(const Entry& entry) const {
+        const uint64_t end = uint64_t(entry.offset) + entry.size, stored_end = entry.offset + StoredSize(entry);
+        return std::any_of(entries.begin(), entries.end(), [&](const Entry& other) {
+            return other.size != 0 && other.offset >= end && other.offset < stored_end;
+        });
+    }
+
+    // The contents of a metadata entry, without the padding of an encrypted one.
+    bool ReadEntry(const Entry& entry, Bytes& out) {
+        const uint64_t stored = StoredSize(entry);
+        if (!IsInside(entry.offset, stored) || IsPaddingTaken(entry)) {
+            return Faulty(PackageFault::kInvalidRange, entry.offset, stored);
+        }
+        out.resize(size_t(stored));
+        if (!ReadAt(entry.offset, out.data(), out.size())) {
+            return false;
+        }
+        uint8_t ivkey[32];
+        if (IsEncrypted(entry) && (!IvKey(entry, ivkey) || !DecryptWithIvKey(ivkey, out.data(), out.size()))) {
+            return Faulty(PackageFault::kDecryption, entry.offset, stored, stored);
+        }
+        out.resize(entry.size);
+        return true;
     }
 
     // The outer PFS image: AES-XTS over 0x1000-byte sectors numbered from the start of the image (decryptPFS), with
@@ -703,7 +744,7 @@ PackageResult Package::LoadFiles() {
 
     // ENTRY_KEYS: a seed digest, 7 digests and 7 RSA-encrypted keys, of which the fourth is dk3.
     uint8_t key3[256];
-    if (!p.ReadAt(keys->offset + 32 + 7 * 32 + 3 * 256, key3, sizeof(key3)) ||
+    if (!p.ReadAt(uint64_t(keys->offset) + 32 + 7 * 32 + 3 * 256, key3, sizeof(key3)) ||
         !RsaDecrypt(kPkgDerivedKey3Keyset, key3, p.dk3)) {
         return p.Unusable(PackageResult::kUnsupported, "cannot decrypt dk3");
     }
@@ -861,14 +902,9 @@ PackageResult Package::Extract(const fs::path& out, const std::function<bool(uin
             continue;
         }
         const std::string name = "sce_sys/" + EntryName(entry.id);
-        Bytes data(entry.size);
-        if (!p.ReadAt(entry.offset, data.data(), data.size())) {
+        Bytes data;
+        if (!p.ReadEntry(entry, data)) {
             return stopped(p.UnreadableFile(name));
-        }
-        uint8_t ivkey[32];
-        if ((entry.flags1 & kEntryEncrypted) &&
-            (!p.IvKey(entry, ivkey) || !DecryptWithIvKey(ivkey, data.data(), data.size()))) {
-            return Fail(PackageResult::kUnsupported, "cannot decrypt entry " + std::to_string(entry.id));
         }
         installfs::FsError error;
         if (!WriteWholeFile(out / PathFromUtf8(name), data.data(), data.size(), error)) {

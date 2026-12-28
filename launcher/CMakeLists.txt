@@ -209,6 +209,19 @@ endforeach()
 add_executable(tsr-bugreports04-counterproofs EXCLUDE_FROM_ALL ../tests/bugreports04_counterproofs.cpp ${TSR_FAULTY_RULES})
 target_link_libraries(tsr-bugreports04-counterproofs PRIVATE tsr_launcher_core ZLIB::ZLIB)
 target_include_directories(tsr-bugreports04-counterproofs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# The metadata entries of a package, pull request 9, and the trophies that need them; the counterproofs as above.
+foreach(part metadata install trophy)
+    add_executable(tsr-pr09-${part}-tests EXCLUDE_FROM_ALL ../tests/pr09_${part}_tests.cpp)
+endforeach()
+set(TSR_FAULTY_RULES)
+foreach(rule game_files game_install install_fs trophy_pack)
+    list(APPEND TSR_FAULTY_RULES ../tests/pr09_defects/${rule}.cpp)
+endforeach()
+add_executable(tsr-pr09-counterproofs EXCLUDE_FROM_ALL ../tests/pr09_counterproofs.cpp ${TSR_FAULTY_RULES})
+target_include_directories(tsr-pr09-counterproofs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+foreach(test tsr-pr09-metadata-tests tsr-pr09-install-tests tsr-pr09-trophy-tests tsr-pr09-counterproofs)
+    target_link_libraries(${test} PRIVATE tsr_launcher_core ZLIB::ZLIB)
+endforeach()
 # The build map of an unsupported game and its way into a report; the counterproofs as above.
 add_executable(tsr-bugreports04-map-tests EXCLUDE_FROM_ALL ../tests/bugreports04_map_tests.cpp)
 target_link_libraries(tsr-bugreports04-map-tests PRIVATE tsr_launcher_core ZLIB::ZLIB)
@@ -281,6 +294,7 @@ add_executable(tsr-mods-ui-tests EXCLUDE_FROM_ALL ../tests/mods_ui_tests.cpp mod
 target_link_libraries(tsr-mods-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
 foreach(test tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnosis-tests tsr-bugreports03-tests tsr-bugreports03-counterproofs
         tsr-bugreports04-install-tests tsr-bugreports04-package-tests tsr-bugreports04-counterproofs
+        tsr-pr09-metadata-tests tsr-pr09-install-tests tsr-pr09-trophy-tests tsr-pr09-counterproofs
         tsr-bugreports04-map-tests tsr-bugreports04-report-tests tsr-bugreports04-map-counterproofs
         tsr-bugreports04-logs-tests tsr-bugreports04-logs-counterproofs
         tsr-bugreports04-discovery-tests tsr-bugreports04-preservation-tests tsr-bugreports04-discovery-counterproofs

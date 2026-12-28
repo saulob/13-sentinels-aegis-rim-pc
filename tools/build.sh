@@ -85,6 +85,10 @@ linux_tests=(
     tsr-bugreports06-corpus-tests
     tsr-bugreports06-review-tests
     tsr-bugreports06-review-counterproofs
+    tsr-pr09-metadata-tests
+    tsr-pr09-install-tests
+    tsr-pr09-trophy-tests
+    tsr-pr09-counterproofs
     tsr-platform-parity-tests
     tsr-launcher-tests
     tsr-install-source-tests

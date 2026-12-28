@@ -126,13 +126,16 @@ class Pkg:
         self.xts_key = self.data_key + self.tweak_key
 
     def decrypt_entry(self, e):
-        data = self.entry_data(e)
         if not (e["flags1"] & 0x80000000):
-            return data
+            return self.entry_data(e)
+        # The table has the size of the contents; the package stores whole AES blocks.
+        stored = (e["size"] + 15) & ~15
+        data = self.read_raw(e["offset"], stored)
+        if len(data) != stored:
+            raise ValueError("entry %#x ends after %d of %d bytes" % (e["id"], len(data), stored))
         ivkey = self.entry_ivkey(e)
-        n = len(data) & ~15
         dec = Cipher(algorithms.AES(ivkey[16:32]), modes.CBC(ivkey[:16])).decryptor()
-        return dec.update(data[:n]) + dec.finalize() + data[n:]
+        return (dec.update(data) + dec.finalize())[:e["size"]]
 
     # Outer PFS image: AES-XTS with 0x1000-byte sectors numbered from the image start.
     def read_pfs(self, off, size):
