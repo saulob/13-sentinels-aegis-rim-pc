@@ -41,6 +41,7 @@ static uint64_t pool_size_bytes(void) {
 #define PAGE UINT64_C(16384)
 #define USER_MIN UINT64_C(0x1000000000)
 #define USER_MAX UINT64_C(0xfc00000000)
+#define PORT_MIN UINT64_C(0xf000000000)
 #define LIMIT 4096
 #define INVALID ((int32_t)UINT32_C(0x80020016))
 #define NO_MEMORY ((int32_t)UINT32_C(0x8002000c))
@@ -48,7 +49,7 @@ static uint64_t pool_size_bytes(void) {
 #define NO_SPACE ((int32_t)UINT32_C(0x80020023))
 #define MAP_FIXED_FLAG 0x10
 #define MAP_NO_OVERWRITE 0x80
-enum { KIND_RESERVED=1, KIND_DIRECT, KIND_FLEXIBLE };
+enum { KIND_RESERVED=1, KIND_DIRECT, KIND_FLEXIBLE, KIND_PORT };
 typedef struct { uint64_t start, size; int type, used; } Block;
 typedef struct { uintptr_t start, end; int kind, prot, type; uint64_t phys; } Vma;
 typedef struct {
@@ -93,6 +94,7 @@ typedef struct { int kind; uintptr_t address; uint64_t size; } PendingHook;
 static PendingHook *pending; static size_t pending_count, pending_capacity;
 static size_t allocations, maps, flexible_maps, protects, queries;
 static uint64_t live_bytes, flexible_bytes;
+static uint64_t port_reads, unmapped_reads; /* ranges the video core asked for */
 
 static int valid_alignment(uint64_t a) { return a >= PAGE && a <= POOL_SIZE && !(a & (a-1)); }
 static uint64_t align_up(uint64_t n, uint64_t a) { return (n+a-1) & ~(a-1); }
@@ -430,7 +432,7 @@ static void drop_range(uintptr_t start, uintptr_t end) {
         if (vmas[i+n].kind==KIND_FLEXIBLE) {
             flexible_bytes-=vmas[i+n].end-vmas[i+n].start;
             flex_free(vmas[i+n].phys,vmas[i+n].end-vmas[i+n].start);
-        }
+        } else if (vmas[i+n].kind==KIND_PORT) flex_free(vmas[i+n].phys,vmas[i+n].end-vmas[i+n].start);
         ++n;
     }
     vma_erase(i,n);
@@ -594,6 +596,20 @@ static int32_t map_flexible_locked(void **inout, uint64_t size, int prot, int fl
     int32_t result=place(inout,size,prot,flags,PAGE,KIND_FLEXIBLE,0,phys);
     if (result) flex_free(phys,size); else ++flexible_maps;
     return result;
+}
+/* Zeroed memory for data of the port's that the game hands to the graphics card, which reads nothing outside the guest's
+ * mappings. It lies past the game's own ones and does not count against its flexible memory. */
+void *runtime_memory_port_map(uint64_t size) {
+    if (!size || size>FLEX_SPAN-FLEXIBLE_SIZE) return NULL;
+    size=align_up(size,PAGE);
+    void *at=(void *)PORT_MIN;
+    write_lock();
+    uint64_t phys=pool() ? UINT64_MAX : flex_alloc(size);
+    const int failed=phys==UINT64_MAX || place(&at,size,0x33,0,PAGE,KIND_PORT,0,phys);
+    if (failed && phys!=UINT64_MAX) flex_free(phys,size);
+    write_unlock();
+    flush_hooks();
+    return failed ? NULL : at;
 }
 static ABI int32_t map_flexible(void **inout, uint64_t size, int prot, int flags) {
     write_lock();
@@ -965,18 +981,26 @@ static void cache_region(size_t i) {
     if (i==vma_count || (generation & 1)) return;
     region_cache[region_cache_next++ % 8]=(CachedRegion){generation,vmas[i].start,vmas[i].end,vmas[i].kind};
 }
+static void count_read(int kind) {
+    if (kind==KIND_PORT) __atomic_add_fetch(&port_reads,1,__ATOMIC_RELAXED);
+    else if (!kind) __atomic_add_fetch(&unmapped_reads,1,__ATOMIC_RELAXED);
+}
+uint64_t runtime_memory_port_reads(void) { return __atomic_load_n(&port_reads,__ATOMIC_RELAXED); }
+uint64_t runtime_memory_unmapped_reads(void) { return __atomic_load_n(&unmapped_reads,__ATOMIC_RELAXED); }
 /* Mapped length from address, up to size, across adjacent mappings. */
 uint64_t runtime_memory_clamp(uintptr_t address, uint64_t size) {
     const CachedRegion *c=cached_region(address);
-    if (c && c->kind!=KIND_RESERVED && size<=c->end-address) return size;
+    if (c && c->kind!=KIND_RESERVED && size<=c->end-address) { count_read(c->kind); return size; }
     read_lock();
-    { size_t i=vma_index(address); if (i<vma_count && vmas[i].start<=address) cache_region(i); }
+    int kind=0;
+    { size_t i=vma_index(address); if (i<vma_count && vmas[i].start<=address) { cache_region(i); kind=vmas[i].kind; } }
     uint64_t length=0;
     for (size_t i=vma_index(address); i<vma_count && length<size; ++i) {
         if (vmas[i].start>address+length || vmas[i].kind==KIND_RESERVED) break;
         length=vmas[i].end-address;
     }
     read_unlock();
+    if (size) count_read(length ? kind : 0);
     return length<size ? length : size;
 }
 /* Region around address: [start,end) mapped or a gap; 0 past the last mapping. */

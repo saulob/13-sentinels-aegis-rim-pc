@@ -5,6 +5,8 @@
 
 #include "announced.h"
 #include "sprite_file.h"
+#include "guest_card.h"
+#include "title_art.h"
 #include "video_core/renderer_opengl/gl_post_plan.h"
 
 #include <limits>
@@ -212,9 +214,13 @@ void RulesInRealCode() {
     MissingImages(missing, SupportedBuilds().size());
 }
 
-// The file is made for 960 x 540; the game shows it twice as large. Its painting is exactly 16:9: nothing of it may move.
+// The file is made for 960 x 540; the game shows it twice as large. No record the game has moves; a wider picture gets
+// copies of the painting beside it.
 void RealTitle() {
     WithSprites("GUI/title.mbs", [](WideGame& game, const SpriteFile& sprites) {
+        title_art_reset(); // the layout of the build before is gone
+        card::Recycle();
+        card::Connect();
         Expect("title tables", sprites.Tables());
         for (const TsrSize target : {TsrSize{3414, 1440}, {3440, 1440}, {5120, 1440}, {1920, 1200}}) {
             const About about(Named(target));
@@ -253,7 +259,9 @@ void RealTitle() {
                     }
                 }
                 Problems sides;
-                AskCovered(sides, End(game, false), target);
+                const double kept = End(game, false);
+                if (!IsWide(target)) AskCovered(sides, kept, target);
+                else if (kept != 0 || wide_view_compositions().now != WIDE_TITLE) sides.insert("title not continued");
                 Expect("sides", sides);
                 CHECK(painted > 0);
             }
@@ -1161,7 +1169,7 @@ void Diagnostics() {
 
 constexpr Scenario kScenarios[] = {
     {841, "scenes in real time: more at the sides, nothing bent, moved, cut off or empty", [] { RuleHolds("world"); }},
-    {842, "the title: its picture keeps its size and place between black sides, its flat films reach the edges", [] { RuleHolds("title"); }},
+    {842, "a title the port does not know: its picture keeps its place between black sides, its flat films reach the edges", [] { RuleHolds("title"); }},
     {843, "pictures behind a page, filters over the world, pages without a picture", [] { RuleHolds("backdrop"); }},
     {844, "the dark frame around the city reaches the new edges", [] { RuleHolds("vignette"); }},
     {845, "fades, flashes, film bars and copies of the scene reach the new edges", [] { RuleHolds("fades"); }},

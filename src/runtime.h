@@ -26,6 +26,11 @@ void runtime_mutex_report(void);
 uintptr_t runtime_memory_resolve(const char *name);
 void runtime_memory_report(void);
 int runtime_memory_is_mapped(uintptr_t address, uint64_t size);
+/* Memory of the port's own that the graphics card can read, never released; NULL when there is none. */
+void *runtime_memory_port_map(uint64_t size);
+/* How many ranges the video core has asked for in that memory, and outside every mapping. */
+uint64_t runtime_memory_port_reads(void);
+uint64_t runtime_memory_unmapped_reads(void);
 const char *runtime_import_name(const char *name);
 uintptr_t runtime_rwlock_resolve(const char *name);
 void runtime_rwlock_report(void);

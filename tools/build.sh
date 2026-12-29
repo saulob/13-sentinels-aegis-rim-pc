@@ -117,6 +117,9 @@ linux_tests=(
     tsr-ultrawide-scenes-tests
     tsr-ultrawide-scenes-counterproofs
     tsr-ultrawide-renderers-tests
+    tsr-ultrawide-title-tests
+    tsr-ultrawide-title-card-tests
+    tsr-ultrawide-title-counterproofs
     tsr-skip-intro-scene-tests
     tsr-exit-game-editions-tests
     tsr-window-flow-tests
@@ -126,6 +129,13 @@ linux_tests=(
     tsr-frame-pacing-tests
     tsr-command-snapshot-tests
     tsr-renderer-selection-tests
+    tsr-launcher-no-vulkan-tests
+    tsr-launcher-no-vulkan-ui-tests
+    tsr-launcher-no-vulkan-integration-tests
+    tsr-launcher-no-vulkan-loader-tests
+    tsr-launcher-no-vulkan-loading-tests
+    tsr-launcher-no-vulkan-instances-tests
+    tsr-launcher-no-vulkan-counterproofs
     tsr-opengl-backend-tests
     tsr-opengl-perf-tests
     tsr-graphics-tests

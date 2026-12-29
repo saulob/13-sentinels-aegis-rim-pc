@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -58,6 +59,45 @@ inline Patched PatchLayout(const ExitGameLabels& labels, const std::vector<uint8
     shift(~base + 1);
     patched.bytes.resize(size);
     return patched;
+}
+
+// The textures of a sprite file's .ftx, and the one that has the title's words.
+inline constexpr std::string_view kTextAtlas = "4K_title_arranged043.gnf";
+struct Texture {
+    std::string name;
+    uint32_t width = 0, height = 0, pitch = 0, tiling = 0, size = 0;
+    size_t data = 0;
+};
+inline std::vector<Texture> TexturesOf(const std::vector<uint8_t>& ftx) {
+    const auto word = [&](size_t at) {
+        fixture::Require(at + 4 <= ftx.size(), __LINE__, "the texture file is whole");
+        uint32_t value;
+        std::memcpy(&value, &ftx[at], 4);
+        return value;
+    };
+    fixture::Require(ftx.size() > 0x20 && !std::memcmp(ftx.data(), "FTEX", 4), __LINE__, "a texture file");
+    std::vector<Texture> textures;
+    size_t at = word(8);
+    for (uint32_t i = 0; i < word(12); ++i) {
+        fixture::Require(at + 0x100 <= ftx.size() && !std::memcmp(&ftx[at], "FTX0", 4), __LINE__, "a texture section");
+        const uint32_t size = word(at + 4), header = word(at + 8);
+        const size_t gnf = at + header, name = 0x20 + 0x30 * size_t(i);
+        fixture::Require(size > 0x100 && gnf + size <= ftx.size() && !std::memcmp(&ftx[gnf], "GNF ", 4), __LINE__, "a texture inside the file");
+        const uint32_t shape = word(gnf + 16 + 8), layout = word(gnf + 16 + 12), lines = word(gnf + 16 + 16);
+        const char* const text = reinterpret_cast<const char*>(&ftx[name]);
+        textures.push_back({std::string(text, strnlen(text, 32)), (shape & 0x3fff) + 1,
+                            (shape >> 14 & 0x3fff) + 1, (lines >> 13 & 0x3fff) + 1, layout >> 20 & 0x1f, size - 0x100, gnf + 0x100});
+        at = gnf + size;
+    }
+    return textures;
+}
+inline const Texture& Atlas(const std::vector<Texture>& textures) {
+    const auto found = std::ranges::find(textures, kTextAtlas, &Texture::name);
+    fixture::Require(found != textures.end(), __LINE__, "the title has its text atlas");
+    return *found;
+}
+inline ExitGamePatchStatus PatchAtlas(const ExitGameLabels& labels, const Texture& atlas, std::vector<uint8_t>& pixels) {
+    return exit_game_texture_patch(&labels, atlas.width, atlas.height, atlas.pitch, atlas.size, pixels.data());
 }
 
 } // namespace lab

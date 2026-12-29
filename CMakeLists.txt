@@ -120,7 +120,8 @@ else()
 endif()
 
 set(TSR_HOOK_SOURCES src/guest_hook.c src/code_signature.c src/code_shape.c src/skip_intro.c src/exit_game.c src/exit_game_assets.c
-    src/exit_game_data.c src/capture_readback.c src/menu_buttons.c src/cheat_sites.c src/cheat_hooks.c src/host_memory.c src/wide_view.c)
+    src/exit_game_data.c src/capture_readback.c src/menu_buttons.c src/cheat_sites.c src/cheat_hooks.c src/host_memory.c src/wide_view.c
+    src/title_art.c)
 # The hook stubs save xmm0-7 only, and the cheats' sites lie inside functions that use the others.
 set_source_files_properties(src/cheat_hooks.c PROPERTIES COMPILE_OPTIONS -mgeneral-regs-only)
 # The Exit Game title labels are assembled into exit_game_data.c (.incbin): rebuild it when they change.
@@ -282,6 +283,27 @@ target_link_libraries(tsr-exit-game-editions-tests PRIVATE tsr_launcher_core tsr
 tsr_add_test(tsr-skip-intro-scene-tests tests/skip_intro_scene_tests.cpp tests/cheat_guest.c)
 target_include_directories(tsr-skip-intro-scene-tests PRIVATE gpu/shadps4)
 target_link_libraries(tsr-skip-intro-scene-tests PRIVATE tsr_launcher_core tsr_hooks ${TSR_TEST_SYSTEM_LIBS})
+# The title screen of a wider picture: its layout continued, the frame drawn without a GPU, and the counterproofs.
+# title_art_failing.c is the module once more, without memory.
+tsr_add_test(tsr-ultrawide-title-tests tests/ultrawide_title_tests.cpp tests/title_art_failing.c tests/cheat_guest.c)
+tsr_add_test(tsr-ultrawide-title-card-tests tests/ultrawide_title_card_tests.cpp tests/cheat_guest.c)
+foreach(test title-tests title-card-tests)
+    target_include_directories(tsr-ultrawide-${test} PRIVATE gpu/shadps4)
+    target_link_libraries(tsr-ultrawide-${test} PRIVATE tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
+endforeach()
+tsr_add_test(tsr-ultrawide-title-counterproofs tests/ultrawide_title_counterproofs.cpp
+    tests/cheats_window_ultrawide_defects/wide_view.c tests/cheat_guest.c)
+target_include_directories(tsr-ultrawide-title-counterproofs PRIVATE gpu/shadps4)
+target_link_libraries(tsr-ultrawide-title-counterproofs PRIVATE tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
+# These layouts lie in the guest's memory, as the game's do.
+foreach(test title-tests title-card-tests title-counterproofs scenes-tests)
+    target_sources(tsr-ultrawide-${test} PRIVATE src/runtime_memory.c tests/guest_card.c)
+    if (WIN32)
+        target_compile_definitions(tsr-ultrawide-${test} PRIVATE _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000007)
+        target_link_libraries(tsr-ultrawide-${test} PRIVATE onecore)
+        target_link_options(tsr-ultrawide-${test} PRIVATE -Wl,--disable-high-entropy-va)
+    endif()
+endforeach()
 # The presenters' commands carried out without a graphics card.
 tsr_add_test(tsr-ultrawide-renderers-tests tests/ultrawide_renderers_tests.cpp)
 set_target_properties(tsr-ultrawide-renderers-tests PROPERTIES CXX_STANDARD 23)
@@ -409,3 +431,89 @@ target_include_directories(tsr-bugreports01-tests PRIVATE gpu/shadps4 ${CMAKE_BI
     gpu/third_party/gcn/include gpu/third_party/half/include gpu/third_party/xbyak)
 target_link_libraries(tsr-bugreports01-tests PRIVATE tsrgpu tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS}
     $<$<BOOL:${WIN32}>:onecore>)
+# The launcher without Vulkan: the detection over a simulated driver and in processes of its own, and what PLAY does.
+# The linked program is its counterproof, one that needs the loader to start.
+tsr_add_test(tsr-launcher-no-vulkan-tests tests/launcher_no_vulkan_tests.cpp)
+set_target_properties(tsr-launcher-no-vulkan-tests PROPERTIES CXX_STANDARD 23)
+target_include_directories(tsr-launcher-no-vulkan-tests PRIVATE launcher gpu/shadps4 tests ${CMAKE_BINARY_DIR}/gpu/include
+    gpu/third_party/gcn/include gpu/third_party/half/include gpu/third_party/xbyak)
+target_link_libraries(tsr-launcher-no-vulkan-tests PRIVATE tsrgpu tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS}
+    $<$<BOOL:${WIN32}>:onecore>)
+find_package(Vulkan REQUIRED)
+tsr_add_test(tsr-launcher-no-vulkan-linked tests/launcher_no_vulkan_linked.c)
+target_link_libraries(tsr-launcher-no-vulkan-linked PRIVATE Vulkan::Vulkan)
+target_compile_definitions(tsr-launcher-no-vulkan-tests PRIVATE
+    TSR_VULKAN_LINKED="$<TARGET_FILE:tsr-launcher-no-vulkan-linked>")
+add_dependencies(tsr-launcher-no-vulkan-tests tsr-launcher-no-vulkan-linked)
+
+# Stand-ins for the system's Vulkan, loaded by name through the product's dynamic loading, and a program that needs the
+# loader only through a library. Only tests build them.
+add_library(tsr-launcher-no-vulkan-fake-driver SHARED EXCLUDE_FROM_ALL tests/vulkan_fake_library.cpp)
+set_target_properties(tsr-launcher-no-vulkan-fake-driver PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
+target_include_directories(tsr-launcher-no-vulkan-fake-driver PRIVATE gpu/shadps4 tests)
+target_link_libraries(tsr-launcher-no-vulkan-fake-driver PRIVATE Vulkan::Headers)
+target_compile_options(tsr-launcher-no-vulkan-fake-driver PRIVATE -Wall -Wextra)
+add_library(tsr-launcher-no-vulkan-empty-driver SHARED EXCLUDE_FROM_ALL tests/vulkan_empty_library.c)
+set_target_properties(tsr-launcher-no-vulkan-fake-driver tsr-launcher-no-vulkan-empty-driver PROPERTIES PREFIX "")
+add_library(tsr-launcher-no-vulkan-dependency SHARED EXCLUDE_FROM_ALL tests/launcher_no_vulkan_linked.c)
+target_compile_definitions(tsr-launcher-no-vulkan-dependency PRIVATE main=tsr_vulkan_dependency)
+target_link_libraries(tsr-launcher-no-vulkan-dependency PRIVATE Vulkan::Vulkan)
+tsr_add_test(tsr-launcher-no-vulkan-transitive tests/launcher_no_vulkan_transitive.c)
+target_link_libraries(tsr-launcher-no-vulkan-transitive PRIVATE tsr-launcher-no-vulkan-dependency)
+
+# The real launcher, window host and loader.c on SDL's dummy video driver. The counterproofs compile launcher.cpp and
+# host.cpp again around chosen defects; the loader test sends loader.c's launcher, detection and GPU calls to the test.
+add_library(tsr-launcher-no-vulkan-defective OBJECT EXCLUDE_FROM_ALL launcher/launcher.cpp launcher/host.cpp)
+set_target_properties(tsr-launcher-no-vulkan-defective PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(tsr-launcher-no-vulkan-defective PRIVATE tests gpu/shim)
+target_compile_definitions(tsr-launcher-no-vulkan-defective PRIVATE TSR_DEFECTIVE_COPY TSR_PORT_VERSION="${PROJECT_VERSION}")
+target_compile_options(tsr-launcher-no-vulkan-defective PRIVATE -Wall -Wextra
+    "SHELL:-include \"${CMAKE_SOURCE_DIR}/tests/launcher_no_vulkan_defects.h\"")
+target_link_libraries(tsr-launcher-no-vulkan-defective PRIVATE tsr_launcher)
+add_library(tsr-launcher-no-vulkan-loader-code OBJECT EXCLUDE_FROM_ALL src/loader.c)
+target_compile_definitions(tsr-launcher-no-vulkan-loader-code PRIVATE main=tsr_loader_main
+    tsr_gpu_probe_child=tsr_test_probe_child tsr_launcher_run=tsr_test_launcher_run tsrgpu_init=tsr_test_gpu_init
+    runtime_memory_prepare=tsr_test_memory_prepare)
+target_include_directories(tsr-launcher-no-vulkan-loader-code PRIVATE src launcher gpu/shim ${CMAKE_BINARY_DIR}/generated)
+# Without the name main the compiler expects a return after the loader's last call, which ends the process.
+target_compile_options(tsr-launcher-no-vulkan-loader-code PRIVATE -Wall -Wextra -Werror -Wno-return-type
+    -fno-omit-frame-pointer)
+target_link_libraries(tsr-launcher-no-vulkan-loader-code PRIVATE tsr_launcher tsrgpu tsr_cheats tsr_atrac9 SDL3::SDL3
+    Freetype::Freetype)
+set(TSR_LOADER_TEST_SOURCES ${TSR_GAME_SOURCES})
+list(REMOVE_ITEM TSR_LOADER_TEST_SOURCES src/loader.c)
+
+tsr_add_test(tsr-launcher-no-vulkan-integration-tests tests/launcher_no_vulkan_integration_tests.cpp)
+tsr_add_test(tsr-launcher-no-vulkan-loading-tests tests/launcher_no_vulkan_loading_tests.cpp)
+tsr_add_test(tsr-launcher-no-vulkan-instances-tests tests/launcher_no_vulkan_instances_tests.cpp)
+tsr_add_test(tsr-launcher-no-vulkan-loader-tests tests/launcher_no_vulkan_loader_tests.cpp ${TSR_LOADER_TEST_SOURCES}
+    $<TARGET_OBJECTS:tsr-launcher-no-vulkan-loader-code>)
+tsr_add_test(tsr-launcher-no-vulkan-counterproofs tests/launcher_no_vulkan_counterproofs.cpp
+    $<TARGET_OBJECTS:tsr-launcher-no-vulkan-defective>)
+foreach(test integration-tests loading-tests instances-tests loader-tests counterproofs)
+    set(target tsr-launcher-no-vulkan-${test})
+    target_include_directories(${target} PRIVATE launcher tests)
+    target_compile_definitions(${target} PRIVATE TSR_FAKE_VULKAN="$<TARGET_FILE:tsr-launcher-no-vulkan-fake-driver>")
+    target_link_libraries(${target} PRIVATE tsr_launcher ${TSR_TEST_SYSTEM_LIBS} $<$<BOOL:${WIN32}>:onecore>)
+    add_dependencies(${target} tsr-launcher-no-vulkan-fake-driver)
+endforeach()
+target_compile_definitions(tsr-launcher-no-vulkan-loading-tests PRIVATE
+    TSR_EMPTY_VULKAN="$<TARGET_FILE:tsr-launcher-no-vulkan-empty-driver>"
+    TSR_VULKAN_LINKED="$<TARGET_FILE:tsr-launcher-no-vulkan-linked>"
+    TSR_VULKAN_TRANSITIVE="$<TARGET_FILE:tsr-launcher-no-vulkan-transitive>")
+add_dependencies(tsr-launcher-no-vulkan-loading-tests tsr-launcher-no-vulkan-empty-driver tsr-launcher-no-vulkan-linked
+    tsr-launcher-no-vulkan-transitive)
+# The loader test is the game's program with the test around it.
+target_include_directories(tsr-launcher-no-vulkan-loader-tests PRIVATE ${CMAKE_BINARY_DIR}/generated)
+target_compile_options(tsr-launcher-no-vulkan-loader-tests PRIVATE
+    $<$<COMPILE_LANGUAGE:C>:-Werror -fno-omit-frame-pointer>)
+target_link_libraries(tsr-launcher-no-vulkan-loader-tests PRIVATE tsrgpu tsr_cheats tsr_atrac9 SDL3::SDL3 Freetype::Freetype)
+if (WIN32)
+    target_compile_definitions(tsr-launcher-no-vulkan-loader-code PRIVATE _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000007)
+    target_compile_definitions(tsr-launcher-no-vulkan-loader-tests PRIVATE _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000007)
+    target_link_libraries(tsr-launcher-no-vulkan-loader-tests PRIVATE bcrypt ws2_32 -pthread)
+    target_link_options(tsr-launcher-no-vulkan-loader-tests PRIVATE -Wl,--disable-high-entropy-va
+        "SHELL:-Xlinker --stack -Xlinker 16777216,16777216")
+else()
+    target_link_options(tsr-launcher-no-vulkan-loader-tests PRIVATE -rdynamic)
+endif()

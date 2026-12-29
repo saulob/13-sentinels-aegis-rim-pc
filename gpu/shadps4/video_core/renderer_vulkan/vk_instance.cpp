@@ -102,21 +102,40 @@ Instance::Instance(Frontend::WindowSDL& window, s32 physical_device_index,
                    bool enable_validation /*= false*/, bool enable_crash_diagnostic /*= false*/)
     : Instance(window.GetWindowInfo(), physical_device_index, enable_validation, enable_crash_diagnostic) {}
 
-bool IsDeviceUsable(vk::PhysicalDevice physical) {
+std::string MissingRequirements(vk::PhysicalDevice physical) {
     if (physical.getProperties().apiVersion < TargetVulkanApiVersion) {
-        return false;
+        return fmt::format("Vulkan {}.{}", VK_VERSION_MAJOR(TargetVulkanApiVersion),
+                           VK_VERSION_MINOR(TargetVulkanApiVersion));
     }
+    std::string missing;
+    const auto lacks = [&missing](const char* name) { missing += missing.empty() ? name : std::string(", ") + name; };
     const auto extensions = GetSupportedExtensions(physical);
     for (const char* required : {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME,
                                  VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME,
                                  VK_EXT_ROBUSTNESS_2_EXTENSION_NAME}) {
         if (std::ranges::find(extensions, std::string_view{required}) == extensions.end()) {
-            return false;
+            lacks(required);
         }
+    }
+    if (!missing.empty()) {
+        return missing;
     }
     const auto chain = physical.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceRobustness2FeaturesEXT>();
     const auto& robustness2 = chain.get<vk::PhysicalDeviceRobustness2FeaturesEXT>();
-    return robustness2.robustBufferAccess2 && robustness2.robustImageAccess2 && robustness2.nullDescriptor;
+    if (!robustness2.robustBufferAccess2) {
+        lacks("robustBufferAccess2");
+    }
+    if (!robustness2.robustImageAccess2) {
+        lacks("robustImageAccess2");
+    }
+    if (!robustness2.nullDescriptor) {
+        lacks("nullDescriptor");
+    }
+    return missing;
+}
+
+bool IsDeviceUsable(vk::PhysicalDevice physical) {
+    return MissingRequirements(physical).empty();
 }
 
 Instance::Instance(s32 index, bool validation)

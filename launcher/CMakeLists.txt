@@ -35,8 +35,8 @@ find_package(ZLIB REQUIRED)
 add_library(tsr_launcher_core STATIC aspect.c boot_image.cpp build_diagnostics.cpp build_map.cpp build_survey.cpp controller_prompts.cpp cpk_patch.cpp
     language_support.cpp
     executable_identity.cpp file_browser.cpp folder_dialog.cpp game_files.cpp game_install.cpp
-    game_process.cpp game_profile.cpp header_art.cpp http_post.cpp incident_client.cpp incident_report.cpp install_fs.cpp
-    install_lock.cpp install_report.cpp install_source.cpp installed_files.cpp json_lite.cpp
+    game_process.cpp game_profile.cpp gpu_probe_process.cpp graphics_probe.cpp header_art.cpp http_post.cpp incident_client.cpp incident_report.cpp install_fs.cpp
+    install_lock.cpp install_report.cpp install_source.cpp installed_files.cpp instance_marker.cpp json_lite.cpp
     log_scrubber.cpp mods/glyph_tables.cpp mods/mod_game.cpp mods/mod_import.cpp mods/mod_manifest.cpp mods/mod_plan.cpp
     mods/mod_prompts.cpp mods/mod_runtime.cpp mods/mod_store.cpp mods/text_table.cpp
     options.cpp page_icons.cpp paths.cpp pkg_extract.cpp report_history.cpp report_log.cpp resolution.c segment_references.cpp settings.cpp title_facts.cpp
@@ -87,7 +87,7 @@ foreach(entry 1.00=100 1.02=102 eu-1.00=Europe100 jp-1.00=Japan100 jp-1.03=Japan
 endforeach()
 target_include_directories(tsr_launcher_core PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
 
-add_library(tsr_launcher STATIC aspect_rows.cpp cheats_page.cpp game_install_ui.cpp host.cpp incident_page.cpp launcher.cpp menu_buttons_row.cpp mods_page.cpp
+add_library(tsr_launcher STATIC aspect_rows.cpp cheats_page.cpp game_install_ui.cpp graphics_card_row.cpp host.cpp incident_page.cpp launcher.cpp menu_buttons_row.cpp mods_page.cpp
     my_reports_page.cpp package_browser.cpp problem_dialog.cpp shift_key.cpp text_language_row.cpp trophy_page.cpp update_config.cpp
     updater/github_release.cpp updater/json.cpp updater/sha256.cpp updater/third_party/miniz/miniz.c
     updater/update_controller.cpp updater/update_job.cpp updater/update_paths.cpp updater/update_platform.cpp
@@ -268,6 +268,10 @@ target_link_libraries(tsr-bug-report-ui-tests PRIVATE tsr_launcher_core trg_laun
 # The Japanese Menu Buttons row in the real launcher frame.
 add_executable(tsr-menu-buttons-ui-tests EXCLUDE_FROM_ALL ../tests/menu_buttons_ui_tests.cpp menu_buttons_row.cpp)
 target_link_libraries(tsr-menu-buttons-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
+# The Graphics card row while Vulkan is detected, missing or failing (LauncherNoVulkan).
+add_executable(tsr-launcher-no-vulkan-ui-tests EXCLUDE_FROM_ALL ../tests/launcher_no_vulkan_ui_tests.cpp graphics_card_row.cpp)
+target_link_libraries(tsr-launcher-no-vulkan-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
+target_include_directories(tsr-launcher-no-vulkan-ui-tests PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
 # The Cheats pages of the launcher and of the in-game Options menu.
 add_executable(tsr-cheats-ui-tests EXCLUDE_FROM_ALL ../tests/cheats_ui_tests.cpp cheats_page.cpp
     ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_options_input.cpp ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_options_menu.cpp
@@ -313,7 +317,7 @@ foreach(test tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnos
         tsr-bugreports04-logs-tests tsr-bugreports04-logs-counterproofs
         tsr-bugreports04-discovery-tests tsr-bugreports04-preservation-tests tsr-bugreports04-discovery-counterproofs
         tsr-bug-report-feedback-tests tsr-bug-report-ui-tests
-        tsr-menu-buttons-ui-tests
+        tsr-menu-buttons-ui-tests tsr-launcher-no-vulkan-ui-tests
         tsr-cheats-ui-tests tsr-cheats-hotkey-tests tsr-cheats-hotkey-counterproofs
         tsr-ultrawide-ui-tests tsr-mods-tests tsr-mod-install-tests tsr-russian-translation-tests tsr-localization-tests tsr-mods-ui-tests)
     target_compile_definitions(${test} PRIVATE TSR_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

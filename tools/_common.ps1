@@ -112,6 +112,15 @@ function Get-Imports([string]$Path, [string]$Objdump) {
     foreach ($line in $out) { if ($line -match 'DLL Name:\s*(\S+)') { $Matches[1] } }
 }
 
+# The programs start without the Vulkan loader: nothing they load may import it.
+function Get-VulkanImportProblems([string[]]$Files, [string]$Objdump) {
+    foreach ($file in $Files) {
+        if (@(Get-Imports $file $Objdump) -contains 'vulkan-1.dll') {
+            "needs the Vulkan loader to start: $([IO.Path]::GetFileName($file))"
+        }
+    }
+}
+
 # The DLLs that $Exe loads from $Dir, directly or through each other; Windows' own DLLs are not in $Dir.
 function Get-DllClosure([string]$Exe, [string]$Dir, [string]$Objdump) {
     $found = [ordered]@{}

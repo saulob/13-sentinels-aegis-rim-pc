@@ -44,6 +44,17 @@
   title, the scenes and the menus: the game's own code, the real images that are here and the sprite files of prepared
   games or of TSR_TEST_PACKAGES (read in place, official archives only), over a simulated desktop, with the other ultrawide,
   save thumbnail, Exit Game and save tests. What a graphics card shows is not part of it.
+  -Group LauncherNoVulkan alone does it for the launcher on systems without usable Vulkan: the graphics card detection
+  over a simulated driver and in processes of its own (which crash and hang on purpose), the test's own Vulkan libraries,
+  the real launcher, window host and loader.c on SDL's dummy video driver, several launchers at once, PLAY with each
+  renderer, the Graphics card row, counterproofs, and the refusal of a program that needs the Vulkan loader to start.
+  No graphics card, driver, window or game.
+  -Group UltrawideTitle alone does it for the title screen of a picture wider than 16:9: its layout continued in memory, the
+  frame drawn without a GPU from what a card would be given, the hooks around it, the title files of the nine builds (prepared games or TSR_TEST_PACKAGES,
+  read in place) and counterproofs, with the ultrawide scene and Exit Game tests that share its code. The real
+  title is then composed offline, from the frames the test wrote on Windows and in UbuntuBuild, at six sizes and with the
+  opening, the logo, the menu and Exit Game, into build\ultrawide-title and checked (numpy and Pillow, on Windows);
+  comparison.png there sums it up. Those are compositions from the game's textures, not captures of the running game.
   Script tests (Node.js, PowerShell) are about files both platforms share: they run once, here, in a row named Shared,
   also with -Platform. Together with other groups, or in a run of all of them, only the Windows half of these groups runs.
 
@@ -52,12 +63,14 @@
 .PARAMETER Group
   Runtime, CPU, SaveData, Packages, Launcher, BugReportAdmin, Updater, Features, Audio, Video, Graphics, Imports,
   UbuntuBuild, TestRunner, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03, BugReports04,
-  BugReports05, BugReports06, PR09, CheatsWindowUltrawide, or All (the default). Several can be given.
+  BugReports05, BugReports06, PR09, CheatsWindowUltrawide, LauncherNoVulkan, UltrawideTitle, or All (the default).
+  Several can be given.
 .PARAMETER Issue
   One or more issue numbers, instead of groups.
 .PARAMETER Platform
   With -Issue, -Group BugReportAdmin, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03, BugReports04,
-  BugReports05, BugReports06, PR09 or CheatsWindowUltrawide: Windows, Linux or All (the default).
+  BugReports05, BugReports06, PR09, CheatsWindowUltrawide, LauncherNoVulkan or UltrawideTitle: Windows, Linux or All
+  (the default).
 .PARAMETER List
   Lists the groups and their steps and exits; with -Group or -Issue only those. Nothing is built or run.
 .PARAMETER TimeoutSeconds
@@ -80,6 +93,8 @@
   .\tools\test.ps1 -Group BugReports06
   .\tools\test.ps1 -Group PR09
   .\tools\test.ps1 -Group CheatsWindowUltrawide
+  .\tools\test.ps1 -Group LauncherNoVulkan
+  .\tools\test.ps1 -Group UltrawideTitle
   .\tools\test.ps1 -Issue 1
   .\tools\test.ps1 -Issue 7
   .\tools\test.ps1 -Issue 7 -Platform Linux
@@ -112,7 +127,7 @@ try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch {
 trap { [Console]::WriteLine("error: $($_.Exception.Message) ($(Split-Path "$($_.InvocationInfo.ScriptName)" -Leaf):$($_.InvocationInfo.ScriptLineNumber))"); exit 1 }
 $root = $script:RepoRoot
 $buildDir = Join-Path $root 'build\cmake\clang64'
-$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09', 'CheatsWindowUltrawide')
+$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09', 'CheatsWindowUltrawide', 'LauncherNoVulkan', 'UltrawideTitle')
 # powershell -File passes "-Group A,B" as one string.
 $Group = @($Group | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($name in $Group) {
@@ -123,8 +138,8 @@ $byIssue = $PSBoundParameters.ContainsKey('Issue')
 $Issue = @($Issue | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().TrimStart('#') } | Where-Object { $_ } | Select-Object -Unique)
 if ($byIssue -and -not $Issue.Count) { Stop-Tool '-Issue needs an issue number.' }
 if ($byIssue -and $PSBoundParameters.ContainsKey('Group')) { Stop-Tool '-Issue and -Group cannot be used together.' }
-$onBothPlatforms = -not $byIssue -and "$Group" -in 'BugReportAdmin', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09', 'CheatsWindowUltrawide'
-if (-not $byIssue -and -not $onBothPlatforms -and $PSBoundParameters.ContainsKey('Platform')) { Stop-Tool '-Platform needs -Issue, -Group BugReportAdmin, -Group DisplayRuntimeLogs, -Group FeatureParity, -Group BugReports01, -Group BugReports02, -Group BugReports03, -Group BugReports04, -Group BugReports05, -Group BugReports06, -Group PR09 or -Group CheatsWindowUltrawide.' }
+$onBothPlatforms = -not $byIssue -and "$Group" -in 'BugReportAdmin', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09', 'CheatsWindowUltrawide', 'LauncherNoVulkan', 'UltrawideTitle'
+if (-not $byIssue -and -not $onBothPlatforms -and $PSBoundParameters.ContainsKey('Platform')) { Stop-Tool '-Platform needs -Issue, -Group BugReportAdmin, -Group DisplayRuntimeLogs, -Group FeatureParity, -Group BugReports01, -Group BugReports02, -Group BugReports03, -Group BugReports04, -Group BugReports05, -Group BugReports06, -Group PR09, -Group CheatsWindowUltrawide, -Group LauncherNoVulkan or -Group UltrawideTitle.' }
 
 # Name is the short one shown while the step runs; a test program's is its target.
 function Step([string]$GroupName, [string]$Title, [string]$Target = '', [scriptblock]$Block = $null, [string]$Name = '') {
@@ -199,6 +214,42 @@ function Invoke-ExitGameLayout {
     if ($run.Code -ne 0) {
         return Result 'FAIL' (@($run.Lines | Where-Object { $_ -match '^FAIL|Error' } | Select-Object -First 3) -join '; ') $notes
     }
+    return Result 'PASS' '' $notes
+}
+
+# Only what an earlier run wrote there is removed.
+function New-TitleProofFolder([string]$Folder) {
+    if (Test-Path -LiteralPath $Folder) { Remove-Item -LiteralPath $Folder -Recurse -Force }
+    [void][IO.Directory]::CreateDirectory($Folder)
+}
+
+# The real title composed offline from the game's textures and the frames the title test wrote on each platform.
+function Invoke-UltrawideTitleProof {
+    $python = Get-Python
+    if (-not $python) { return Result 'SKIPPED' 'Python 3 not found (tools\setup.ps1)' }
+    $modules = Invoke-Native { & $python.Exe @($python.Args) '-I' '-c' 'import numpy, PIL' }
+    if ($modules.Code -ne 0) { return Result 'SKIPPED' 'numpy and Pillow are not installed (tools\setup.ps1 -InstallPython)' }
+    $folder = Join-Path $root 'build\ultrawide-title'
+    $platforms = @(if ($Platform -eq 'All') { 'Windows', 'Linux' } else { $Platform })
+    if (-not $env:TSR_TITLE_PROOF) {
+        # A run of every step, which has no Linux half and gave the test no folder.
+        $platforms = @('Windows')
+        $program = Join-Path $buildDir 'bin\tsr-ultrawide-title-tests.exe'
+        if (-not (Test-Path -LiteralPath $program)) { return Result 'SKIPPED' 'bin\tsr-ultrawide-title-tests.exe is not built' }
+        New-TitleProofFolder $folder
+        $frames = Invoke-Native { & $program '--proof' $folder }
+        if ($frames.Code -notin 0, 2) { return Result 'FAIL' (Get-FailureReason $frames.Lines "exit code $($frames.Code)") @() $null $frames.Code }
+    }
+    $missing = @($platforms | Where-Object { -not (Test-Path -Path (Join-Path $folder "$($_.ToLowerInvariant())\*\*.txt")) })
+    if ($missing.Count -eq $platforms.Count) { return Result 'SKIPPED' "no frames from $($platforms -join ' or '): their title test did not run, or the title files are not in game\prepared or TSR_TEST_PACKAGES" }
+    try { $run = Invoke-Native { & $python.Exe @($python.Args) '-I' '-B' (Join-Path $root 'tests\ultrawide_title_proof.py') $folder } }
+    finally { Get-ChildItem -Path (Join-Path $folder '*\textures-*.ftx') -File | Remove-Item -Force }
+    $notes = @($run.Lines | Where-Object { $_ -match '^title proof(:| comparison:| \w+ Windows and Linux:)' })
+    if ($run.Code -eq 2) { return Result 'SKIPPED' 'no composed frames' $notes }
+    if ($run.Code -ne 0) {
+        return Result 'FAIL' (@($run.Lines | Where-Object { $_ -match '^title proof FAIL|Error' } | Select-Object -First 3) -join '; ') $notes $null $run.Code
+    }
+    if ($missing.Count) { return Result 'SKIPPED' "the pictures hold on $(@($platforms | Where-Object { $_ -notin $missing }) -join ''); $($missing -join '') wrote no frames" $notes }
     return Result 'PASS' '' $notes
 }
 
@@ -387,7 +438,19 @@ $steps = @(
     (Step 'CheatsWindowUltrawide' 'the game''s window from its creation to the end of the process: windowed, borderless, F11, focus, Exit Game, closing, requests at once (SDL''s calls replaced, no window)' 'tsr-window-flow-tests'),
     (Step 'CheatsWindowUltrawide' 'the runner in UbuntuBuild: several programs at once, their output, lost results, the path of the save' -Block { . (Join-Path $root 'tests\linux_lane_tests.ps1'); Invoke-LinuxLaneTests } -Name 'linux-lane'),
     (Step 'CheatsWindowUltrawide' 'what this group consists of: numbers used twice, functions nothing calls, programs nobody runs, scenarios that are gone' -Block { . (Join-Path $root 'tests\test_inventory_tests.ps1'); Invoke-TestInventory $cheatsWindowUltrawide $(if (Test-Path variable:known) { $known } else { $steps }) } -Name 'test-inventory'),
-    (Step 'CheatsWindowUltrawide' 'the copy of a save the runner hands to the tests: whole, refused, changed, cancelled, two at once, and the original left alone (made-up saves)' -Block { . (Join-Path $root 'tests\save_snapshot_tests.ps1'); Invoke-SaveSnapshotTests } -Name 'save-snapshot')
+    (Step 'CheatsWindowUltrawide' 'the copy of a save the runner hands to the tests: whole, refused, changed, cancelled, two at once, and the original left alone (made-up saves)' -Block { . (Join-Path $root 'tests\save_snapshot_tests.ps1'); Invoke-SaveSnapshotTests } -Name 'save-snapshot'),
+    (Step 'LauncherNoVulkan' 'no, old or broken Vulkan: the detection over a simulated driver and in processes that answer, crash, hang or are cancelled, the launcher''s own renderer, PLAY with each renderer, log, packaging and counterproofs' 'tsr-launcher-no-vulkan-tests'),
+    (Step 'LauncherNoVulkan' 'the Graphics card row while Vulkan is detected, missing or failed: mouse, keyboard, controller, 100, 150 and 225% (frames never shown)' 'tsr-launcher-no-vulkan-ui-tests'),
+    (Step 'LauncherNoVulkan' 'the real launcher and its window host on SDL''s dummy driver: first frame, detection, the card list, PLAY with each renderer, the refusal, another choice, closing (no window)' 'tsr-launcher-no-vulkan-integration-tests'),
+    (Step 'LauncherNoVulkan' 'loader.c run as a program: normal, detection and game entries, options, the renderer the game gets (the game ends at GPU initialization; no window)' 'tsr-launcher-no-vulkan-loader-tests'),
+    (Step 'LauncherNoVulkan' 'Vulkan libraries of the test loaded by the product: missing, damaged, old, refusing, crashing, hanging; what a built program needs before main' 'tsr-launcher-no-vulkan-loading-tests'),
+    (Step 'LauncherNoVulkan' 'several launchers and their markers, and simulated systems: Remote Desktop, virtual machine, two cards, removed card, driver installed later' 'tsr-launcher-no-vulkan-instances-tests'),
+    (Step 'LauncherNoVulkan' 'counterproofs: each of the launcher''s defences removed, detected by the check that passes on the product''s code' 'tsr-launcher-no-vulkan-counterproofs'),
+    (Step 'UltrawideTitle' 'the title screen of a wider picture: what is recognised, what stays, every width, no seam or copy of a character, the hooks frame by frame, the nine builds'' title files (prepared games or packages where they are here, else SKIPPED), memory, cost and renderers' 'tsr-ultrawide-title-tests'),
+    (Step 'UltrawideTitle' 'what a graphics card is given of the wider title: the nine builds'' own vertex buffers read as the renderers read them, limits, memory, giving up, Exit Game, passes (prepared games or packages where they are here, else SKIPPED)' 'tsr-ultrawide-title-card-tests'),
+    (Step 'UltrawideTitle' 'counterproofs of the wider title: zoom, cuts, stretching, copies, seams, other scenes, black fades, invalid reads, other builds'' copies, renderers, gameplay framing, and the black screen of session 088' 'tsr-ultrawide-title-counterproofs'),
+    (Step 'UltrawideTitle' 'the step of the pictures itself: frames of both platforms, of one, of none, a picture that does not hold, what an earlier run left (made-up frames)' -Block { . (Join-Path $root 'tests\ultrawide_title_runner_tests.ps1'); Invoke-UltrawideTitleRunnerTests } -Name 'ultrawide-title-runner'),
+    (Step 'UltrawideTitle' 'the real title composed offline from its textures and both platforms'' frames at six sizes, measured and damaged on purpose, with its pictures in build\ultrawide-title (no window, not a capture of the game)' -Block { Invoke-UltrawideTitleProof } -Name 'ultrawide-title-proof')
 )
 
 # The test programs that prove an issue's fix; one can belong to several issues.
@@ -421,6 +484,9 @@ $pr09 = [pscustomobject]@{ Number = 'PR09'; Title = 'the metadata entries of a p
     Parallel = 4; First = @('tsr-pr09-install-tests', 'tsr-pr09-counterproofs') }
 $cheatsWindowUltrawide = [pscustomobject]@{ Number = 'CheatsWindowUltrawide'; Title = 'the Cheats key, the window the game opens in and the wider picture'; Tests = @('tsr-cheats-hotkey-tests', 'tsr-cheats-hotkey-counterproofs', 'tsr-window-startup-tests', 'tsr-window-tests', 'tsr-ultrawide-scenes-tests', 'tsr-ultrawide-scenes-counterproofs', 'tsr-ultrawide-tests', 'tsr-ultrawide-hooks-tests', 'tsr-ultrawide-presentation-tests', 'tsr-save-thumbnail-tests', 'tsr-exit-game-tests', 'tsr-savedata-tests', 'tsr-exit-game-editions-tests', 'tsr-ultrawide-renderers-tests', 'tsr-skip-intro-scene-tests', 'tsr-window-flow-tests', 'save-snapshot', 'linux-lane', 'test-inventory')
     Parallel = 6; LinuxParallel = 6; First = @('tsr-ultrawide-tests', 'tsr-ultrawide-hooks-tests', 'tsr-ultrawide-scenes-tests', 'tsr-exit-game-editions-tests', 'tsr-skip-intro-scene-tests', 'tsr-ultrawide-scenes-counterproofs', 'tsr-save-thumbnail-tests') }
+$launcherNoVulkan = [pscustomobject]@{ Number = 'LauncherNoVulkan'; Title = 'the launcher on systems without usable Vulkan'; Tests = @('tsr-launcher-no-vulkan-tests', 'tsr-launcher-no-vulkan-ui-tests', 'tsr-renderer-selection-tests', 'tsr-launcher-no-vulkan-integration-tests', 'tsr-launcher-no-vulkan-loader-tests', 'tsr-launcher-no-vulkan-loading-tests', 'tsr-launcher-no-vulkan-instances-tests', 'tsr-launcher-no-vulkan-counterproofs')
+    Parallel = 4; First = @('tsr-launcher-no-vulkan-loader-tests', 'tsr-launcher-no-vulkan-integration-tests', 'tsr-launcher-no-vulkan-counterproofs') }
+$ultrawideTitle = [pscustomobject]@{ Number = 'UltrawideTitle'; Title = 'the title screen across a picture wider than 16:9'; Tests = @('tsr-ultrawide-title-tests', 'tsr-ultrawide-title-card-tests', 'tsr-ultrawide-title-counterproofs', 'tsr-ultrawide-scenes-tests', 'tsr-ultrawide-scenes-counterproofs', 'tsr-exit-game-tests', 'ultrawide-title-runner', 'ultrawide-title-proof') }
 
 function Build-TestTargets([string[]]$Names) {
     Send-Stage 'Windows' 'Compiling'
@@ -450,7 +516,7 @@ function Invoke-TestExe([string]$Target, [hashtable]$Built) {
 
 if ($byIssue -or $onBothPlatforms) {
     . (Join-Path $PSScriptRoot '_issue_tests.ps1')
-    $chosen = @(if ($byIssue) { Select-Issues $issues $Issue } elseif ("$Group" -eq 'BugReportAdmin') { $bugReportAdmin } elseif ("$Group" -eq 'FeatureParity') { $featureParity } elseif ("$Group" -eq 'BugReports01') { $bugReports01 } elseif ("$Group" -eq 'BugReports02') { $bugReports02 } elseif ("$Group" -eq 'BugReports03') { $bugReports03 } elseif ("$Group" -eq 'BugReports04') { $bugReports04 } elseif ("$Group" -eq 'BugReports05') { $bugReports05 } elseif ("$Group" -eq 'BugReports06') { $bugReports06 } elseif ("$Group" -eq 'PR09') { $pr09 } elseif ("$Group" -eq 'CheatsWindowUltrawide') { $cheatsWindowUltrawide } else { $displayRuntimeLogs })
+    $chosen = @(if ($byIssue) { Select-Issues $issues $Issue } elseif ("$Group" -eq 'BugReportAdmin') { $bugReportAdmin } elseif ("$Group" -eq 'FeatureParity') { $featureParity } elseif ("$Group" -eq 'BugReports01') { $bugReports01 } elseif ("$Group" -eq 'BugReports02') { $bugReports02 } elseif ("$Group" -eq 'BugReports03') { $bugReports03 } elseif ("$Group" -eq 'BugReports04') { $bugReports04 } elseif ("$Group" -eq 'BugReports05') { $bugReports05 } elseif ("$Group" -eq 'BugReports06') { $bugReports06 } elseif ("$Group" -eq 'PR09') { $pr09 } elseif ("$Group" -eq 'CheatsWindowUltrawide') { $cheatsWindowUltrawide } elseif ("$Group" -eq 'LauncherNoVulkan') { $launcherNoVulkan } elseif ("$Group" -eq 'UltrawideTitle') { $ultrawideTitle } else { $displayRuntimeLogs })
     $plan = @(Get-IssuePlan $chosen $steps @(if ($Platform -eq 'All') { 'Windows', 'Linux' } else { $Platform }))
     if ($List) { Show-IssuePlan $chosen $plan; exit 0 }
     exit (Invoke-IssueTests $plan $TimeoutSeconds $(if ($chosen.Count -eq 1) { $chosen[0] }))

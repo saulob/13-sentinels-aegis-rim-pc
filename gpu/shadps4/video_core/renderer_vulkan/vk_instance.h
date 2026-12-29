@@ -23,6 +23,9 @@ namespace Vulkan {
 /// The device meets the renderer's Vulkan version, extension and feature requirements.
 bool IsDeviceUsable(vk::PhysicalDevice physical);
 
+// What the renderer needs and the device lacks, comma separated; empty when it is usable.
+std::string MissingRequirements(vk::PhysicalDevice physical);
+
 class Instance {
 public:
     explicit Instance(bool validation = false, bool crash_diagnostic = false);

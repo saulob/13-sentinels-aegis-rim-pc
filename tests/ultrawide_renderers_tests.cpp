@@ -462,7 +462,7 @@ void Covered() {
                 Image screen = Present(api, Frame(picture), window, false).screen;
                 CHECK(PlaceOf(screen, kSide).has_value());
                 const std::optional<Area> circle = PlaceOf(screen, kInk);
-                CoverSides(screen, picture, TsrPicture::kOriginalShape); // the title: the sides black, the middle as it was
+                CoverSides(screen, picture, TsrPicture::kOriginalShape); // a picture kept at 16:9: the sides black, the middle as it was
                 CHECK(!PlaceOf(screen, kSide) && PlaceOf(screen, kInk) == circle);
                 const std::optional<Area> paper = PlaceOf(screen, kPaper);
                 REQUIRE(paper.has_value());
@@ -569,7 +569,7 @@ constexpr Scenario kScenarios[] = {
     {934, "the three renderers put it in the same place", AllAlike},
     {940, "a frame made for a window is not resized again", NoLineLost},
     {935, "a run that changes its window and its render resolution, and the time before the first frame", Changing},
-    {936, "the title's black sides over each renderer's picture, and none over a scene", Covered},
+    {936, "black sides beside an unknown title over each renderer's picture, and none over a scene", Covered},
     {937, "fades and masks over the whole picture stay whole", Fades},
     {938, "the presenters use these commands", Wired},
     {939, "counterproofs: a scissor left on, a zoom, a stretch, no clear, a blit outside, a call Direct3D 11 lacks", Defects},

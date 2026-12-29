@@ -161,13 +161,24 @@ void TestLauncherAgrees() {
     CHECK(renderer != std::string::npos && card != std::string::npos && renderer < card);
     CHECK(launcher.find("{\"Renderer\", \"Vulkan\"}") == std::string::npos);
 
-    // Play checks Vulkan only as far as the saved renderer needs it.
-    const std::string gate = ReadAll("gpu/shim/tsr_gpu_list.cpp");
-    const size_t check = gate.find("extern \"C\" int tsr_check_renderer(");
-    CHECK(check != std::string::npos);
-    CHECK(gate.find("case TsrRenderer::OpenGL:", check) < gate.find("case TsrRenderer::Auto:", check));
-    CHECK(gate.find("case TsrRenderer::Direct3D11:", check) < gate.find("case TsrRenderer::Auto:", check));
-    CHECK(ReadAll("src/loader.c").find("tsr_check_renderer(renderer_settings_file") != std::string::npos);
+    // At start only Auto asks Vulkan, and not after the launcher said it cannot run.
+    using namespace TsrRenderer;
+    int asked = 0;
+    const auto unavailable = [&asked](std::string& problem) {
+        ++asked;
+        problem = "none here";
+        return false;
+    };
+    CHECK(ResolveAtStart(TsrRenderer::OpenGL, nullptr, unavailable).backend == Backend::OpenGL);
+    CHECK(ResolveAtStart(Direct3D11, nullptr, unavailable).backend == Backend::Direct3D11);
+    CHECK(ResolveAtStart(Vulkan, "skip", unavailable).backend == Backend::Vulkan);
+    CHECK(asked == 0);
+    CHECK(ResolveAtStart(Auto, nullptr, unavailable).fallback_reason == "none here");
+    CHECK(ResolveAtStart(Auto, "", unavailable).backend == Backend::OpenGL);
+    CHECK(asked == 2);
+    const auto skipped = ResolveAtStart(Auto, "the driver stopped", unavailable);
+    CHECK(skipped.backend == Backend::OpenGL && skipped.fallback_reason == "the driver stopped");
+    CHECK(asked == 2);
 }
 
 // The in-game Options menu offers the same choices, saved for the next start.

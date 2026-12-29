@@ -1,4 +1,4 @@
-# tools\test.ps1 -Issue, -Group BugReportAdmin, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03, BugReports04, BugReports05, BugReports06, PR09 and CheatsWindowUltrawide: the chosen tests, each once per platform, on Windows and in UbuntuBuild.
+# tools\test.ps1 -Issue, -Group BugReportAdmin, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03, BugReports04, BugReports05, BugReports06, PR09, CheatsWindowUltrawide, LauncherNoVulkan and UltrawideTitle: the chosen tests, each once per platform, on Windows and in UbuntuBuild.
 # Dot-sourced by tools\test.ps1, whose build and result functions it uses.
 
 function Select-Issues([object[]]$Known, [string[]]$Numbers) {
@@ -92,9 +92,9 @@ function Get-LinuxProblem([string]$Wsl) {
 
 function ConvertTo-LinuxPath([string]$Wsl, [string]$Path) { ((Invoke-Native { & $Wsl -d UbuntuBuild --exec /usr/bin/wslpath -a -u $Path }).Lines -join '').Trim() }
 
-# The real files some tests need, as arguments of env.
+# The real files some tests need and the folder one of them writes to, as arguments of env.
 function Get-LinuxTestPaths([string]$Wsl) {
-    foreach ($name in 'TSR_TEST_IMAGES', 'TSR_TEST_MOD_PACKAGE', 'TSR_TEST_GAMES', 'TSR_TEST_PACKAGES', 'TSR_TEST_SAVEDATA') {
+    foreach ($name in 'TSR_TEST_IMAGES', 'TSR_TEST_MOD_PACKAGE', 'TSR_TEST_GAMES', 'TSR_TEST_PACKAGES', 'TSR_TEST_SAVEDATA', 'TSR_TITLE_PROOF') {
         $path = [Environment]::GetEnvironmentVariable($name)
         "`"$name=$(if ($path) { ConvertTo-LinuxPath $Wsl $path })`""
     }
@@ -176,7 +176,13 @@ function Invoke-IssueTests([object[]]$Plan, [int]$Seconds, $Group = $null) {
     $named = $env:TSR_TEST_SAVEDATA
     $snapshot = $null
     $code = 1
+    $proof = $env:TSR_TITLE_PROOF
     try {
+        $env:TSR_TITLE_PROOF = $null
+        if (@($Plan | Where-Object { $_.Target -eq 'ultrawide-title-proof' }).Count) {
+            $env:TSR_TITLE_PROOF = Join-Path $root 'build\ultrawide-title'
+            New-TitleProofFolder $env:TSR_TITLE_PROOF
+        }
         if (@($Plan | Where-Object { $_.Target -eq 'tsr-savedata-tests' }).Count) {
             . (Join-Path $PSScriptRoot '_save_snapshot.ps1')
             $source = if ($named) { $named } else { Join-Path $root 'user\savedata\1\CUSA19610' }
@@ -193,6 +199,7 @@ function Invoke-IssueTests([object[]]$Plan, [int]$Seconds, $Group = $null) {
         }
         $code = Invoke-PlannedTests $Plan $Seconds $Group
     } finally {
+        $env:TSR_TITLE_PROOF = $proof
         $env:TSR_TEST_SAVEDATA = $named
         if ($snapshot -and -not (Complete-SaveSnapshot $snapshot)) {
             Write-Host "Save copy: the original changed while the tests ran: $($snapshot.Source)"

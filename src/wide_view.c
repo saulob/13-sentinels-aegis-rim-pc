@@ -11,6 +11,7 @@
 #include "code_shape.h"
 #include "code_signature.h"
 #include "host_memory.h"
+#include "title_art.h"
 
 /* ------------------------------------------------------------- what the hooks do --- */
 
@@ -27,14 +28,22 @@ static struct {
 
 static void (*cover_handler)(float kept);
 static WideMapped game_mapped;
+static void *(*card_take)(uint64_t size);
+static uint64_t (*card_reads)(void);
 static atomic_int art_frames;
 static atomic_uint_fast64_t pass_list; /* the game's own, which stays where it is */
 static _Atomic float filled[2]; /* by each of the two frames in turn, in times the original picture */
 static atomic_int closed[2];    /* whether a black panel hides all of it */
+static atomic_int titled[2];    /* whether the title's painting was drawn in it */
 
 void wide_view_set_cover_handler(void (*handler)(float kept)) { cover_handler = handler; }
 
 void wide_view_set_memory_map(WideMapped mapped) { game_mapped = mapped; }
+
+void wide_view_set_card_memory(void *(*take)(uint64_t size), uint64_t (*reads)(void)) {
+    card_take = take;
+    card_reads = reads;
+}
 
 /* The game's mappings answer first: the system is only asked about what lies outside them. */
 static int readable(const void *start, uint64_t size) {
@@ -42,6 +51,12 @@ static int readable(const void *start, uint64_t size) {
     const uint64_t lowest = 0x10000, past = 0x800000000000;
     if (at < lowest || at >= past || size > past - at) return 0;
     return (game_mapped && game_mapped(at, size)) || host_memory_readable(at, at + size);
+}
+
+/* A buffer descriptor holds 40 bits of an address, and the renderers look only into the game's mappings. */
+static int drawable(const void *start, uint64_t size) {
+    const uint64_t at = (uint64_t)(uintptr_t)start, past = UINT64_C(1) << 40;
+    return at < past && size <= past - at && game_mapped && game_mapped((uintptr_t)at, size);
 }
 
 static WideCompositions compositions;
@@ -196,6 +211,8 @@ void wide_view_configure(const WideLayout *layout, int width, int height) {
     atomic_store(&filled[1], 0);
     atomic_store(&closed[0], 0);
     atomic_store(&closed[1], 0);
+    atomic_store(&titled[0], 0);
+    atomic_store(&titled[1], 0);
     forget_picture();
     memset(&compositions, 0, sizeof(compositions));
     atomic_store(&told_expansion, 0);
@@ -441,7 +458,8 @@ static int read_layer(uint8_t *command, Layer *layer, WideLayerOutcome *why) {
 /* The bytes a table of the file has: up to the table that follows it. */
 static uint64_t room(const uint8_t *file, uint64_t table) {
     enum { kTables = 11 };
-    uint64_t next = UINT64_MAX;
+    uint64_t next = UINT64_MAX, bytes;
+    if (title_art_section((const void *)(uintptr_t)table, &bytes) >= 0) return bytes;
     for (int i = 0; i < kTables; ++i) {
         const uint64_t other = word(file + kColours + 8 * i);
         if (other > table && other < next) next = other;
@@ -601,6 +619,30 @@ static int fades_out(const LayerSprites *sprites) {
     return 0;
 }
 
+/* The title's painting, once it has its sides, marks the frame as one that shows them. */
+static void note_title(const uint8_t *pass, const Layer *layer) {
+    static atomic_flag said_shown = ATOMIC_FLAG_INIT, said_refused = ATOMIC_FLAG_INIT, said_confirmed = ATOMIC_FLAG_INIT;
+    if (view.across >= 1 || !readable(pass + view.layout.frame_index, 4)) return;
+    const TitleArtMemory memory = {readable, drawable, card_take, card_reads};
+    const TitleArtResult result = title_art_show((uint8_t *)(uintptr_t)layer->file, layer->element, (int)lroundf(view.width), &memory);
+    if (result == TITLE_ART_OTHER) return;
+    const TitleArtReport report = title_art_report();
+    if (result == TITLE_ART_REFUSED) {
+        if (!atomic_flag_test_and_set(&said_refused))
+            printf("Title art: the game's own title at 16:9, %s\n", report.refusal);
+        return;
+    }
+    atomic_store(&titled[half_word(pass + view.layout.frame_index) & 1], 1);
+    if (!atomic_flag_test_and_set(&said_shown))
+        printf("Title art: a layout prepared for a %d-wide picture, %d units on each side of its %d: %u sprites instead of %u, %d "
+               "of the painting and %d of the rubble added in %d elements, %d petal keyframes faded beside it, %zu KiB of memory "
+               "the graphics card reads. What is added is made from the title's own art and is not original artwork\n",
+               (int)lroundf(view.width), (int)lroundf((view.width - kWidth) / 2), (int)kWidth, report.extended, report.sprites,
+               report.painting, report.foreground, report.elements, report.particles, title_art_cost().bytes / 1024);
+    if (report.confirmed && card_reads && !atomic_flag_test_and_set(&said_confirmed))
+        printf("Title art: the renderer has read the prepared layout for its draws; that the picture is right is not checked\n");
+}
+
 /* A flat piece over the whole canvas or along one of its sides, such as a fade, the dark frame of a scene or a light from the
  * side, reaches the new edges. A picture keeps its size and place: enlarging it would cut off what the game shows of it. */
 static WideLayerOutcome widen_layer(const GuestRegs *regs) {
@@ -617,6 +659,7 @@ static WideLayerOutcome widen_layer(const GuestRegs *regs) {
     if (sprites.plain != sprites.count || sprites.masked) {
         if (!how.whole) return WIDE_LAYER_SMALL;
         note_picture(&layer, &sprites);
+        note_title(pass, &layer);
         if (sprites.plain && hides_canvas(&layer, &sprites) && readable(pass + view.layout.frame_index, 4))
             atomic_store(&closed[half_word(pass + view.layout.frame_index) & 1], 1);
         return WIDE_LAYER_PICTURE_KEPT;
@@ -665,7 +708,8 @@ const char *wide_composition_name(WideComposition composition) {
     static const char *const kNames[WIDE_COMPOSITIONS] = {
         "world, more of it beside the 16:9 part", "flat colour over the whole target, pictures at their own size",
         "16:9 illustration with its own text", "16:9 picture preserved, nothing real beside it",
-        "scene change behind black, the sides with it"};
+        "scene change behind black, the sides with it",
+        "title screen, its art continued beside the 16:9 part"};
     return (unsigned)composition < WIDE_COMPOSITIONS ? kNames[composition] : "";
 }
 
@@ -679,7 +723,8 @@ static void note_composition(WideComposition now, float kept) {
     if (!first && all->changes & (all->changes - 1)) return;
     printf("Wide picture: %s, nothing cut or stretched", wide_composition_name(now));
     if (kept > 0) printf(", shape kept %.3f of %.3f", kept, view.shape);
-    printf("; change %u, frames %u/%u/%u/%u/%u\n", all->changes, all->frames[0], all->frames[1], all->frames[2], all->frames[3], all->frames[4]);
+    printf("; change %u, frames %u/%u/%u/%u/%u/%u\n", all->changes, all->frames[0], all->frames[1], all->frames[2], all->frames[3],
+           all->frames[4], all->frames[5]);
     char shown[WIDE_PICTURE_TEXT];
     if (now != WIDE_WORLD && now != WIDE_CLOSED) wide_view_picture_text(shown, sizeof(shown));
     else shown[0] = 0;
@@ -710,8 +755,15 @@ void GUEST_HOOK_ABI wide_passes_hook(GuestRegs *regs) {
     const uint32_t recorded = first ? ~half_word(first + view.layout.frame_index) & 1 : 0;
     const float times = first ? atomic_exchange(&filled[recorded], 0) : 0;
     const int black = first && atomic_exchange(&closed[recorded], 0);
-    const float kept = art || black ? kept_shape(1) : world ? 0 : kept_shape(times);
-    note_composition(art ? WIDE_ILLUSTRATION : black ? WIDE_CLOSED : world ? WIDE_WORLD : !kept ? WIDE_FLAT : WIDE_ORIGINAL, kept);
+    const int title = first && atomic_exchange(&titled[recorded], 0);
+    const float kept = art || black ? kept_shape(1) : world || title ? 0 : kept_shape(times);
+    note_composition(art     ? WIDE_ILLUSTRATION
+                     : black ? WIDE_CLOSED
+                     : title ? WIDE_TITLE
+                     : world ? WIDE_WORLD
+                     : !kept ? WIDE_FLAT
+                             : WIDE_ORIGINAL,
+                     kept);
     if (!kept) count_applied(WIDE_HOOK_PASSES);
     cover_handler(kept);
 }

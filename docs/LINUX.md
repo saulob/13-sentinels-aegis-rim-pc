@@ -12,8 +12,10 @@ chmod +x 13SentinelsAegisRimPC-v0.1.0-x86_64.AppImage
 ./13SentinelsAegisRimPC-v0.1.0-x86_64.AppImage
 ```
 
-It needs x86-64, glibc 2.31 or newer, and a Vulkan 1.3 loader and driver (Ubuntu 20.04's own `libvulkan1` 1.2.131 is
-too old: the launcher still opens and Play explains the problem). On the **Play** page, **Install game...** installs a
+It needs x86-64 and glibc 2.31 or newer. The launcher opens without Vulkan; the Vulkan renderer needs a Vulkan 1.3 loader
+and driver (Ubuntu 20.04's own `libvulkan1` 1.2.131 is too old: Play explains the problem, and OpenGL can be chosen).
+
+On the **Play** page, **Install game...** installs a
 [supported](../README.md#supported-versions) base game and **Install update...** an update of the same region, each
 **From PKG file...** or **From extracted folder...**: the folder with `eboot.bin`, `sce_sys/param.sfo`, `sce_module/` and
 the `.CPK` archives. It holds a base game, an update alone, or a base game with an update's files already copied over it.

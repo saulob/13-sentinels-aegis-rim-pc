@@ -29,7 +29,6 @@
 #include "tsr_accent.h"
 #include "tsr_png.h"
 #include "tsr_displays.h"
-#include "tsr_graphics.h"
 #include "tsr_resolution.h"
 #include "aspect_rows.h"
 #include "cheats_page.h"
@@ -40,12 +39,16 @@
 #include "folder_dialog.h"
 #include "game_install_ui.h"
 #include "game_process.h"
+#include "gpu_probe_process.h"
+#include "graphics_card_row.h"
+#include "graphics_probe.h"
 #include "header_art.h"
 #include "host.h"
 #include "incident_page.h"
 #include "install_report.h"
 #include "install_source.h"
 #include "launcher_quit.h"
+#include "launcher_run.h"
 #include "menu_buttons_row.h"
 #include "mods/mod_store.h"
 #include "mods_page.h"
@@ -158,12 +161,6 @@ constexpr char kAllowOverlayProgramsHelp[] =
     "For programs that draw over games (recording, chat, store and performance overlays). On, PLAY starts the game as a "
     "separate program from this launcher, so they can attach to it cleanly. Off starts the game the usual way.";
 
-std::vector<std::string> ListGpuNames() {
-    char names[16][256] = {};
-    const int count = tsr_gpu_names(names, 16);
-    return {names, names + count};
-}
-
 trg::Theme LauncherTheme() {
     trg::Theme theme = trg::Theme::Midnight().WithAccent(kAccent).WithAction(kAccent, kActionEdge, kActionLink);
     // Warnings stay red-orange so they are never mistaken for the accent.
@@ -204,6 +201,31 @@ __attribute__((format(printf, 1, 2))) void Log(const char* format, ...) {
     std::vprintf(format, args);
     va_end(args);
     std::printf("\n");
+}
+
+constexpr char kVulkanHeadline[] = "The Vulkan renderer cannot start the game.";
+
+GraphicsDetection::Options DetectionOptions(const LauncherSettings& settings, const LauncherSeams& seams) {
+    GraphicsDetection::Options options;
+    if (seams.spawn_probe) {
+        options.spawn = seams.spawn_probe;
+    } else {
+        options.spawn = [] { return std::make_unique<ChildProbe>(); };
+    }
+    options.marker.emplace(settings.file().parent_path(), kProbeMarkerName);
+    options.timeout = seams.probe_timeout;
+    options.log = [](const std::string& line) { Log("%s", line.c_str()); };
+    return options;
+}
+
+// The game process logs the renderer it ends up with.
+void LogRendererAtPlay(TsrRenderer::Choice choice, const PlayAnswer& answer) {
+    const std::string key(TsrRenderer::ChoiceKeys[choice]);
+    if (answer.skip_vulkan.empty()) {
+        Log("renderer configured %s", key.c_str());
+    } else {
+        Log("renderer configured %s, using OpenGL: %s", key.c_str(), answer.skip_vulkan.c_str());
+    }
 }
 
 bool LoadLauncherImage(const char* file, TsrPng::Image& image) {
@@ -258,8 +280,8 @@ std::string StatusDetail(GameFileState state) {
     return "";
 }
 
-GameCheck CheckAndLog(const GamePaths& paths) {
-    const GameCheck check = CheckGameFiles(paths);
+GameCheck CheckAndLog(const GamePaths& paths, const LauncherSeams& seams) {
+    const GameCheck check = seams.check_game ? seams.check_game(paths) : CheckGameFiles(paths);
     Log("game files in %s: %s%s%s%s", Utf8(paths.app0).c_str(), StateName(check.state), check.detail.empty() ? "" : " (",
         check.detail.c_str(), check.detail.empty() ? "" : ")");
     if (check.build) {
@@ -312,12 +334,19 @@ struct PromptRefreshResult {
 
 class LauncherApp {
 public:
-    LauncherApp(const TsrLauncherConfig& config, LauncherSettings& settings, GamePaths paths, GameCheck check)
-        : config_(config), settings_(settings), paths_(std::move(paths)), files_(check.state), build_(check.build),
+    LauncherApp(const TsrLauncherConfig& config, const LauncherSeams& seams, LauncherSettings& settings, GamePaths paths,
+                GameCheck check)
+        : config_(config), seams_(seams), settings_(settings), paths_(std::move(paths)), files_(check.state), build_(check.build),
           eboot_sha256_(check.eboot_sha256), languages_(LanguagesOf(paths_.app0, build_)),
           installed_builds_(PreparedBuilds(RootsOf(paths_))) {}
 
     bool game_process_started() const { return game_process_started_; }
+
+    // Says why Vulkan cannot be used; the launcher stays open for another choice.
+    void Refuse(const PlayAnswer& refusal) {
+        Log("PLAY refused for the Vulkan renderer: %s", refusal.cause.c_str());
+        problem_.Show(refusal.cause, refusal.advice, kVulkanHeadline);
+    }
 
     // Runs the launcher window until Play or Quit. False when no window could be opened.
     bool Run(Outcome& outcome) {
@@ -330,12 +359,14 @@ public:
         // TSR_LAUNCHER_SHOTS=<folder> (tests/launcher_shots.cpp): every page into the folder, hidden, then quit.
         const char* shots = std::getenv("TSR_LAUNCHER_SHOTS");
         options.hidden = shots != nullptr;
+        options.renderer_marker_folder = settings_.file().parent_path();
+        options.create_renderer = seams_.create_renderer;
         tsr_startup_phase("launcher opening");
         if (!host_.Open(options)) {
             return false;
         }
         displays_ = ListDisplays();
-        gpu_names_ = TsrGraphics::GpuChoices(ListGpuNames());
+        graphics_ = std::make_unique<GraphicsDetection>(DetectionOptions(settings_, seams_));
         if (!FinishInterruptedRemovals(RootsOf(paths_))) {
             Log("an interrupted update removal could not be finished yet");
         }
@@ -363,7 +394,9 @@ public:
         outcome = Frame();
         host_.EndFrame(LauncherTheme().bg);
         host_.Show();
-        Log("shown");
+        Log("first frame presented");
+        FrameWasShown();
+        const double shown_at = ImGui::GetTime();
         tsr_startup_phase("launcher running");
 
         while (outcome == Outcome::kRunning) {
@@ -391,7 +424,10 @@ public:
                 ++frames_;
             }
             host_.EndFrame(LauncherTheme().bg, shot.empty() ? nullptr : shot.c_str());
+            graphics_->FrameShown(ImGui::GetTime() - shown_at, UsesVulkan(Renderer()));
+            FrameWasShown();
         }
+        graphics_->Shutdown(); // a detection still running is ended with its process
         tsr_startup_phase("launcher loop ended");
         if (!skip_finish_save_) {
             SavePlacement(placement_.Flush());
@@ -412,6 +448,12 @@ public:
     }
 
 private:
+    void FrameWasShown() {
+        if (seams_.frame_shown) {
+            seams_.frame_shown(launcher_.get(), settings_);
+        }
+    }
+
     Outcome Frame() {
         TrackPlacement();
         PollInstall();
@@ -419,8 +461,8 @@ private:
         PollPromptsRefresh();
         mods_page_->Poll(!install_.running() && !prompts_.running() && !refresh_.running());
         PollUpdate();
-        NormalizeGraphicsCard();
         NormalizeGraphicsSettings();
+        PollGraphics();
         if (play_.starting() && ImGui::GetTime() - play_started_ >= kPlayFeedbackSeconds) {
             if (!SeparateGameProcess(config_, settings_)) {
                 return Outcome::kPlay;
@@ -530,16 +572,55 @@ private:
         return false;
     }
 
+    TsrRenderer::Choice Renderer() const {
+        return TsrRenderer::ParseChoice(settings_.Get(kRendererKey, kDefaultRenderer));
+    }
+
+    bool Busy() const { return install_.running() || prompts_.running() || mods_page_->changing(); }
+
+    void PollGraphics() {
+        graphics_->Poll();
+        if (!graphics_play_.waiting()) {
+            return;
+        }
+        const PlayAnswer answer = graphics_play_.Update(*graphics_, Renderer());
+        if (!graphics_play_.waiting()) {
+            ApplyGraphicsAnswer(answer);
+        }
+    }
+
+    void ApplyGraphicsAnswer(const PlayAnswer& answer) {
+        if (answer.verdict == PlayVerdict::kWait) {
+            launcher_->SetStatus(Tr("Checking Vulkan..."), 30.0);
+            return;
+        }
+        if (answer.verdict == PlayVerdict::kRefuse) {
+            launcher_->SetStatus("", 0.0);
+            Refuse(answer);
+            return;
+        }
+        LogRendererAtPlay(Renderer(), answer);
+        SetAutoSkipVulkan(answer.skip_vulkan);
+        StartPlay(Busy());
+    }
+
     // PLAY saves the settings once here, then starts the transition. A failed save keeps the launcher open.
     void RequestPlay() {
-        if (play_.starting()) {
+        if (play_.starting() || graphics_play_.waiting()) {
             return;
         }
         Recheck();
         if (files_ == GameFileState::kValid && !GraphicsUsable()) {
             return;
         }
-        const bool busy = install_.running() || prompts_.running() || mods_page_->changing();
+        if (!Busy() && files_ == GameFileState::kValid) {
+            ApplyGraphicsAnswer(graphics_play_.Request(*graphics_, Renderer()));
+        } else {
+            StartPlay(Busy());
+        }
+    }
+
+    void StartPlay(bool busy) {
         switch (play_.Request(busy, files_ == GameFileState::kValid, [this] { return launcher_->Save(); })) {
         case PlayRequest::kStarting:
             play_started_ = ImGui::GetTime();
@@ -575,7 +656,7 @@ private:
     }
 
     void Recheck() {
-        const GameCheck check = CheckAndLog(paths_);
+        const GameCheck check = CheckAndLog(paths_, seams_);
         files_ = check.state;
         build_ = check.build;
         mixed_files_ = MixedFilesText(check);
@@ -594,14 +675,6 @@ private:
         if (RestrictedToNativeResolution(build_) &&
             settings_.Get(kRenderResolutionKey, kNativeResolution) != kNativeResolution) {
             settings_.Set(kRenderResolutionKey, kNativeResolution);
-        }
-    }
-
-    void NormalizeGraphicsCard() {
-        const std::string current = settings_.Get(kGraphicsCardKey);
-        const int found = TsrGraphics::ResolveGpuByName(gpu_names_, current);
-        if (found >= 0 && gpu_names_[found] != current) {
-            settings_.Set(kGraphicsCardKey, gpu_names_[found]);
         }
     }
 
@@ -984,7 +1057,7 @@ private:
         }
         ui.Combo("Renderer", kRendererHelp, kRendererKey, kDefaultRenderer, renderers);
         ui.Row("Graphics card", kGraphicsCardHelp);
-        GraphicsCardCombo();
+        GraphicsCardControl(settings_, *graphics_, Renderer());
         ui.Toggle("VSync", kVSyncHelp, kVSyncKey, true, "Off", "On");
         std::vector<trg::Option> presentations;
         for (const PresentationChoice& choice : kPresentationChoices) {
@@ -998,22 +1071,6 @@ private:
         ui.SliderInt("Sharpening strength", "How strong the sharpening is.", kSharpenStrengthKey, 75, 0, 100, "%d%%", 5);
         ImGui::EndDisabled();
         ui.EndRows();
-    }
-
-    void GraphicsCardCombo() {
-        if (gpu_names_.empty()) {
-            ImGui::TextUnformatted(Tr("No graphics card found"));
-            return;
-        }
-        const std::string current = settings_.Get(kGraphicsCardKey);
-        if (ImGui::BeginCombo("##graphics_card", current.c_str())) {
-            for (const std::string& name : gpu_names_) {
-                if (ImGui::Selectable(name.c_str(), name == current) && name != current) {
-                    settings_.Set(kGraphicsCardKey, name);
-                }
-            }
-            ImGui::EndCombo();
-        }
     }
 
     void MonitorCombo() {
@@ -1400,6 +1457,7 @@ private:
     }
 
     const TsrLauncherConfig& config_;
+    const LauncherSeams& seams_;
     LauncherSettings& settings_;
     GamePaths paths_;
     GameFileState files_;
@@ -1416,7 +1474,8 @@ private:
     std::map<std::pair<PageId, int>, ImTextureID> page_icons_;
     float header_art_aspect_ = kHeaderArtAspect;
     std::vector<Display> displays_;
-    std::vector<std::string> gpu_names_;
+    std::unique_ptr<GraphicsDetection> graphics_;
+    GraphicsPlayCheck graphics_play_;
     trg::Fonts fonts_;
     std::unique_ptr<trg::Launcher> launcher_;
     std::unique_ptr<trg::update::UpdateController> updater_;
@@ -1450,7 +1509,8 @@ private:
     bool game_process_started_ = false;
 };
 
-TsrLauncherResult ExplainInWindow(const char* topic, const char* cause, const char* advice) {
+TsrLauncherResult ExplainInWindow(const LauncherSeams& seams, LauncherSettings& settings, const char* topic,
+                                  const char* cause, const char* advice, const char* headline = "") {
     LauncherHost host;
     HostOptions options;
     options.title = kPortTitle;
@@ -1458,6 +1518,7 @@ TsrLauncherResult ExplainInWindow(const char* topic, const char* cause, const ch
     options.height = 300;
     options.min_width = 360;
     options.min_height = 220;
+    options.create_renderer = seams.create_renderer;
     if (!host.Open(options)) {
         std::fprintf(stderr, "%s: %s %s\n", topic, cause, advice);
         return TSR_LAUNCHER_BLOCKED;
@@ -1465,11 +1526,17 @@ TsrLauncherResult ExplainInWindow(const char* topic, const char* cause, const ch
     const trg::Fonts fonts = trg::LoadSystemFonts(18.0f);
     const trg::Theme theme = LauncherTheme();
     ProblemDialog dialog;
-    dialog.Show(cause, advice);
+    dialog.Show(cause, advice, headline);
     host.BeginFrame();
     dialog.Draw(fonts, theme);
     host.EndFrame(theme.bg);
     host.Show();
+    const auto shown = [&] {
+        if (seams.frame_shown) {
+            seams.frame_shown(nullptr, settings);
+        }
+    };
+    shown();
     while (dialog.open() && host.PumpEvents()) {
         if (host.Minimized()) {
             SDL_Delay(30);
@@ -1478,15 +1545,34 @@ TsrLauncherResult ExplainInWindow(const char* topic, const char* cause, const ch
         host.BeginFrame();
         dialog.Draw(fonts, theme);
         host.EndFrame(theme.bg);
+        shown();
     }
     return TSR_LAUNCHER_BLOCKED;
 }
 
-// Play without the launcher on screen: the same checks, explained in a window of its own.
-TsrLauncherResult PlayOrExplain(const TsrLauncherConfig& config, const LauncherSettings& settings) {
+// Play without the launcher on screen: the same checks, explained in a window of its own. Nothing when the Vulkan
+// renderer was chosen and cannot be used: the launcher then opens to say so.
+std::optional<TsrLauncherResult> PlayOrExplain(const TsrLauncherConfig& config, const LauncherSeams& seams,
+                                               LauncherSettings& settings, PlayAnswer& refusal) {
     char cause[320] = "", advice[320] = "";
     if (config.check_graphics && !config.check_graphics(cause, sizeof(cause), advice, sizeof(advice))) {
-        return ExplainInWindow("Graphics", cause, advice);
+        return ExplainInWindow(seams, settings, "Graphics", cause, advice);
+    }
+    const TsrRenderer::Choice choice = TsrRenderer::ParseChoice(settings.Get(kRendererKey, kDefaultRenderer));
+    if (UsesVulkan(choice)) {
+        GraphicsDetection detection(DetectionOptions(settings, seams));
+        GraphicsPlayCheck play;
+        PlayAnswer answer = play.Request(detection, choice);
+        if (play.waiting()) {
+            detection.Wait();
+            answer = play.Update(detection, choice);
+        }
+        if (answer.verdict == PlayVerdict::kRefuse) {
+            refusal = std::move(answer);
+            return std::nullopt;
+        }
+        LogRendererAtPlay(choice, answer);
+        SetAutoSkipVulkan(answer.skip_vulkan);
     }
     if (!SeparateGameProcess(config, settings)) {
         return TSR_LAUNCHER_PLAY;
@@ -1495,14 +1581,24 @@ TsrLauncherResult PlayOrExplain(const TsrLauncherConfig& config, const LauncherS
     if (StartGameProcess(config, error)) {
         return TSR_LAUNCHER_GAME_STARTED;
     }
-    return ExplainInWindow("Launcher", "Could not start the game.", TrValue(error).c_str());
+    return ExplainInWindow(seams, settings, "Launcher", "Could not start the game.", TrValue(error).c_str());
 }
 
 } // namespace
 } // namespace tsr
 
+extern "C" int tsr_gpu_probe_child(int argc, char** argv) {
+    return tsr::RunGpuProbeChild(argc, argv, [](std::string_view token) {
+        return TsrGpuProbe::Format(TsrGpuProbe::ProbeSystem(), token);
+    });
+}
+
 extern "C" TsrLauncherResult tsr_launcher_run(const TsrLauncherConfig* config) {
-    using namespace tsr;
+    return tsr::RunLauncher(*config, {});
+}
+
+TsrLauncherResult tsr::RunLauncher(const TsrLauncherConfig& launched_with, const LauncherSeams& seams) {
+    const TsrLauncherConfig* const config = &launched_with;
     GamePaths paths{PathFromUtf8(config->app0 ? config->app0 : ""), PathFromUtf8(config->image_dir ? config->image_dir : "")};
     if (FinishInterruptedInstalls(RootsOf(paths))) {
         paths = ActiveBuildPaths(RootsOf(paths));
@@ -1512,23 +1608,40 @@ extern "C" TsrLauncherResult tsr_launcher_run(const TsrLauncherConfig* config) {
     if (mods::RecoverMods(settings.file().parent_path() / mods::kModsFolder)) {
         Log("an interrupted change to the mods was put in order");
     }
-    const GameCheck check = CheckAndLog(paths);
+    SetAutoSkipVulkan("");
+    const GameCheck check = CheckAndLog(paths, seams);
     const bool ready = check.state == GameFileState::kValid;
     const bool show_setting = settings.GetBool(kShowLauncherKey, true);
     const bool shift = ShiftHeldAtStart() || config->force_show != 0;
+    PlayAnswer refusal;
+    bool refused = false;
     if (!LauncherWanted(ready, show_setting, shift, config->skip_once != 0)) {
         Log("skipped (show_launcher %s%s)", show_setting ? "on" : "off", config->skip_once ? ", skip requested" : "");
-        return PlayOrExplain(*config, settings);
+        if (const std::optional<TsrLauncherResult> result = PlayOrExplain(*config, seams, settings, refusal)) {
+            return *result;
+        }
+        refused = true;
     }
     Log("settings file %s", Utf8(settings.file()).c_str());
     Log("opening: %s%s%s", ready ? "game ready" : "game files not ready", show_setting ? ", show_launcher on" : "",
         shift ? ", Shift held or --launcher" : "");
 
-    LauncherApp app(*config, settings, paths, check);
+    LauncherApp app(*config, seams, settings, paths, check);
+    if (refused) {
+        app.Refuse(refusal);
+    }
     Outcome outcome = Outcome::kRunning;
     if (!app.Run(outcome)) {
         std::fprintf(stderr, "Launcher: could not open its window; %s\n", ready ? "starting the game" : "game files are not ready");
-        return ready ? PlayOrExplain(*config, settings) : TSR_LAUNCHER_QUIT;
+        if (!ready) {
+            return TSR_LAUNCHER_QUIT;
+        }
+        if (!refused) {
+            if (const std::optional<TsrLauncherResult> result = PlayOrExplain(*config, seams, settings, refusal)) {
+                return *result;
+            }
+        }
+        return ExplainInWindow(seams, settings, "Graphics", refusal.cause.c_str(), refusal.advice.c_str(), kVulkanHeadline);
     }
     if (app.game_process_started()) {
         return TSR_LAUNCHER_GAME_STARTED;

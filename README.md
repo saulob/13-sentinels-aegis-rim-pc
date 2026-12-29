@@ -244,15 +244,15 @@ Both are on the **Display** page of the launcher and of the in-game Options menu
   remembered and only applies with a shape of its own.
 - **True Ultrawide** shows more of the scenes to the left and right. **True Aspect Ratio** shows more above and below. The
   scenes are not stretched, zoomed or cropped, and characters keep their size and shape.
-- The artwork behind the title is one painted 16:9 picture with nothing real beside it. It keeps its size, with black sides:
-  filling them would cut off the top and bottom of the picture. Illustrations and videos keep 16:9 the same way.
+- With True Ultrawide the title screen fills the width. The added sides are made from parts of the title's own art; the
+  original picture between them keeps its size and is not changed. Illustrations and videos keep 16:9, with black sides.
 - **Stretch** (Presentation) is something else: it pulls the picture over the whole window and shows nothing more.
 - **Render resolution** is the size the game draws at, and the window or display size is what it is shown at. An ultrawide
   picture keeps the height of the render resolution: on 3440 × 1440, Native draws 2580 × 1080 and 1440p draws 3440 × 1440.
   At 1800p and 4K the picture is made smaller in proportion to stay inside the memory the game has for 4K, for example
   4096 × 1728 on 5120 × 2160.
 - Menus, text and battle information keep their proportions in the middle 16:9 part; fades and dark frames reach the sides.
-  The title screen, videos, illustrations and menus with nothing but a picture behind them stay 16:9, with black sides.
+  Videos, illustrations and menus with nothing but a picture behind them stay 16:9, with black sides.
 - Displays wider than 32:9 get a 32:9 picture; displays narrower than 5:4 keep the original one.
 - Save thumbnails show the original 16:9 part.
 - **Known limitation:** the game was made for 16:9, so things waiting just outside the original picture may be seen at the
@@ -270,9 +270,14 @@ controllers, controller icons, keyboard bindings, port hotkeys such as F10 for t
 translations), **Trophies** (kept on this PC), **Bug Report**, **About** (folders, logs, diagnostics, sponsor). There is no
 Online page.
 
-**Renderer** (Display page, also in the in-game Options menu): Vulkan is the default, and the one the game has been played
-with. OpenGL and Direct3D 11 (OpenGL ES through ANGLE, Windows only) have the same features and have not been played with yet;
-Auto uses Vulkan, and OpenGL when Vulkan cannot run. See [docs/RENDERERS.md](docs/RENDERERS.md).
+**Renderer** (Display page, also in the in-game Options menu): Vulkan is the default, and the one the project's gameplay
+testing has used. OpenGL and Direct3D 11 (OpenGL ES through ANGLE, Windows only) have the same features and have not been
+validated in gameplay by the project; Auto uses Vulkan, and OpenGL when Vulkan cannot run. See
+[docs/RENDERERS.md](docs/RENDERERS.md).
+
+The launcher itself does not need Vulkan. When Vulkan is missing, too old or its driver fails, it still opens, the Display
+page says why, and OpenGL (3.3) or, on Windows, Direct3D 11 (feature level 10_1) can be chosen instead: neither uses
+Vulkan. That the launcher opens does not mean that a graphics card can run the game.
 
 **Render resolution** (Graphics page, also in the in-game Options menu; applies at the next start).
 Render resolution (480p, 720p, Native 1080p, 1440p, 1800p, 4K) sets the size of the game's own render targets: the loader
@@ -329,7 +334,8 @@ next time the game starts. The built-in manual's pages are pictures and keep sho
 
 ## Linux
 
-The AppImage runs on x86_64 Linux with glibc 2.31 or newer and a Vulkan 1.3 loader and driver. `game`, `user` and `logs`
+The AppImage runs on x86_64 Linux with glibc 2.31 or newer; the Vulkan renderer also needs a Vulkan 1.3 loader and driver.
+`game`, `user` and `logs`
 are kept next to the AppImage file (its own mount is read-only), or in `~/.local/share/13SentinelsAegisRimPC` when that
 folder is not writable. Without FUSE it unpacks itself to a temporary folder and runs from there. Everything above is the
 same on Linux, except what only Windows has: Direct3D 11 (ANGLE) and Allow overlay programs are not offered. The file
@@ -351,6 +357,7 @@ Windows 10 1903+ with [MSYS2](https://www.msys2.org/) CLANG64:
 .\tools\test.ps1 -Group BugReports06  # loops of guest shaders with OpenGL and Direct3D 11
 .\tools\test.ps1 -Group PR09          # metadata entries of a package, and trophies
 .\tools\test.ps1 -Group CheatsWindowUltrawide  # Cheats key, the game's window, wider picture
+.\tools\test.ps1 -Group LauncherNoVulkan       # the launcher without usable Vulkan
 ```
 
 The output is `build\cmake\clang64\bin\13_sentinels_aegis_rim.exe` (launcher and game in one program) and the update

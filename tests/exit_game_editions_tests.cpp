@@ -15,7 +15,7 @@ using namespace lab;
 
 namespace {
 
-constexpr std::string_view kTitleLayout = "GUI/title.mbs", kTitleTextures = "GUI/title.ftx", kBattle = "GUI/BattleInterface.mbs", kTextAtlas = "4K_title_arranged043.gnf";
+constexpr std::string_view kTitleLayout = "GUI/title.mbs", kTitleTextures = "GUI/title.ftx", kBattle = "GUI/BattleInterface.mbs";
 
 // ------------------------------------------------------------------------------ coverage ---
 
@@ -210,39 +210,6 @@ private:
 
 // ------------------------------------------------------------------------------ the atlas ---
 
-struct Texture {
-    std::string name;
-    uint32_t width = 0, height = 0, pitch = 0, tiling = 0, size = 0;
-    size_t data = 0;
-};
-std::vector<Texture> TexturesOf(const std::vector<uint8_t>& ftx) {
-    const auto word = [&](size_t at) {
-        Require(at + 4 <= ftx.size(), __LINE__, "the texture file is whole");
-        uint32_t value;
-        std::memcpy(&value, &ftx[at], 4);
-        return value;
-    };
-    Require(ftx.size() > 0x20 && !std::memcmp(ftx.data(), "FTEX", 4), __LINE__, "a texture file");
-    std::vector<Texture> textures;
-    size_t at = word(8);
-    for (uint32_t i = 0; i < word(12); ++i) {
-        Require(at + 0x100 <= ftx.size() && !std::memcmp(&ftx[at], "FTX0", 4), __LINE__, "a texture section");
-        const uint32_t size = word(at + 4), header = word(at + 8);
-        const size_t gnf = at + header, name = 0x20 + 0x30 * size_t(i);
-        Require(size > 0x100 && gnf + size <= ftx.size() && !std::memcmp(&ftx[gnf], "GNF ", 4), __LINE__, "a texture inside the file");
-        const uint32_t shape = word(gnf + 16 + 8), layout = word(gnf + 16 + 12), lines = word(gnf + 16 + 16);
-        textures.push_back({std::string(reinterpret_cast<const char*>(&ftx[name]), strnlen(reinterpret_cast<const char*>(&ftx[name]), 32)), (shape & 0x3fff) + 1,
-                            (shape >> 14 & 0x3fff) + 1, (lines >> 13 & 0x3fff) + 1, layout >> 20 & 0x1f, size - 0x100, gnf + 0x100});
-        at = gnf + size;
-    }
-    return textures;
-}
-const Texture& Atlas(const std::vector<Texture>& textures) {
-    const auto found = std::ranges::find(textures, kTextAtlas, &Texture::name);
-    Require(found != textures.end(), __LINE__, "the title has its text atlas");
-    return *found;
-}
-
 // The alpha of a label's blocks, all of them BC7 mode 6: seven bits a corner and a shared one, four a texel.
 std::vector<uint8_t> AlphaOf(const ExitGameRegion& region) {
     static constexpr int kWeights[16] = {0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64};
@@ -294,10 +261,6 @@ std::vector<bool> AroundLetters(const ExitGameRegion& region) {
 }
 
 // ------------------------------------------------------------------------------ the port's patch ---
-
-ExitGamePatchStatus PatchAtlas(const ExitGameLabels& labels, const Texture& atlas, std::vector<uint8_t>& pixels) {
-    return exit_game_texture_patch(&labels, atlas.width, atlas.height, atlas.pitch, atlas.size, pixels.data());
-}
 
 // ------------------------------------------------------------------------------ what the menu draws ---
 

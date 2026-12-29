@@ -58,6 +58,7 @@ static void GUEST_HOOK_ABI defective_copy(GuestRegs *regs) {
 }
 
 static float first_kept; /* below 0 until a frame was told */
+static int title_seen;
 
 static void keep_first(float kept) {
     if (first_kept < 0) first_kept = kept;
@@ -67,6 +68,10 @@ static void GUEST_HOOK_ABI defective_passes(GuestRegs *regs) {
     void (*const told)(float) = cover_handler;
     const uint32_t queue = view.layout.queue;
     if (wide_defect == WIDE_NEVER_RECORDED) return;
+    if (wide_defect == WIDE_KEEPS_TITLE) {
+        title_seen |= atomic_load(&titled[0]) | atomic_load(&titled[1]);
+        atomic_store(&titled[0], title_seen), atomic_store(&titled[1], title_seen);
+    }
     if (wide_defect == WIDE_WRONG_QUEUE) view.layout.queue += 8;
     if (wide_defect == WIDE_KEEPS_FIRST_FRAME) cover_handler = keep_first;
     wide_passes_hook(regs);
@@ -183,6 +188,7 @@ int wide_view_install(uint8_t *image, uint64_t size, uint64_t entry, const char 
                       size_t stubs_size, char *why, size_t why_size) {
     static int old_width, old_height;
     first_kept = -1;
+    title_seen = 0;
     if (!sound_install(image, size, entry, build, width, height, stubs, stubs_size, why, why_size)) return 0;
     if (wide_defect != WIDE_OLD_SHAPE) {
         old_width = 0;

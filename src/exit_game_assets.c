@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "title_art.h"
+
 #define LAYOUT_SECTION_TABLE 0xb0
 #define BLOCK_BYTES 16
 
@@ -178,16 +180,19 @@ ExitGamePatchStatus exit_game_texture_patch(const ExitGameLabels *l, uint32_t wi
 }
 
 static ExitGamePatchStatus layout_patch(const ExitGameLayout *l, uint8_t *layout) {
+    /* The wide title may have moved some tables to copies of them: edits go where the game reads. */
+    uint8_t *tables[EXIT_GAME_LAYOUT_SECTIONS];
     for (int k = 0; k < EXIT_GAME_LAYOUT_SECTIONS; ++k) {
         uint64_t pointer;
         memcpy(&pointer, layout + LAYOUT_SECTION_TABLE + 8 * k, sizeof(pointer));
-        if (pointer != (uint64_t)(uintptr_t)(layout + l->sections[k])) return EXIT_GAME_OTHER;
+        tables[k] = (uint8_t *)(uintptr_t)pointer;
+        if (tables[k] != layout + l->sections[k] && title_art_section(tables[k], NULL) != k) return EXIT_GAME_OTHER;
     }
     uint32_t original = 0, done = 0;
     const uint8_t *e = l->edits;
     for (uint32_t i = 0; i < l->edit_count; ++i) {
         const uint32_t length = e[1];
-        const uint8_t *at = layout + l->sections[e[0]] + u32_at(e + 4);
+        const uint8_t *at = tables[e[0]] + u32_at(e + 4);
         original += !memcmp(at, e + 8, length);
         done += !memcmp(at, e + 8 + length, length);
         e += 8 + 2 * length;
@@ -197,7 +202,7 @@ static ExitGamePatchStatus layout_patch(const ExitGameLayout *l, uint8_t *layout
     e = l->edits;
     for (uint32_t i = 0; i < l->edit_count; ++i) {
         const uint32_t length = e[1];
-        memcpy(layout + l->sections[e[0]] + u32_at(e + 4), e + 8 + length, length);
+        memcpy(tables[e[0]] + u32_at(e + 4), e + 8 + length, length);
         e += 8 + 2 * length;
     }
     return EXIT_GAME_PATCHED;

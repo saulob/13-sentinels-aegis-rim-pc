@@ -40,8 +40,13 @@ REQUIREMENTS
 - A processor with AVX: Intel Core 2nd generation (Sandy Bridge), AMD FX or
   newer. The LZCNT, MOVBE and BMI1 instructions some of these lack are handled
   in software.
-- A graphics card and driver with Vulkan 1.3, VK_EXT_robustness2,
-  VK_KHR_push_descriptor and VK_EXT_vertex_attribute_divisor
+- For the Vulkan renderer: a graphics card and driver with Vulkan 1.3,
+  VK_EXT_robustness2, VK_KHR_push_descriptor and
+  VK_EXT_vertex_attribute_divisor
+- Without that: the launcher still opens. Under Display > Renderer you can
+  choose OpenGL (needs OpenGL 3.3) or Direct3D 11 (needs feature level 10_1);
+  neither uses Vulkan. The project has not validated either in gameplay, so
+  this is no promise that it will run.
 - Your own copy of 13 Sentinels: Aegis Rim, plus up to 5 GB of free disk space
   next to the program for the installed game (up to 1.3 GB more for an update)
 - Nothing else: no Python or other tools are needed
@@ -166,9 +171,10 @@ The game shows its original 16:9 picture until you choose otherwise.
   what it is shown at. On 3440x1440, Native draws 2580x1080 and 1440p draws
   3440x1440. At 1800p and 4K an ultrawide picture is drawn a little smaller, in
   proportion, to fit the game's memory.
-- Menus and text keep their proportions in the middle. The title screen, videos,
-  illustrations and menus with nothing but a picture behind them stay 16:9 with
-  black sides. Save thumbnails stay 16:9.
+- Menus and text keep their proportions in the middle. The title screen fills the
+  width: its sides are made from its own art. Videos, illustrations and menus
+  with nothing but a picture behind them stay 16:9 with black sides. Save
+  thumbnails stay 16:9.
 - The game was made for 16:9: things waiting just outside the original picture
   may be seen at the sides.
 - Back to the original: "Aspect Ratio" on "16:9 Original", or both options off.

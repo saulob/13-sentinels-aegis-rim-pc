@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Linux half of tools\test.ps1 -Issue, which starts it through wsl.exe: brings the Linux mirror of the checkout up to
 # date and builds and runs only the named headless tests there, incrementally. The program is not built, nothing is
-# packaged, and nothing is written into the checkout.
+# packaged, and nothing is written into the checkout but the title's frames, in TSR_TITLE_PROOF where that names a folder.
 #
 #   tools/test-linux.sh [--test-timeout SECONDS] [--test-jobs N] TEST...
 #

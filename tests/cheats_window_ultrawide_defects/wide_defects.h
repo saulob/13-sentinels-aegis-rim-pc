@@ -27,6 +27,7 @@ typedef enum {
     WIDE_KEYFRAME_AS_FILE,  /* session 083: a neighbouring element taken for the sprite file */
     WIDE_NO_PASSES_YET,     /* the list of passes used before there is one */
     WIDE_KEEPS_FIRST_FRAME, /* what the first frame showed is told for every one after it */
+    WIDE_KEEPS_TITLE,       /* every frame after the title's still counts as the title */
     WIDE_NEVER_RECORDED,    /* the hook in a function nothing calls */
     WIDE_OTHER_BAD_POINTER, /* no pointer as well, but not the one of session 083 */
     WIDE_OPACITY_OF_NEIGHBOUR, /* read one byte further in the command */

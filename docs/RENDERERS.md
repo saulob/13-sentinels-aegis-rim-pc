@@ -2,15 +2,23 @@
 
 | Renderer setting | Status in 13 Sentinels | Backend |
 |---|---|---|
-| Vulkan (default) | The renderer the game was played with | `video_core/renderer_vulkan` |
+| Vulkan (default) | The renderer of the project's gameplay testing | `video_core/renderer_vulkan` |
 | Auto | Vulkan, or OpenGL when this system cannot run Vulkan | chosen at start |
-| OpenGL | Same features; not yet played with in this game | `video_core/renderer_opengl`, desktop OpenGL 3.3 core |
-| Direct3D 11 (Windows) | Same features; not yet played with in this game | the same OpenGL backend on OpenGL ES 3.0, translated by ANGLE |
+| OpenGL | Same features; not validated in gameplay | `video_core/renderer_opengl`, desktop OpenGL 3.3 core |
+| Direct3D 11 (Windows) | Same features; used by a player, not validated (below) | the same OpenGL backend on OpenGL ES 3.0, translated by ANGLE |
 
 The setting is `renderer` in `tsr.ini` (`vulkan`, `auto`, `opengl`, `d3d11`). The launcher offers it on the Display page
 and the in-game Options menu (F1) on its Graphics page; both save it, and it takes effect the next time the game starts.
 An unknown value starts Vulkan. Only Auto falls back: OpenGL and Direct3D 11 chosen by name start as themselves or stop with
 the reason, and Play then checks Vulkan only for Vulkan and Auto.
+
+## What has been checked
+
+- A player's report (13S-MQVR5U, version 0.1.0) shows gameplay with Direct3D 11 through ANGLE: the menus worked and
+  gameplay ran at 1 to 5 frames a second.
+- The cause, loops of guest shaders translated to GLSL as endless ones, has been fixed. Automated tests and the offline
+  shader compilers check the fix; the frame rate it gives in the game has not been measured.
+- Neither OpenGL nor Direct3D 11 has been validated in gameplay on the developer's hardware.
 
 ## Where the code comes from
 

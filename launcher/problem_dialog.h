@@ -9,7 +9,8 @@ namespace tsr {
 
 class ProblemDialog {
 public:
-    void Show(std::string cause, std::string advice);
+    // A headline replaces the one saying the port cannot run here.
+    void Show(std::string cause, std::string advice, std::string headline = {});
     bool open() const { return open_; }
 
     // Call every frame between BeginFrame and EndFrame; the dialog is modal while it is open.
@@ -18,6 +19,7 @@ public:
 private:
     std::string cause_;
     std::string advice_;
+    std::string headline_;
     bool open_ = false;
     bool opened_ = false;
 };

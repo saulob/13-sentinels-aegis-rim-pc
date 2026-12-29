@@ -570,7 +570,7 @@ void Wording() {
     using TsrOptions::Id;
     const std::string rows = ReadWhole(SourceFolder() / "launcher" / "aspect_rows.cpp"), launcher = ReadWhole(SourceFolder() / "launcher" / "launcher.cpp");
     const std::string_view aspect = "Sets the game's target rendering format and the Window size choices.",
-                           ultrawide = "More of the 3D world at the sides, nothing cut or enlarged. Title, pictures and videos stay 16:9. 21:9, 32:9.",
+                           ultrawide = "More of the 3D world and a title across the width, nothing cut. Pictures and videos stay 16:9. 21:9, 32:9.",
                            taller = "Expands the vertical view while preserving the original proportions. Available with 16:10, 4:3 and 5:4.",
                            renderer = "Selects the graphics API used to render the game. Changes take effect the next time the game starts.";
     CHECK(TsrOptions::SettingOf(Id::AspectRatio).help == aspect && Has(rows, aspect));

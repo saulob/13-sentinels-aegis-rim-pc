@@ -4,6 +4,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <memory>
@@ -15,6 +16,7 @@
 #include <boost/asio/io_context.hpp>
 #include "common/polyfill_thread.h"
 #include "tsr_copy_pool.h"
+#include "tsr_gpu_probe.h"
 #include "tsr_latency_trace.h"
 #include "tsr_options_ui.h"
 #include "tsr_overlay.h"
@@ -205,12 +207,9 @@ extern "C" int tsrgpu_available(void) {
 }
 
 // Each renderer needs its own kind of window, so Auto asks whether Vulkan can run before there is one.
-static void SelectRenderer() {
+TsrRenderer::Backend TsrGpuProbe::SelectRenderer(const std::function<bool(std::string& problem)>& vulkan_usable) {
     const auto choice = TsrRenderer::Choice(TsrSettings::Get().renderer.load());
-    char cause[320] = "", advice[320] = "";
-    const bool vulkan_usable = choice != TsrRenderer::Auto ||
-                               tsr_check_vulkan(cause, sizeof(cause), advice, sizeof(advice));
-    const auto resolution = TsrRenderer::Resolve(choice, vulkan_usable, cause);
+    const auto resolution = ResolveForGame(choice, vulkan_usable);
     TsrRenderer::SetActive(resolution.backend);
     std::printf("Renderer: selected %s, active %s\n",
                 std::string(TsrRenderer::ChoiceKeys[choice]).c_str(),
@@ -218,6 +217,14 @@ static void SelectRenderer() {
     if (!resolution.fallback_reason.empty()) {
         std::printf("Renderer: Auto fell back to OpenGL: %s\n", resolution.fallback_reason.c_str());
     }
+    return resolution.backend;
+}
+
+static bool SystemVulkanUsable(std::string& problem) {
+    char cause[320] = "", advice[320] = "";
+    const bool usable = tsr_check_vulkan(cause, sizeof(cause), advice, sizeof(advice)) != 0;
+    problem = cause;
+    return usable;
 }
 
 static_assert(TSR_GPU_FEATURE_RENDER_RESOLUTION == TsrSettings::RenderResolution);
@@ -227,7 +234,7 @@ extern "C" int tsrgpu_init(const TsrGpuConfig* config) {
     TsrOptionsUi::SettingsLoaded();
     TsrSettings::Get().features = config->features;
     TsrSettings::Get().circle_confirms = config->circle_confirms != 0;
-    SelectRenderer();
+    TsrGpuProbe::SelectRenderer(SystemVulkanUsable);
     const std::string user_dir = config->user_dir;
     Common::FS::SetUserDir(std::filesystem::path(std::u8string(user_dir.begin(), user_dir.end())));
     g_sdk_version = config->sdk_version;

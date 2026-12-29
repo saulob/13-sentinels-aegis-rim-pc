@@ -436,7 +436,7 @@ constexpr Scenario kScenarios[] = {
     {908, "another vertical field of view", [] { Detects(WIDE_VERTICAL_FOV, WorldRule, "height of things"); }},
     {909, "the camera moved closer", [] { Detects(WIDE_CAMERA_MOVED, WorldRule, "height of things"); }},
     {910, "a wider picture that only stretches the 16:9 view", [] { Detects(WIDE_PRESENTER_STRETCH, WorldRule, "nothing more at the sides"); }},
-    {911, "something beside the title's picture instead of black", [] { Detects(WIDE_NEVER_COVERED, TitleRule, "no black beside the picture"); }},
+    {911, "something beside an unknown title's picture instead of black", [] { Detects(WIDE_NEVER_COVERED, TitleRule, "no black beside the picture"); }},
 };
 
 } // namespace

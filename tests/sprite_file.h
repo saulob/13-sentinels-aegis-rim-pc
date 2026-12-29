@@ -91,18 +91,19 @@ public:
         size_t plain = 0, all = 0;
     };
     Content ContentOf(const uint8_t* element) const {
-        constexpr size_t kSprites = 4;
+        const uint8_t* sprites; // where the game reads them now: the wider title moves them to a copy
+        std::memcpy(&sprites, &bytes_[0xb0 + 8 * 4], sizeof(sprites));
         uint32_t first;
         uint16_t count;
         std::memcpy(&first, element + 16, 4);
         std::memcpy(&count, element + 22, 2);
         Content content{{}, 0, count};
         for (size_t i = 0; i < count; ++i) {
-            const size_t sprite = tables_[kSprites] + 20 * (size_t(first) + i);
-            if (bytes_.at(sprite + 5) & 4) {
+            const uint8_t* const sprite = sprites + 20 * (size_t(first) + i);
+            if (sprite[5] & 4) {
                 ++content.plain;
             } else {
-                content.textures.insert(bytes_.at(sprite + 7));
+                content.textures.insert(sprite[7]);
             }
         }
         return content;

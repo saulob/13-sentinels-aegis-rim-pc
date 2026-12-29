@@ -97,6 +97,8 @@ void wide_view_set_cover_handler(void (*handler)(float kept));
 /* Answers for the game's own mappings, so that checking a pointer of its structures needs no system call. */
 typedef int (*WideMapped)(uintptr_t address, uint64_t size);
 void wide_view_set_memory_map(WideMapped mapped);
+/* Memory the graphics card reads like the game's own, and how often it was given some of it. Without it the title keeps 16:9. */
+void wide_view_set_card_memory(void *(*take)(uint64_t size), uint64_t (*reads)(void));
 
 typedef enum {
     WIDE_WORLD,
@@ -104,6 +106,7 @@ typedef enum {
     WIDE_ILLUSTRATION,
     WIDE_ORIGINAL,
     WIDE_CLOSED, /* a panel of a scene change hides the whole 16:9 part behind black */
+    WIDE_TITLE,  /* the title's painting, continued beside the 16:9 part */
     WIDE_COMPOSITIONS
 } WideComposition;
 

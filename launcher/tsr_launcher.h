@@ -24,7 +24,7 @@ typedef struct {
     const char *logs_dir;      /* NULL when unknown */
     int skip_once;             /* --tsr-skip-launcher: do not show it unless the game files are not ready */
     int force_show;            /* --launcher: show it even when "Show this launcher" is off, like holding Shift */
-    TsrGraphicsCheck check_graphics; /* NULL: Play does not check; see tsr_check_vulkan */
+    TsrGraphicsCheck check_graphics; /* NULL: Play does not check. Vulkan is checked by the launcher itself */
     int game_process;          /* Windows: with Allow overlay programs on, Play starts the game as a process of its own */
     const char *log_file;      /* this run's log, continued by the game process; NULL when there is none */
 } TsrLauncherConfig;
@@ -99,16 +99,11 @@ void tsr_log_settings_summary(const char *settings_file, const char *image_dir, 
  * it runs. A process that could not be started is ended. */
 int tsr_resume_game_process(void);
 
-/* Fills `names` with the distinct names of the Vulkan devices the renderer can use and returns how many (none without a
- * usable Vulkan on Linux); enumerates only, no device is created. */
-int tsr_gpu_names(char (*names)[256], int max);
-
-/* A TsrGraphicsCheck: 1 when Vulkan can run the renderer. Otherwise logs why and returns 0. It asks again on every call
- * until it succeeds, so a driver installed meanwhile is found. */
-int tsr_check_vulkan(char *cause, size_t cause_size, char *advice, size_t advice_size);
-
-/* tsr_check_vulkan as far as the renderer saved in settings_file needs Vulkan: OpenGL does not, and Auto can do without. */
-int tsr_check_renderer(const char *settings_file, char *cause, size_t cause_size, char *advice, size_t advice_size);
+/* The launcher's Vulkan detection process: call first in main. -1 when argv asks for none; otherwise the process's
+ * exit code, and nothing else may run in it. */
+int tsr_gpu_probe_child(int argc, char **argv);
+/* Ends that process with the code above, without unloading the graphics driver. */
+void tsr_end_probe_process(int exit_code);
 
 /* Builds boot.bin, content.bin and image.json in `out` from the prepared game folder `app0` (UTF-8 paths). 0 on
  * success; otherwise 1 and the reason in `error`. */

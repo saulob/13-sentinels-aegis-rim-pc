@@ -169,6 +169,8 @@ function Test-ReleaseFolder([string]$Dir) {
         if (Test-Path -LiteralPath $path -PathType Leaf) { $dlls[$file.Name.ToLowerInvariant()] = $path }
     }
     Add-AngleDlls $dlls $base $base
+    $loaded = @($Programs | ForEach-Object { Join-Path $base $_ } | Where-Object { Test-Path -LiteralPath $_ }) + @($dlls.Values)
+    foreach ($problem in Get-VulkanImportProblems $loaded $objdump) { $problems.Add($problem) }
     foreach ($problem in Get-AngleRuntimeProblems $base $AnglePin { param($path) Get-Imports $path $objdump }) { $problems.Add($problem) }
     if (-not (Test-Sha256 (Join-Path $base $AngleLicence) $AngleLicenceSha256)) { $problems.Add("missing or stale: $AngleLicence") }
     foreach ($folder in $AngleLinkedLicences) {

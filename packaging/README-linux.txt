@@ -38,9 +38,12 @@ finish. Region-specific issues may still exist.
 REQUIREMENTS
 ------------
 - Linux x86-64 with glibc 2.31 or newer
-- A Vulkan 1.3 loader and a driver with Vulkan 1.3, VK_EXT_robustness2,
-  VK_KHR_push_descriptor and VK_EXT_vertex_attribute_divisor (Ubuntu 20.04's
-  own Vulkan loader is too old)
+- For the Vulkan renderer: a Vulkan 1.3 loader and a driver with Vulkan 1.3,
+  VK_EXT_robustness2, VK_KHR_push_descriptor and
+  VK_EXT_vertex_attribute_divisor (Ubuntu 20.04's own Vulkan loader is too old)
+- Without that: the launcher still opens. Under Display > Renderer you can
+  choose OpenGL (needs OpenGL 3.3), which does not use Vulkan. The project has
+  not validated OpenGL in gameplay, so this is no promise that it will run.
 - X11 or Wayland, and PipeWire, PulseAudio or ALSA for sound
 - A processor with AVX: Intel Core 2nd generation (Sandy Bridge), AMD FX or
   newer. The LZCNT, MOVBE and BMI1 instructions some of these lack are handled
@@ -179,9 +182,10 @@ The game shows its original 16:9 picture until you choose otherwise.
   what it is shown at. On 3440x1440, Native draws 2580x1080 and 1440p draws
   3440x1440. At 1800p and 4K an ultrawide picture is drawn a little smaller, in
   proportion, to fit the game's memory.
-- Menus and text keep their proportions in the middle. The title screen, videos,
-  illustrations and menus with nothing but a picture behind them stay 16:9 with
-  black sides. Save thumbnails stay 16:9.
+- Menus and text keep their proportions in the middle. The title screen fills the
+  width: its sides are made from its own art. Videos, illustrations and menus
+  with nothing but a picture behind them stay 16:9 with black sides. Save
+  thumbnails stay 16:9.
 - The game was made for 16:9: things waiting just outside the original picture
   may be seen at the sides.
 - Back to the original: "Aspect Ratio" on "16:9 Original", or both options off.
@@ -278,7 +282,7 @@ https://github.com/saulob/13-sentinels-aegis-rim-pc/issues
 
 DIFFERENCES FROM WINDOWS
 ------------------------
-- Renderers: Vulkan and OpenGL. The game has been played with Vulkan only.
+- Renderers: Vulkan and OpenGL. Gameplay testing has used Vulkan.
   Direct3D 11 is a Windows renderer and is not offered.
 - "Allow overlay programs" is a Windows option: Linux overlays (Vulkan layers,
   LD_PRELOAD) attach to the game without it.

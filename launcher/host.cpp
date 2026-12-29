@@ -7,6 +7,7 @@
 
 #include "backends/imgui_impl_sdl3.h"
 #include "backends/imgui_impl_sdlrenderer3.h"
+#include "launcher_renderer.h"
 #include "tsr_displays.h"
 #include "startup_phase.h"
 
@@ -17,18 +18,38 @@ Rect ToRect(const SDL_Rect& rect) {
     return {rect.x, rect.y, rect.x + rect.w, rect.y + rect.h};
 }
 
-SDL_Renderer* CreateLauncherRenderer(SDL_Window* window) {
 #ifdef _WIN32
-    // A Direct3D 11 device here races the NVIDIA driver's worker threads at teardown (issue #45).
-    return SDL_CreateRenderer(window, SDL_SOFTWARE_RENDERER);
+constexpr bool kWindows = true;
 #else
-    SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr);
-    if (!renderer) {
-        std::printf("Launcher: no accelerated renderer (%s), using the software one\n", SDL_GetError());
-        renderer = SDL_CreateRenderer(window, SDL_SOFTWARE_RENDERER);
-    }
-    return renderer;
+constexpr bool kWindows = false;
 #endif
+
+SDL_Renderer* CreateLauncherRenderer(SDL_Window* window, std::optional<InstanceMarkers>& marker,
+                                     const HostOptions& options) {
+    const bool recovering = marker && marker->TakeInterrupted();
+    if (recovering) {
+        std::printf("Launcher: the last start stopped while making the renderer, using the software one\n");
+    }
+    const char* video = SDL_GetCurrentVideoDriver();
+    const std::vector<RendererAttempt> attempts = LauncherRendererAttempts(kWindows, recovering, video ? video : "");
+    if (marker && !attempts.front().framebuffer_hint) {
+        marker->Mark();
+    }
+    return FirstRenderer(
+        attempts,
+        [window, &options](const RendererAttempt& attempt) {
+            if (attempt.framebuffer_hint) {
+                SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, attempt.framebuffer_hint);
+            }
+            SDL_Renderer* renderer = options.create_renderer ? options.create_renderer(window, attempt.name)
+                                                             : SDL_CreateRenderer(window, attempt.name);
+            if (!renderer) {
+                std::printf("Launcher: no %s renderer (%s)\n", attempt.name, SDL_GetError());
+            }
+            return renderer;
+        },
+        [](SDL_Renderer* renderer) { return SDL_RenderClear(renderer) && SDL_RenderPresent(renderer); },
+        SDL_DestroyRenderer);
 }
 
 } // namespace
@@ -39,6 +60,7 @@ bool LauncherHost::Open(const HostOptions& options) {
         return false;
     }
     video_ = true;
+    quit_ = false;
     gamepad_ = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
 
     const std::vector<Display> displays = ListDisplays();
@@ -96,7 +118,11 @@ bool LauncherHost::Open(const HostOptions& options) {
     SDL_SetWindowMinimumSize(window_, std::min(static_cast<int>(options.min_width * target->scale), width),
                              std::min(static_cast<int>(options.min_height * target->scale), height));
 
-    renderer_ = CreateLauncherRenderer(window_);
+    renderer_marker_.reset();
+    if (!options.renderer_marker_folder.empty()) {
+        renderer_marker_.emplace(options.renderer_marker_folder, kRendererMarkerName);
+    }
+    renderer_ = CreateLauncherRenderer(window_, renderer_marker_, options);
     if (!renderer_) {
         std::printf("Launcher: cannot create a renderer: %s\n", SDL_GetError());
         Close();
@@ -162,6 +188,9 @@ void LauncherHost::DestroyTexture(ImTextureID texture) {
 
 void LauncherHost::Close() {
     tsr_startup_phase("launcher host closing");
+    if (renderer_marker_) {
+        renderer_marker_->Clear(); // closed in order, not cut while making the renderer
+    }
     for (SDL_Texture* texture : textures_) {
         SDL_DestroyTexture(texture);
     }
@@ -242,6 +271,10 @@ void LauncherHost::EndFrame(const ImVec4& clear, const char* capture_path) {
         }
     }
     SDL_RenderPresent(renderer_);
+    if (renderer_marker_) {
+        renderer_marker_->Clear();
+        renderer_marker_.reset();
+    }
 }
 
 bool LauncherHost::Fullscreen() const {

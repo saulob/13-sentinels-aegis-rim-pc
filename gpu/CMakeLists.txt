@@ -128,7 +128,8 @@ set_source_files_properties(shim/tsr_overlay.cpp PROPERTIES
     OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/DejaVuSans.ttf)
 target_compile_options(tsrgpu PRIVATE -Wno-deprecated-declarations -Wno-missing-field-initializers)
 target_link_libraries(tsrgpu PRIVATE $<LINK_ONLY:tsr_startup_phase> $<LINK_ONLY:tsr_cheats> tsr_ui_text)
-target_link_libraries(tsrgpu PUBLIC Vulkan::Headers Vulkan::Vulkan fmt::fmt Boost::headers magic_enum tsl::robin_map
+# No Vulkan::Vulkan: the loader is opened at run time, so that the program starts on a system without one.
+target_link_libraries(tsrgpu PUBLIC Vulkan::Headers fmt::fmt Boost::headers magic_enum tsl::robin_map
     VulkanMemoryAllocator PkgConfig::XXHASH PkgConfig::FFMPEG SDL3::SDL3 PNG::PNG miniz Zydis::Zydis sirit tsr_keys)
 if (WIN32)
     # NOMINMAX/WIN32_LEAN_AND_MEAN keep <windows.h> out of the way of std::min/max and the Vulkan/SDL headers.

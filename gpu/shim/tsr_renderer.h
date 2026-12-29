@@ -4,6 +4,7 @@
 
 #include <array>
 #include <atomic>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -58,6 +59,14 @@ inline Resolution Resolve(Choice choice, bool vulkan_usable, std::string_view vu
         return {Backend::OpenGL, std::string{vulkan_problem}};
     }
     return {Backend::Vulkan, {}};
+}
+
+// Only Auto asks whether Vulkan can run, and not when `skip_reason` (the launcher's check of it) says it cannot.
+inline Resolution ResolveAtStart(Choice choice, const char* skip_reason,
+                                 const std::function<bool(std::string& problem)>& vulkan_usable) {
+    std::string problem = skip_reason ? skip_reason : "";
+    const bool usable = choice != Auto || (problem.empty() && vulkan_usable(problem));
+    return Resolve(choice, usable, problem);
 }
 
 inline std::atomic<Backend> active_backend{Backend::Vulkan};

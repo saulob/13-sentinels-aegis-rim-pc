@@ -7,6 +7,7 @@
 #   tools/package-linux.sh --out-dir DIR  write the AppImage, .sha256 and symbols to DIR instead of dist/
 #   tools/package-linux.sh --verify DIR   check an existing AppDir
 #   tools/package-linux.sh --self-test    run the release checks on fixtures that must pass and fixtures that must fail
+#   tools/package-linux.sh --check-loader program...   refuse a program that maps the Vulkan loader at start
 #
 # Needs patchelf, binutils, curl, git and dpkg (licence texts come from the packages of the bundled libraries). Build
 # on Ubuntu 20.04 (UbuntuBuild; elsewhere packaging/linux/ci-deps.sh): the glibc of the build host is the oldest one the
@@ -18,13 +19,14 @@ root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 # shellcheck source=_linux_env.sh
 . "$root/tools/_linux_env.sh"
 require_ub_run
-skip_build=0 verify_dir= out_dir= self_test=0
+skip_build=0 verify_dir= out_dir= self_test=0 loader_check=()
 while (($#)); do
     case $1 in
         --skip-build) skip_build=1 ;;
         --out-dir) out_dir=${2:?--out-dir needs a folder}; shift ;;
         --verify) verify_dir=$(cd -- "${2:?--verify needs a folder}" && pwd) || exit 2; shift ;;
         --self-test) self_test=1 ;;
+        --check-loader) shift; (($#)) || { echo '--check-loader needs a program' >&2; exit 2; }; loader_check=("$@"); break ;;
         -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
@@ -95,6 +97,8 @@ check_elf_text() { # label relative-path version-info-text dynamic-text bundled-
         [[ -n ${kind:-} ]] || continue
         case $kind in
             NEEDED)
+                [[ $value != libvulkan.so* ]] ||
+                    problem "$label $rel needs $value at load time: it must start without the Vulkan loader"
                 if ! grep -qxF -- "$value" <<<"$bundled" && ! [[ $value =~ $host_libs ]]; then
                     problem "$label $rel needs $value, which is neither bundled nor a permitted host library"
                 fi ;;
@@ -108,6 +112,25 @@ check_elf_text() { # label relative-path version-info-text dynamic-text bundled-
         esac
     done < <(dynamic_entries_in <<<"$dynamic")
     [[ $rel != usr/bin/$binary || $saw_rpath == 1 ]] || problem "$label $rel has no RPATH: it would not find its libraries"
+}
+
+# What the dynamic loader would map at start, from `ldd` text: the loader must not be among it, however far down.
+check_load_text() { # label ldd-text
+    local line
+    while read -r line; do
+        [[ $line != libvulkan.so* ]] || problem "$1 loads ${line%% *} at start: it must start without the Vulkan loader"
+    done <<<"$2"
+}
+
+# `--check-loader program...`: each program as built, with what it needs directly and through other libraries.
+check_loader() {
+    local file problems=0
+    problem() { echo "  $*" >&2; problems=$((problems + 1)); }
+    for file in "$@"; do
+        is_elf "$file" || { problem "not a program: $file"; continue; }
+        check_load_text "$(basename -- "$file")" "$(ldd "$file" 2>&1)"
+    done
+    ((problems == 0))
 }
 
 expected_entry() { # relative path
@@ -178,6 +201,7 @@ check_appdir() { # dir [the AppImage file, whose runtime is an ELF too]
         local missing
         missing=$(env -u LD_LIBRARY_PATH ldd "$dir/usr/bin/$binary" 2>&1 | grep 'not found' || true)
         [[ -z $missing ]] || problem "unresolved libraries: $missing"
+        check_load_text "usr/bin/$binary" "$(env -u LD_LIBRARY_PATH ldd "$dir/usr/bin/$binary" 2>&1)"
     fi
     if (($# >= 2)); then
         check_elf_text 'the AppImage runtime:' "$(basename -- "$2")" "$(readelf --version-info -W -- "$2" 2>/dev/null)" \
@@ -288,7 +312,6 @@ run_self_test() {
   0x0020:   Name: GLIBC_2.2.5  Flags: none  Version: 2'
     local needs_234=${needs_230//GLIBC_2.30/GLIBC_2.34}
     local good_dynamic=' 0x0000000000000001 (NEEDED)             Shared library: [libSDL3.so.0]
- 0x0000000000000001 (NEEDED)             Shared library: [libvulkan.so.1]
  0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
  0x000000000000000f (RPATH)              Library rpath: [$ORIGIN/../lib]'
     local bundled=$'libSDL3.so.0\nlibavcodec.so.62'
@@ -299,8 +322,14 @@ run_self_test() {
         check_elf_text 'fixture:' "${3:-usr/bin/$binary}" "$1" "$2" "$bundled"
         ((problems == 0))
     }
+    load_case() { local problems=0; problem() { echo "  $*" >&2; problems=$((problems + 1)); }; check_load_text fixture: "$1"; ((problems == 0)); }
+    expect pass 'a start that maps no Vulkan loader' load_case $'\tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x0)'
+    expect fail 'a start that maps the Vulkan loader through a library' load_case \
+        $'\tlibavutil.so.60 => /tmp/a/libavutil.so.60 (0x0)\n\tlibvulkan.so.1 => /lib/x86_64-linux-gnu/libvulkan.so.1 (0x0)'
     expect pass 'glibc 2.30, bundled and host libraries, $ORIGIN RPATH' elf_case "$needs_230" "$good_dynamic"
     expect fail 'an ELF that needs glibc 2.34' elf_case "$needs_234" "$good_dynamic"
+    expect fail 'a program that needs the Vulkan loader to start' elf_case "$needs_230" "$good_dynamic
+ 0x0000000000000001 (NEEDED)             Shared library: [libvulkan.so.1]"
     expect fail 'an absolute RPATH' elf_case "$needs_230" "${good_dynamic//\$ORIGIN\/..\/lib//root/.cache/x/build/deps/linux/ffmpeg/lib}"
     expect fail 'a RUNPATH instead of the RPATH' elf_case "$needs_230" "${good_dynamic//(RPATH)              Library rpath/(RUNPATH)            Library runpath}"
     expect fail 'no RPATH on the executable' elf_case "$needs_230" "$(grep -v RPATH <<<"$good_dynamic")"
@@ -317,6 +346,10 @@ run_self_test() {
 if ((self_test)); then
     run_self_test
     exit 0
+fi
+if ((${#loader_check[@]})); then
+    check_loader "${loader_check[@]}"
+    exit
 fi
 if [[ -n $verify_dir ]]; then
     check_appdir "$verify_dir"

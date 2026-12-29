@@ -3,12 +3,15 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include <imgui.h>
 
+#include "instance_marker.h"
 #include "placement.h"
 
 struct SDL_Renderer;
@@ -25,6 +28,9 @@ struct HostOptions {
     int min_height = 560;
     std::optional<WindowPlacement> restore;  // used when it lies on a display
     bool hidden = false;                     // page screenshots without showing the window
+    std::filesystem::path renderer_marker_folder; // empty: a start cut while making the renderer is not remembered
+    // Makes each renderer that is tried; none asks SDL.
+    std::function<SDL_Renderer*(SDL_Window*, const char* name)> create_renderer;
 };
 
 class LauncherHost {
@@ -61,6 +67,7 @@ public:
 
 private:
     std::optional<WindowPlacement> restored_;
+    std::optional<InstanceMarkers> renderer_marker_; // cleared once the first frame is shown
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
     ImGuiContext* imgui_ = nullptr;

@@ -13,12 +13,14 @@ namespace tsr {
 namespace {
 
 constexpr char kTitle[] = "The game could not start";
+constexpr char kHeadline[] = "13 Sentinels: Aegis Rim PC Port cannot run on this system.";
 
 } // namespace
 
-void ProblemDialog::Show(std::string cause, std::string advice) {
+void ProblemDialog::Show(std::string cause, std::string advice, std::string headline) {
     cause_ = std::move(cause);
     advice_ = std::move(advice);
+    headline_ = headline.empty() ? kHeadline : std::move(headline);
     open_ = true;
     opened_ = false;
 }
@@ -50,7 +52,7 @@ void ProblemDialog::Draw(const trg::Fonts& fonts, const trg::Theme& theme) {
                                         ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
     if (ImGui::BeginPopupModal(title.c_str(), nullptr, kFlags)) {
         ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextUnformatted(Tr("13 Sentinels: Aegis Rim PC Port cannot run on this system."));
+        ImGui::TextUnformatted(Tr(headline_.c_str()));
         ImGui::Spacing();
         ImGui::TextUnformatted(Tr(cause_.c_str()));
         ImGui::Spacing();

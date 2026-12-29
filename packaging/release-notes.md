@@ -64,8 +64,8 @@ What differs is what only one operating system has:
 
 - Only USA has been played extensively; the other regions have passed focused checks only.
 - The Linux AppImage is built and headless-tested, not yet gameplay-tested.
-- The game has been played with Vulkan only; OpenGL and Direct3D 11 are not yet gameplay-tested.
-- True Ultrawide and True Aspect Ratio are checked against the code of every supported build, not yet played on such a display. Menus, videos and illustrations stay 16:9.
+- Gameplay testing has used Vulkan. OpenGL and Direct3D 11 are not validated in gameplay: a player reported 1 to 5 frames a second with Direct3D 11 in 0.1.0; the shader cause has been fixed and its effect in the game is not yet measured.
+- True Ultrawide and True Aspect Ratio are checked against the code of every supported build, not yet played on such a display. The title screen fills the width with sides made from its own art. Videos and illustrations stay 16:9.
 - The German manual page Manual10 keeps one PlayStation L2 button.
 
 ## Reporting problems

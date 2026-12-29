@@ -181,12 +181,6 @@ static int cpu_usable(char *cause, size_t cause_size, char *advice, size_t advic
     snprintf(advice,advice_size,"The game needs an Intel Core 2nd generation (Sandy Bridge), AMD FX or newer processor.");
     return 0;
 }
-#ifndef _WIN32
-static const char *renderer_settings_file;
-static int system_usable(char *cause, size_t cause_size, char *advice, size_t advice_size) {
-    return cpu_usable(cause,cause_size,advice,advice_size) && tsr_check_renderer(renderer_settings_file,cause,cause_size,advice,advice_size);
-}
-#endif
 #ifdef _WIN32
 static int annotate_address(char *out, size_t size, uintptr_t address) {
     if (image && address-(uintptr_t)image<0x20000000) { snprintf(out,size,"guest offset 0x%" PRIxPTR,address-(uintptr_t)image); return 1; }
@@ -559,6 +553,7 @@ static int start_wide_view(const TsrViewChoice *choice,const TsrGameBuild *build
     if (gpu_enabled) {
         tsrgpu_set_picture_size((uint32_t)picture.target.width,(uint32_t)picture.target.height);
         wide_view_set_memory_map(runtime_memory_is_mapped);
+        wide_view_set_card_memory(runtime_memory_port_map,runtime_memory_port_reads);
         wide_view_set_cover_handler(tsrgpu_cover_outside);
         tsrgpu_cover_outside(16.0f/9.0f);
     }
@@ -568,6 +563,9 @@ static int start_wide_view(const TsrViewChoice *choice,const TsrGameBuild *build
 
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
+    /* First: the launcher's Vulkan detection runs this program again, and that process does nothing else. */
+    const int probe=tsr_gpu_probe_child(argc,argv);
+    if (probe>=0) tsr_end_probe_process(probe);
     /* tools\build.ps1: the launcher's boot image builder on a prepared game folder, without starting anything. */
     if (argc == 4 && !strcmp(argv[1], "--prepare-image")) {
         char error[1024];
@@ -652,15 +650,11 @@ int main(int argc, char **argv) {
 #endif
     } else log_cpu();
     if (!cpu_only && !check_imports && !game_child) {
-        TsrGraphicsCheck check_graphics=cpu_usable;
         int game_process=0;
 #ifdef _WIN32
         game_process=1;
-#else
-        renderer_settings_file=settings_file;
-        check_graphics=system_usable;
 #endif
-        TsrLauncherConfig launcher={app0,paths.image_dir,user_dir,settings_file,log_folder,skip_launcher,force_launcher,check_graphics,
+        TsrLauncherConfig launcher={app0,paths.image_dir,user_dir,settings_file,log_folder,skip_launcher,force_launcher,cpu_usable,
                                     game_process,log_started ? log_path : NULL};
         tsr_startup_phase("launcher handoff");
         TsrLauncherResult launched=tsr_launcher_run(&launcher);
