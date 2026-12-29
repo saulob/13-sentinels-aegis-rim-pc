@@ -117,9 +117,8 @@ void Close() {
     TsrOptionsUi::Reset();
 }
 
-// F1 and the L3 + R3 chord open and close the menu; it stays away from the game's own dialogs.
-void Toggle(bool repeat, bool busy) {
-    switch (tsr::menu::TogglePress(repeat, open, busy)) {
+void Apply(tsr::menu::ToggleAction action) {
+    switch (action) {
     case tsr::menu::ToggleAction::Open: {
         open = true;
         closing = {};
@@ -132,7 +131,24 @@ void Toggle(bool repeat, bool busy) {
         break;
     }
     case tsr::menu::ToggleAction::Close: closing.Request(); break;
+    case tsr::menu::ToggleAction::Turn: TsrOptionsUi::ShowCheats(); break;
     case tsr::menu::ToggleAction::None: break;
+    }
+}
+
+// F1 and the L3 + R3 chord open and close the menu; it stays away from the game's own dialogs.
+void Toggle(bool repeat, bool busy) {
+    Apply(tsr::menu::TogglePress(repeat, open, busy));
+}
+
+void ToggleCheats(bool repeat, bool busy) {
+    if (closing.requested()) {
+        return;
+    }
+    const tsr::menu::ToggleAction action = tsr::menu::PagePress(repeat, open, TsrOptionsUi::CheatsShown(), busy);
+    Apply(action);
+    if (action == tsr::menu::ToggleAction::Open) {
+        TsrOptionsUi::ShowCheats();
     }
 }
 
@@ -164,6 +180,12 @@ bool HandleEvent(const SDL_Event& event, bool busy) {
         if (event.key.scancode == TsrOptions::kKey) {
             if (down) {
                 Toggle(event.key.repeat, busy);
+            }
+            return true;
+        }
+        if (const int cheats_key = TsrSettings::Get().cheats_key; cheats_key != 0 && event.key.scancode == cheats_key) {
+            if (down) {
+                ToggleCheats(event.key.repeat, busy);
             }
             return true;
         }

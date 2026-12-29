@@ -52,32 +52,70 @@ inline Area Original(const Area& shown, float shape) {
     return area;
 }
 
+/// The size of the frame the Vulkan presenter draws a picture of this shape into, for a window.
+inline Area Frame(float shape, int window_width, int window_height) {
+    int width = window_width, height = window_height;
+    if (float(window_width) / float(window_height) > shape) {
+        width = Snap(int(window_height * shape), window_width, shape);
+    } else {
+        height = Snap(int(window_width / shape), window_height, shape);
+    }
+    return {0, 0, width, height};
+}
+
+/// Where the Vulkan presenter blits that frame. One made for this window keeps its size: its rounded shape would make
+/// it a line smaller.
+inline Area Blit(int frame_width, int frame_height, int window_width, int window_height) {
+    if ((frame_width == window_width && frame_height <= window_height) ||
+        (frame_height == window_height && frame_width <= window_width)) {
+        return {(window_width - frame_width) / 2, (window_height - frame_height) / 2, frame_width, frame_height};
+    }
+    const float shape = float(frame_width) / float(frame_height);
+    int width = window_width, height = window_height;
+    if (shape > float(window_width) / float(window_height)) {
+        height = int(float(window_width) / shape);
+    } else {
+        width = int(float(window_height) * shape);
+    }
+    return {(window_width - width) / 2, (window_height - height) / 2, width, height};
+}
+
 struct Outside {
     Area areas[2];
     bool any = false;
 };
 
-/// What an area that shows a picture of this shape has beside or above and below the original one, with the pixels that
-/// both share.
-inline Outside OutsideOriginal(const Area& shown, float shape) {
+/// What an area that shows a picture of this shape has beside or above and below its middle part of the `kept` shape, with
+/// the pixels that both share.
+inline Outside OutsideOriginal(const Area& shown, float shape, float kept = kOriginalShape) {
     const auto margin = [](int size, float original_share) {
         return int(std::ceil(float(size) * (1.0f - original_share) / 2.0f - 0.05f));
     };
     Outside outside;
-    if (IsOriginal(shape)) {
+    if (IsOriginal(shape) || (shape > kOriginalShape ? kept >= shape : kept <= shape)) {
         return outside;
     }
     if (shape > kOriginalShape) {
-        const int side = margin(shown.width, kOriginalShape / shape);
+        const int side = margin(shown.width, kept / shape);
         outside.areas[0] = {shown.x, shown.y, side, shown.height};
         outside.areas[1] = {shown.x + shown.width - side, shown.y, side, shown.height};
     } else {
-        const int side = margin(shown.height, shape / kOriginalShape);
+        const int side = margin(shown.height, shape / kept);
         outside.areas[0] = {shown.x, shown.y, shown.width, side};
         outside.areas[1] = {shown.x, shown.y + shown.height - side, shown.width, side};
     }
     outside.any = true;
     return outside;
+}
+
+/// What the overlay covers in a window while only the `kept` middle of the picture has something to show; 0 keeps all of it.
+inline Outside Cover(int picture_width, int picture_height, int window_width, int window_height, bool stretched, float kept) {
+    if (kept <= 0.0f || picture_width <= 0 || picture_height <= 0) {
+        return {};
+    }
+    const Area shown = stretched ? Area{0, 0, window_width, window_height}
+                                 : Fit(picture_width, picture_height, window_width, window_height);
+    return OutsideOriginal(shown, float(picture_width) / float(picture_height), kept);
 }
 
 } // namespace TsrPicture

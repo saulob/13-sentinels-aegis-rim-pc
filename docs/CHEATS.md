@@ -42,6 +42,11 @@ place only.
 
 ## In the game
 
+**F10** (`hotkey_cheats_menu` in `tsr.ini`, Controls page of the launcher) opens the Options menu on its Cheats page. Pressed
+again there it closes the menu; from another page it goes to the Cheats page. Holding it counts once, the game never gets the
+key, and it turns nothing on. When a settings file already gives F10 to something else, that keeps it and the Cheats key is off
+until it is set.
+
 The Options menu (F1, or L3 + R3) has a **Cheats** page between Gameplay and Controls. It is the existing menu, with its input
 rules: the game gets no input while it is open, nor the button that closed it until it is released. Confirm and cancel follow
 Japanese Menu Buttons, and buttons are named for both controllers ("Cross (A)", "Circle (B)").

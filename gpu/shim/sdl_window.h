@@ -9,6 +9,7 @@
 #include "tsr_cursor.h"
 #include "tsr_dialog_input.h"
 #include "tsr_renderer.h"
+#include "tsr_startup_window.h"
 
 struct SDL_Window;
 union SDL_Event;
@@ -69,11 +70,14 @@ private:
     };
     void ApplyDisplayMode(int mode);
     void ToggleBorderless();
+    tsr::WindowSight Sight() const;
+    void ApplyStartupStep(const char* moment, tsr::WindowStep step);
     void UpdateFpsTitle();
     void UpdateCursor();
     bool TrackControllerEvent(const SDL_Event& event);
     std::unordered_map<u32, PadActivity> pad_activity; ///< window thread
     TsrCursor::State cursor; ///< window thread
+    tsr::StartupWindow startup; ///< window thread
     void RefreshTitle();
     std::chrono::steady_clock::time_point fps_started{};
     u64 fps_frames = 0;

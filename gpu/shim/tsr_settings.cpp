@@ -98,7 +98,7 @@ void Set(Values& v, const std::string& key, const std::string& value) {
     } else if (key == "frame_rate") {
         v.frame_rate = TsrFramePacing::ParseFrameRate(value);
     } else if (const int scancode = tsr_key_from_name(value.c_str()); scancode != 0) {
-        std::atomic<int>* const hotkeys[] = {&v.window_mode_key};
+        std::atomic<int>* const hotkeys[] = {&v.window_mode_key, &v.cheats_key};
         for (int i = 0; i < TSR_KEY_COUNT - TSR_KEY_FIRST_HOTKEY; ++i) {
             if (key == tsr_key_actions[TSR_KEY_FIRST_HOTKEY + i].ini_key) {
                 *hotkeys[i] = scancode;
@@ -225,6 +225,11 @@ bool Read(const std::string& path, Values& values) {
         if (ParseLine(line, key, value)) {
             Set(values, key, value);
         }
+    }
+    TsrKeyMap keys;
+    tsr_keys_load(path.c_str(), &keys);
+    if (tsr_key_taken_by(&keys, TSR_KEY_HOTKEY_CHEATS)) {
+        values.cheats_key = 0;
     }
     return true;
 }

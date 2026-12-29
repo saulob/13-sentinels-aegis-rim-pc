@@ -1,14 +1,15 @@
 /* Exit Game: the embedded label data, the texture and layout patches on synthetic data (original, already patched,
  * other data, damaged data, an atlas with two layouts), the hooks' behaviour (third row only while the art is in place,
- * confirm on that row only, one request), and the sites in the real boot images of USA 1.00 to 1.02, Japanese 1.00,
- * 1.03 and 1.04 and Asian 1.00 (build\image, game\work or TSR_TEST_IMAGES, only read). The patches on the real title
- * files are checked by tests/exit_game_layout_tests.py. */
+ * confirm on that row only, one request), and the sites in the real boot images of every build in the launcher's catalog
+ * (build\image, game\work or TSR_TEST_IMAGES, only read), each with its own image. The patches on the real title files
+ * are checked by tests/exit_game_layout_tests.py. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "boot_image.h"
 #include "exit_game.h"
+#include "exit_game_catalog.h"
 #include "test_pages.h"
 
 static int checks, failures;
@@ -455,65 +456,199 @@ static void check_install(const BootImage *image, const char *build, const ExitG
     exit_game_reset();
 }
 
+/* What each build's image has, written down apart from the port's tables and the catalog. */
+static const struct Expected {
+    const char *build, *code, *work;
+    uint32_t decide, cancel, action_at;
+} kExpected[] = {
+    {"CUSA19610-1.00", "CUSA19610-1.00", "image-1.00", 0x36e490, 0x36e4c0, 0x22},
+    {"CUSA19610-1.01", "CUSA19610-1.01", "image-1.01", 0x36ee20, 0x36ee50, 0x22},
+    {"CUSA19610-1.02", "CUSA19610-1.02", "image-1.02", 0x3293d0, 0x329400, 0x23},
+    {"CUSA19620-1.00", "CUSA19610-1.00", "image-eu-1.00", 0x36e490, 0x36e4c0, 0x22},
+    {"CUSA19620-1.01", "CUSA19610-1.01", "image-eu-1.01", 0x36ee20, 0x36ee50, 0x22},
+    {"CUSA10602-1.00", "CUSA10602-1.00", "image-jp-1.00", 0x308d50, 0x308d80, 0x1f},
+    {"CUSA10602-1.03", "CUSA10602-1.03", "image-jp-1.03", 0x36e510, 0x36e540, 0x22},
+    {"CUSA10602-1.04", "CUSA10602-1.04", "image-jp-1.04", 0x328d70, 0x328da0, 0x23},
+    {"CUSA18093-1.00", "CUSA18093-1.00", "image-asia-1.00", 0x3798a0, 0x3798d0, 0x1f},
+};
+enum { EXPECTED = sizeof(kExpected) / sizeof(*kExpected) };
+
+static const struct Expected *expected_of(const char *build) {
+    for (int i = 0; i < EXPECTED; ++i)
+        if (!strcmp(kExpected[i].build, build)) return &kExpected[i];
+    return NULL;
+}
+
+/* Expected builds the catalog lacks, and catalog builds nothing is expected of. */
+static int uncovered(const CatalogBuild *builds, int count) {
+    int missing = 0, found = 0;
+    for (int i = 0; i < count; ++i) {
+        const int known = expected_of(builds[i].key) != NULL;
+        found += known;
+        missing += !known;
+    }
+    return missing + EXPECTED - found;
+}
+
+static int languages_covered(const ExitGameAsset *asset, const CatalogBuild *build) {
+    for (int i = 0; i < build->language_count; ++i) {
+        uint32_t at = 0;
+        while (at < asset->count && strcmp(asset->languages[at].key, build->languages[i])) ++at;
+        if (at == asset->count) return 0;
+    }
+    return build->language_count > 0;
+}
+
+/* image.json beside the boot image: which title and which eboot.bin it was made from. */
+static int manifest_of(const char *build, char *text, size_t size) {
+    char path[512];
+    const char *root = getenv("TSR_TEST_IMAGES");
+    if (boot_image_required()) snprintf(path, sizeof(path), "%s/%s/image.json", root, build);
+    else snprintf(path, sizeof(path), "%s/build/image/%s/image.json", TSR_SOURCE_DIR, build);
+    FILE *file = fopen(path, "rb");
+    if (!file) return 0;
+    const size_t length = fread(text, 1, size - 1, file);
+    fclose(file);
+    text[length] = 0;
+    return length > 0;
+}
+
+static int manifest_value(const char *text, const char *name, const char *value) {
+    char wanted[160];
+    snprintf(wanted, sizeof(wanted), "\"%s\": \"%s\"", name, value);
+    return strstr(text, wanted) != NULL;
+}
+
+static int made_from(const char *text, const CatalogBuild *build) {
+    int eboot = 0;
+    for (int i = 0; i < CATALOG_EBOOTS && build->eboots[i]; ++i) eboot |= manifest_value(text, "eboot_sha256", build->eboots[i]);
+    return eboot && manifest_value(text, "title_id", build->title_id) && manifest_value(text, "app_ver", build->app_ver);
+}
+
+/* A refused image stays as it was, and after putting the game's bytes back the same hooks go in again. */
+static void check_rollback(const BootImage *image, const char *code, const ExitGameSites *sites) {
+    const size_t stub_size = exit_game_stub_bytes(), span = (image->size + 0xffff) & ~(size_t)0xffff;
+    uint8_t *memory = test_pages(span + stub_size, 0);
+    uint8_t *first = (uint8_t *)malloc(image->size);
+    if (!memory || !first) {
+        CHECK(!"no memory for the rollback check");
+        return;
+    }
+    memcpy(memory, image->bytes, image->size);
+    memory[sites->confirm_dispatch + 2] ^= 0x08;
+    memcpy(first, memory, image->size);
+    CHECK(!exit_game_install(memory, image->size, image->entry, code, memory + span, stub_size));
+    CHECK(!memcmp(memory, first, image->size));
+    memcpy(memory, image->bytes, image->size);
+    CHECK(exit_game_install(memory, image->size, image->entry, code, memory + span, stub_size));
+    memcpy(first, memory, image->size);
+    memcpy(memory, image->bytes, image->size);
+    memory[sites->confirm_dispatch] = first[sites->confirm_dispatch];
+    CHECK(memcmp(memory, image->bytes, image->size)); /* a place left behind shows */
+    memcpy(memory, image->bytes, image->size);
+    exit_game_reset();
+    CHECK(exit_game_install(memory, image->size, image->entry, code, memory + span, stub_size));
+    CHECK(!memcmp(memory, first, image->size));
+    exit_game_reset();
+    free(first);
+    test_pages_free(memory, span + stub_size);
+}
+
+static void test_catalog(const CatalogBuild *builds, int count) {
+    CHECK(count == EXPECTED && !uncovered(builds, count));
+    size_t size = 0;
+    const uint8_t *data = exit_game_embedded_asset(&size);
+    ExitGameAsset asset;
+    CHECK(exit_game_asset_parse(data, size, &asset));
+    for (int i = 0; i < count; ++i) {
+        const struct Expected *expected = expected_of(builds[i].key);
+        CHECK(expected && !strcmp(expected->code, builds[i].code));
+        CHECK(languages_covered(&asset, &builds[i]));
+    }
+    /* Counterproofs: a European build gone, and a language the label art does not have. */
+    CatalogBuild fewer[CATALOG_BUILDS];
+    int left = 0;
+    for (int i = 0; i < count; ++i)
+        if (strcmp(builds[i].key, "CUSA19620-1.00")) fewer[left++] = builds[i];
+    CHECK(left == count - 1 && uncovered(fewer, left) == 1);
+    CatalogBuild other = builds[0];
+    other.languages[0] = "korean";
+    CHECK(!languages_covered(&asset, &other));
+}
+
 static void test_real_sites(void) {
-    static const struct {
-        const char *folder, *work, *build;
-        uint32_t decide, cancel, action_at;
-    } kBuilds[] = {
-        {"CUSA19610-1.00", "image-1.00", "CUSA19610-1.00", 0x36e490, 0x36e4c0, 0x22},
-        {"CUSA19610-1.01", "image-1.01", "CUSA19610-1.01", 0x36ee20, 0x36ee50, 0x22},
-        {"CUSA19610-1.02", "image-1.02", "CUSA19610-1.02", 0x3293d0, 0x329400, 0x23},
-        {"CUSA10602-1.00", "image-jp-1.00", "CUSA10602-1.00", 0x308d50, 0x308d80, 0x1f},
-        {"CUSA10602-1.03", "image-jp-1.03", "CUSA10602-1.03", 0x36e510, 0x36e540, 0x22},
-        {"CUSA10602-1.04", "image-jp-1.04", "CUSA10602-1.04", 0x328d70, 0x328da0, 0x23},
-        {"CUSA18093-1.00", "image-asia-1.00", "CUSA18093-1.00", 0x3798a0, 0x3798d0, 0x1f},
-    };
-    enum { BUILDS = sizeof(kBuilds) / sizeof(*kBuilds) };
+    CatalogBuild builds[CATALOG_BUILDS];
+    const int count = catalog_builds(builds, CATALOG_BUILDS);
+    CHECK(count <= CATALOG_BUILDS);
+    if (count > CATALOG_BUILDS) return;
+    test_catalog(builds, count);
     int verified = 0;
-    char done[160] = "";
-    for (int i = 0; i < BUILDS; ++i) {
+    char done[256] = "";
+    for (int i = 0; i < count; ++i) {
+        const CatalogBuild *build = &builds[i];
+        const struct Expected *expected = expected_of(build->key);
+        if (!expected) continue;
         BootImage image = {0};
-        if (!boot_image_load_build(kBuilds[i].folder, kBuilds[i].work, &image)) {
+        if (!boot_image_load_build(build->key, expected->work, &image)) {
             CHECK(!boot_image_required());
-            printf("skipped: no %s boot image (build\\image, game\\work or TSR_TEST_IMAGES)\n", kBuilds[i].build);
+            printf("skipped: %s: no boot image (build\\image, game\\work or TSR_TEST_IMAGES)\n", build->key);
             continue;
         }
+        const int failed = failures;
+        char manifest[4096];
+        const int told = manifest_of(build->key, manifest, sizeof(manifest));
+        if (!told) printf("%s: no image.json, so the image cannot be told to be this build's\n", build->key);
+        CHECK(told && made_from(manifest, build));
+        for (int other = 0; told && other < count; ++other) {
+            /* Counterproofs: another title's image, and another eboot.bin, are not taken for this build's. */
+            if (strcmp(builds[other].title_id, build->title_id)) CHECK(!made_from(manifest, &builds[other]));
+        }
+        CatalogBuild changed = *build;
+        changed.eboots[0] = "0000000000000000000000000000000000000000000000000000000000000000";
+        changed.eboots[1] = NULL;
+        CHECK(!told || !made_from(manifest, &changed));
+
         ExitGameSites sites;
         const char *reason = NULL;
-        const ExitGameLocate found = exit_game_locate(image.bytes, image.size, kBuilds[i].build, &sites, &reason);
+        const ExitGameLocate found = exit_game_locate(image.bytes, image.size, build->code, &sites, &reason);
         CHECK(found == EXIT_GAME_FOUND);
         if (found != EXIT_GAME_FOUND) {
-            printf("%s: %s differs\n", kBuilds[i].build, reason ? reason : "?");
+            printf("%s: %s differs\n", build->key, reason ? reason : "?");
             free(image.bytes);
             continue;
         }
-        CHECK(exit_game_locate(image.bytes, image.size, kBuilds[(i + 1) % BUILDS].build, NULL, &reason) == EXIT_GAME_SITE_MISMATCH && reason);
+        for (int other = 0; other < count; ++other)
+            if (strcmp(builds[other].code, build->code))
+                CHECK(exit_game_locate(image.bytes, image.size, builds[other].code, NULL, &reason) == EXIT_GAME_SITE_MISMATCH && reason);
         CHECK(exit_game_locate(image.bytes, image.size, "CUSA99999-1.00", NULL, NULL) == EXIT_GAME_UNKNOWN_BUILD);
         CHECK(exit_game_locate(image.bytes, image.size, NULL, NULL, NULL) == EXIT_GAME_UNKNOWN_BUILD);
-        check_menu_queries(&image, &sites, kBuilds[i].decide, kBuilds[i].cancel, kBuilds[i].action_at);
-        check_row_contract(&image, &sites, kBuilds[i].decide);
+        check_menu_queries(&image, &sites, expected->decide, expected->cancel, expected->action_at);
+        check_row_contract(&image, &sites, expected->decide);
 
         const uint8_t saved = image.bytes[sites.confirm_dispatch + 2];
         image.bytes[sites.confirm_dispatch + 2] ^= 0x08;
-        CHECK(exit_game_locate(image.bytes, image.size, kBuilds[i].build, NULL, &reason) == EXIT_GAME_SITE_MISMATCH &&
+        CHECK(exit_game_locate(image.bytes, image.size, build->code, NULL, &reason) == EXIT_GAME_SITE_MISMATCH &&
               reason && !strcmp(reason, "confirm dispatch"));
         image.bytes[sites.confirm_dispatch + 2] = saved;
         const uint8_t call = image.bytes[sites.flag_reads[4]];
         image.bytes[sites.flag_reads[4]] = 0x90;
-        CHECK(exit_game_locate(image.bytes, image.size, kBuilds[i].build, NULL, &reason) == EXIT_GAME_SITE_MISMATCH &&
+        CHECK(exit_game_locate(image.bytes, image.size, build->code, NULL, &reason) == EXIT_GAME_SITE_MISMATCH &&
               reason && !strcmp(reason, "flag read"));
         image.bytes[sites.flag_reads[4]] = call;
         image.bytes[sites.texture_copy + 4] ^= 1;
-        CHECK(exit_game_locate(image.bytes, image.size, kBuilds[i].build, NULL, &reason) == EXIT_GAME_SITE_MISMATCH &&
+        CHECK(exit_game_locate(image.bytes, image.size, build->code, NULL, &reason) == EXIT_GAME_SITE_MISMATCH &&
               reason && !strcmp(reason, "texture copy"));
         image.bytes[sites.texture_copy + 4] ^= 1;
 
-        check_install(&image, kBuilds[i].build, &sites);
+        check_install(&image, build->code, &sites);
+        check_rollback(&image, build->code, &sites);
         free(image.bytes);
+        if (failures != failed) continue;
         ++verified;
-        snprintf(done + strlen(done), sizeof(done) - strlen(done), "%s%s", *done ? ", " : "", kBuilds[i].build);
+        snprintf(done + strlen(done), sizeof(done) - strlen(done), "%s%s", *done ? ", " : "", build->key);
     }
-    if (verified) printf("real boot images: Exit Game sites verified and installed on %d of %d builds (%s)\n", verified, BUILDS, done);
+    CHECK(!boot_image_required() || verified == count);
+    if (verified) printf("real boot images: Exit Game sites verified and installed on %d of %d builds (%s)\n", verified, count, done);
 }
 
 int main(void) {

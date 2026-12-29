@@ -62,6 +62,8 @@ std::string MonitorLabel(int monitor, const std::vector<Display>& displays);
 std::string KeyDisplayName(int scancode);
 // The saved key of an action; the default when the setting is missing or names no usable key.
 int SavedKey(const trg::SettingsStore& settings, TsrKeyAction action);
+// The label of what else is on that key, empty when nothing is.
+std::string KeyTakenBy(const trg::SettingsStore& settings, TsrKeyAction action);
 void SetKey(trg::SettingsStore& settings, TsrKeyAction action, int scancode);
 // Puts every keyboard control and port hotkey back to its default and nothing else.
 void ResetKeys(trg::SettingsStore& settings);

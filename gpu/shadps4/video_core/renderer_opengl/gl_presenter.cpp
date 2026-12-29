@@ -10,7 +10,6 @@
 #include "core/libraries/videoout/buffer.h"
 #include "tsr_graphics.h"
 #include "tsr_overlay.h"
-#include "tsr_picture.h"
 #include "tsr_renderer.h"
 #include "tsr_settings.h"
 #include "sdl_window.h"
@@ -22,6 +21,7 @@
 #include "video_core/renderer_opengl/gl_post_process.h"
 #include "video_core/renderer_opengl/gl_presenter.h"
 #include "video_core/renderer_opengl/gl_rasterizer.h"
+#include "video_core/renderer_opengl/gl_show_picture.h"
 
 extern "C" void runtime_log_flush(void);
 
@@ -138,11 +138,6 @@ bool DisplayStoresBlueFirst(PixelFormat format) {
 bool DisplayIsSrgb(PixelFormat format) {
     return format == PixelFormat::A8B8G8R8Srgb || format == PixelFormat::A8R8G8B8Srgb ||
            format == PixelFormat::A2R10G10B10Srgb;
-}
-
-SDL_Rect FitInside(u32 picture_width, u32 picture_height, int window_width, int window_height) {
-    const TsrPicture::Area area = TsrPicture::Fit(int(picture_width), int(picture_height), window_width, window_height);
-    return {area.x, area.y, area.width, area.height};
 }
 
 Capabilities QueryGlesCapabilities() {
@@ -392,22 +387,10 @@ void Presenter::Show(const Frame& frame, bool is_game_frame) {
     ApplySwapInterval();
     GlState& state = rasterizer->State();
     rasterizer->ResetState();
-    state.Viewport(0, 0, window_width, window_height);
-    gl::ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    gl::Clear(GL_COLOR_BUFFER_BIT);
-    if (!frame.blank && frame.width != 0) {
-        const bool stretch = TsrSettings::Get().presentation == TsrGraphics::Stretch;
-        const SDL_Rect area = stretch ? SDL_Rect{0, 0, window_width, window_height}
-                                      : FitInside(frame.width, frame.height, window_width,
-                                                  window_height);
-        state.Viewport(area.x, area.y, area.w, area.h);
-        state.BindVertexArray(vertex_array);
-        state.UseProgram(show_program);
-        state.BindTexture(0, GL_TEXTURE_2D, frame.texture);
-        state.BindSampler(0, linear_sampler);
-        gl::DrawArrays(GL_TRIANGLES, 0, 3);
-    }
-    state.Viewport(0, 0, window_width, window_height);
+    DrawPicture(state,
+                {.texture = frame.blank ? 0 : frame.texture, .width = int(frame.width), .height = int(frame.height),
+                 .vertex_array = vertex_array, .program = show_program, .sampler = linear_sampler},
+                window_width, window_height, TsrSettings::Get().presentation == TsrGraphics::Stretch);
     TsrOverlay::RenderOpenGL(u32(window_width), u32(window_height));
     // ImGui sets state behind the tracker's back.
     state.Invalidate();

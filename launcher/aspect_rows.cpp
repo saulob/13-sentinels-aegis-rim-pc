@@ -15,7 +15,7 @@ constexpr char kAspectHelp[] = "Sets the game's target rendering format and the 
 constexpr char kWindowSizeHelp[] =
     "The game window's size in pixels in Windowed mode. The picture keeps its shape: other window shapes get black bars.";
 constexpr char kTrueUltrawideHelp[] =
-    "Expands the horizontal view while preserving the original proportions. Available with 21:9 and 32:9.";
+    "More of the 3D world at the sides, nothing cut or enlarged. Title, pictures and videos stay 16:9. 21:9, 32:9.";
 constexpr char kTrueAspectRatioHelp[] =
     "Expands the vertical view while preserving the original proportions. Available with 16:10, 4:3 and 5:4.";
 

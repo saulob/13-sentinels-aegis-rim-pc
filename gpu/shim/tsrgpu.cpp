@@ -23,6 +23,7 @@
 #include "tsr_settings.h"
 #include "tsr_title.h"
 #include "tsr_toggles.h"
+#include "tsr_window_loop.h"
 #include "tsr_write_log.h"
 #include "tsrgpu.h"
 #include "common/elf_info.h"
@@ -244,19 +245,23 @@ extern "C" int tsrgpu_init(const TsrGpuConfig* config) {
             g_window_ready = true;
         }
         g_window_cv.notify_all();
-        while (window->PollEvents()) {
-            SDL_Delay(2);
-        }
-        tsr_startup_phase("runtime window closed");
-        LOG_INFO(Frontend, "Window closed by user");
-        std::puts("Runtime: window closed by user");
-        OpenGL::LogRenderTotals();
-        runtime_report();
-        runtime_log_mark_clean_exit();
-        runtime_log_finalize();
-        runtime_log_flush();
-        tsr_startup_phase("process exit");
-        std::_Exit(0);
+        TsrWindowLoop::Run(*window, {
+            .wait = [] { SDL_Delay(2); },
+            .closed = [] {
+                tsr_startup_phase("runtime window closed");
+                LOG_INFO(Frontend, "Window closed by user");
+                std::puts("Runtime: window closed by user");
+                OpenGL::LogRenderTotals();
+                runtime_report();
+            },
+            .finish_log = [] {
+                runtime_log_mark_clean_exit();
+                runtime_log_finalize();
+                runtime_log_flush();
+                tsr_startup_phase("process exit");
+            },
+            .exit = [](int code) { std::_Exit(code); },
+        });
     });
     g_window_thread.detach();
     {
@@ -380,8 +385,8 @@ extern "C" void tsrgpu_set_picture_size(uint32_t width, uint32_t height) {
     picture_size = u64(width) << 32 | height;
 }
 
-extern "C" void tsrgpu_cover_outside(int covered) {
-    TsrOverlay::SetOutsideCovered(covered != 0);
+extern "C" void tsrgpu_cover_outside(float kept) {
+    TsrOverlay::SetOutsideCovered(kept);
 }
 
 extern "C" int tsrgpu_read_back_surface(const TsrGpuSurface* surface) {

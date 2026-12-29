@@ -7,8 +7,8 @@
 #   tools/build.sh --test            also build and run the focused headless tests (no window, game, audio or network);
 #                                    TSR_TEST_IMAGES names the folder with the real boot images of the nine builds,
 #                                    TSR_TEST_MOD_PACKAGE the real Russian translation, TSR_TEST_GAMES the prepared games
-#   tools/build.sh [--test-timeout SECONDS] --only-tests TEST...
-#                                    build and run just these headless tests, without the program
+#   tools/build.sh [--test-timeout SECONDS] [--test-jobs N] --only-tests TEST...
+#                                    build and run just these headless tests, N at a time, without the program
 #   tools/build.sh --run [args...]   start that loader (further arguments go to it); ends with "Full log: <path>"
 #
 # Missing tools or libraries are listed; UbuntuBuild has them, and packaging/linux/ci-deps.sh prepares another Ubuntu
@@ -21,17 +21,20 @@ root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 . "$root/tools/_linux_env.sh"
 # shellcheck source=_run_log.sh
 . "$root/tools/_run_log.sh"
+# shellcheck source=_linux_tests.sh
+. "$root/tools/_linux_tests.sh"
 require_ub_run
 build_dir=$root/build/cmake/linux
 deps_dir=$root/build/deps/linux
 config=RelWithDebInfo
-clean=0 test=0 run=0 test_timeout=300
+clean=0 test=0 run=0 test_timeout=300 test_jobs=1
 loader_args=() only_tests=()
 while (($#)); do
     case $1 in
         --clean) clean=1 ;;
         --test) test=1 ;;
         --test-timeout) test_timeout=${2:-}; (($# < 2)) || shift ;;
+        --test-jobs) test_jobs=${2:-}; (($# < 2)) || shift ;;
         --only-tests) shift; only_tests=("$@"); (($#)) || { echo '--only-tests needs the name of a test' >&2; exit 2; }; break ;;
         --run) run=1; shift; loader_args=("$@"); break ;;
         -h|--help) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -94,12 +97,15 @@ linux_tests=(
     tsr-install-source-tests
     tsr-menu-buttons-ui-tests
     tsr-cheats-ui-tests
+    tsr-cheats-hotkey-tests
+    tsr-cheats-hotkey-counterproofs
     tsr-ultrawide-ui-tests
     tsr-mods-ui-tests
     tsr-bug-report-tests
     tsr-bug-report-feedback-tests
     tsr-bug-report-ui-tests
     tsr-window-tests
+    tsr-window-startup-tests
     tsr-sdl-compat-tests
     tsr-update-tests
     tsr-update-network-tests
@@ -108,6 +114,12 @@ linux_tests=(
     tsr-cheats-tests
     tsr-ultrawide-tests
     tsr-ultrawide-hooks-tests
+    tsr-ultrawide-scenes-tests
+    tsr-ultrawide-scenes-counterproofs
+    tsr-ultrawide-renderers-tests
+    tsr-skip-intro-scene-tests
+    tsr-exit-game-editions-tests
+    tsr-window-flow-tests
     tsr-exit-game-tests
     tsr-game-feature-tests
     tsr-ajm-tests
@@ -125,6 +137,7 @@ step() { printf '\n==> %s\n' "$*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 [[ $test_timeout =~ ^[1-9][0-9]*$ ]] || { echo '--test-timeout needs a number of seconds' >&2; exit 2; }
+[[ $test_jobs =~ ^[1-9][0-9]?$ ]] || { echo '--test-jobs needs a number from 1 to 99' >&2; exit 2; }
 for name in "${only_tests[@]}"; do
     [[ " ${linux_tests[*]} " == *" $name "* ]] || { echo "Unknown Linux test: $name" >&2; exit 2; }
 done
@@ -200,27 +213,19 @@ if ! grep -qs "CMAKE_BUILD_TYPE:STRING=$config" "$build_dir/CMakeCache.txt" || [
 fi
 if ((${#only_tests[@]})); then
     step "Building ${#only_tests[@]} test program(s)"
-    ninja -C "$build_dir" -k 0 "${only_tests[@]}" || true
-    failed=0
-    for name in "${only_tests[@]}"; do
-        step "Test $name"
-        began=$SECONDS code=0 why=
-        # tools\test.ps1 reads the TEST-RESULT lines. An older program never stands in for one that did not build.
-        if ! ninja -C "$build_dir" "$name" >/dev/null 2>&1; then
-            why='it did not build; no older program was run'
-        else
-            # One stream: wsl.exe cuts the lines of two into each other, and a cut TEST-RESULT is lost.
-            (cd "$build_dir/bin" && exec timeout -k 10 "$test_timeout" "./$name" 2>&1) || code=$?
-            case $code in
-                0) ;;
-                124 | 137) why="timed out after $test_timeout s" ;;
-                *) why="exit code $code" ;;
-            esac
-        fi
-        echo "TEST-RESULT $name $([[ -z $why ]] && echo PASS || echo FAIL) $((SECONDS - began)) $why"
-        [[ -z $why ]] || failed=$((failed + 1))
-    done
-    ((failed == 0)) || exit 1
+    echo "TIME preparation $SECONDS"
+    began=$SECONDS
+    # An older program never stands in for one that did not build.
+    if ! ninja -C "$build_dir" -k 0 "${only_tests[@]}"; then
+        for name in "${only_tests[@]}"; do
+            ninja -C "$build_dir" "$name" >/dev/null 2>&1 || broken_tests[$name]='it did not build; no older program was run'
+        done
+    fi
+    echo "TIME build $((SECONDS - began))"
+    began=$SECONDS
+    run_tests "$build_dir/bin" "$test_timeout" "$test_jobs" "${only_tests[@]}"
+    echo "TIME tests $((SECONDS - began))"
+    ((failed_tests == 0)) || exit 1
     exit 0
 fi
 step 'Building'

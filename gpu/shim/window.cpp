@@ -18,6 +18,7 @@
 #include "tsr_settings.h"
 #include "tsr_title.h"
 #ifdef _WIN32
+#include <windows.h>
 #include "video_core/renderer_opengl/gl_angle.h"
 #endif
 
@@ -58,9 +59,9 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, const char* title, GraphicsApi api
     const tsr::Display* display = tsr::DisplayForSetting(displays, settings.monitor);
     int window_width = settings.requested_width > 0 ? settings.requested_width.load() : width_;
     int window_height = settings.requested_height > 0 ? settings.requested_height.load() : height_;
+    const int requested_width = window_width, requested_height = window_height;
     int window_x = SDL_WINDOWPOS_CENTERED, window_y = SDL_WINDOWPOS_CENTERED;
     if (display) {
-        tsr::FitToDisplay(window_width, window_height, *display);
         window_x = window_y = SDL_WINDOWPOS_CENTERED_DISPLAY(display->id);
     }
     SDL_PropertiesID props = SDL_CreateProperties();
@@ -122,16 +123,23 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, const char* title, GraphicsApi api
     if (display) {
         // Hidden until the real title bar and frame are known, so the decorated window is fitted and centred once.
         tsr::WindowBorders borders;
-        SDL_GetWindowBordersSize(window, &borders.top, &borders.left, &borders.bottom, &borders.right);
+        if (!SDL_GetWindowBordersSize(window, &borders.top, &borders.left, &borders.bottom, &borders.right)) {
+            borders = tsr::EstimatedBorders(display->scale);
+        }
         const tsr::WindowFit fit = tsr::FitWindowToArea(window_width, window_height, borders, display->usable.x,
                                                         display->usable.y, display->usable.w, display->usable.h);
         window_width = fit.width;
         window_height = fit.height;
         SDL_SetWindowSize(window, fit.width, fit.height);
         SDL_SetWindowPosition(window, fit.x, fit.y);
+        std::printf("Window fit: usable area %dx%d of %dx%d, scale %.2f, borders %d+%d, requested %dx%d, fitted %dx%d\n",
+                    display->usable.w, display->usable.h, display->bounds.w, display->bounds.h, display->scale, borders.top,
+                    borders.bottom, requested_width, requested_height, window_width, window_height);
     }
     ApplyDisplayMode(TsrSettings::Get().display_mode);
     SDL_ShowWindow(window);
+    SDL_SyncWindow(window);
+    ApplyStartupStep("shown", startup.Shown(Sight()));
     if (const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window))) {
         TsrSettings::Get().display_refresh_hz = mode->refresh_rate;
     }
@@ -152,7 +160,7 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, const char* title, GraphicsApi api
     std::printf("Window: display %d of %zu%s, requested %dx%d, VSync %s, frame rate in title %s, "
                 "resolution in title %s\n",
                 display ? int(display - displays.data()) + 1 : 0, displays.size(), display_name.c_str(),
-                window_width, window_height, settings.vsync ? "on" : "off", settings.show_fps_title ? "on" : "off",
+                requested_width, requested_height, settings.vsync ? "on" : "off", settings.show_fps_title ? "on" : "off",
                 settings.show_resolution_title ? "on" : "off");
     const SDL_DisplayMode* current = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
     std::printf("Display: refresh %.2f Hz\n", current ? current->refresh_rate : 0.0f);
@@ -172,6 +180,37 @@ void WindowSDL::ApplyDisplayMode(int mode) {
     SDL_SetWindowFullscreen(window, borderless);
     SDL_SyncWindow(window);
     std::printf("Window: %s\n", TsrGraphics::DisplayModeNames[borderless ? TsrGraphics::Borderless : TsrGraphics::Windowed]);
+}
+
+tsr::WindowSight WindowSDL::Sight() const {
+    const SDL_WindowFlags flags = SDL_GetWindowFlags(window);
+    tsr::WindowSight sight{(flags & SDL_WINDOW_MINIMIZED) != 0, (flags & SDL_WINDOW_INPUT_FOCUS) != 0, 0};
+#ifdef _WIN32
+    const HWND front = GetForegroundWindow();
+    sight.minimized = IsIconic(static_cast<HWND>(window_info.render_surface)) != FALSE;
+    sight.focused = front == window_info.render_surface;
+    sight.front = reinterpret_cast<std::uintptr_t>(front);
+#endif
+    return sight;
+}
+
+// Window thread, twice at most. The system decides whether a raised window gets in front of the program in use.
+void WindowSDL::ApplyStartupStep(const char* moment, tsr::WindowStep step) {
+    if (step == tsr::WindowStep::Restore) {
+        SDL_RestoreWindow(window);
+    }
+    if (step != tsr::WindowStep::None) {
+        SDL_RaiseWindow(window);
+        SDL_SyncWindow(window);
+    }
+    const tsr::WindowSight now = Sight();
+    const SDL_WindowFlags flags = SDL_GetWindowFlags(window);
+    int x = 0, y = 0, w = 0, h = 0;
+    SDL_GetWindowPosition(window, &x, &y);
+    SDL_GetWindowSizeInPixels(window, &w, &h);
+    std::printf("Window startup: %s, %s; %dx%d at %d,%d, %s, %s, %s, %s\n", moment, tsr::WindowStepName(step), w, h, x, y,
+                flags & SDL_WINDOW_FULLSCREEN ? "borderless" : "windowed", flags & SDL_WINDOW_HIDDEN ? "hidden" : "visible",
+                now.minimized ? "minimized" : "not minimized", now.focused ? "in front" : "not in front");
 }
 
 WindowSDL::~WindowSDL() {
@@ -321,6 +360,9 @@ bool WindowSDL::PollEvents() {
     if (const int mode = TsrSettings::Get().display_mode; mode != display_mode) {
         ApplyDisplayMode(mode);
     }
+    if (startup.waiting() && TsrOverlay::PresentedFrames() > 0) {
+        ApplyStartupStep("first frame", startup.FirstFrame(Sight()));
+    }
     UpdateFpsTitle();
     RefreshTitle();
     TsrOverlay::SetDisplayScale(SDL_GetWindowDisplayScale(window));
@@ -399,6 +441,9 @@ bool WindowSDL::PollEvents() {
             height = h;
             break;
         }
+        case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            startup.FocusGained();
+            break;
         case SDL_EVENT_QUIT:
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
             is_open = false;

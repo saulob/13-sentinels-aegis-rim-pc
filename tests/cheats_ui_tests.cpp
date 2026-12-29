@@ -352,7 +352,7 @@ void Texts() {
     const TempFolder temp;
     Launcher page(temp.path() / "tsr.ini");
     CHECK(page.Shows("Every cheat is off until you turn it on."));
-    CHECK(page.Shows("Options menu (F1, or L3 + R3)") && page.Shows("lasts until you close the game and is not saved here"));
+    CHECK(page.Shows("Press F10 while playing to open or close the Cheats menu") && page.Shows("Options menu with F1 or L3 + R3") && page.Shows("lasts until you close the game and is not saved here"));
     std::set<std::string> texts;
     int permanent = 0;
     for (int id = 0; id < CHEAT_COUNT; ++id) {

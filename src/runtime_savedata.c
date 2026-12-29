@@ -166,7 +166,7 @@ static int32_t mount(int32_t user, const char *title, const DirName *dir, uint64
     if (!exists && (make_dirs(host) || make_dirs(meta))) { pthread_mutex_unlock(&lock); return ERR_INTERNAL; }
     if (!exists) { Param empty={0}; write_param(meta,&empty); }
     slots[slot].used=1;
-    slots[slot].read_only=0;
+    slots[slot].read_only=(mode & MODE_RDONLY)!=0;
     slots[slot].blocks=blocks;
     snprintf(slots[slot].host,sizeof(slots[slot].host),"%s",host);
     snprintf(slots[slot].meta,sizeof(slots[slot].meta),"%s",meta);
@@ -175,7 +175,8 @@ static int32_t mount(int32_t user, const char *title, const DirName *dir, uint64
     snprintf(point,sizeof(point),"/savedata%d",slot&15);
     memcpy(result->point.data,point,strlen(point)+1);
     result->status=exists ? 0 : 1; /* CREATED */
-    runtime_file_mount(result->point.data,host);
+    if (slots[slot].read_only) runtime_file_mount_read_only(result->point.data,host);
+    else runtime_file_mount(result->point.data,host);
     ++mounts_done;
     pthread_mutex_unlock(&lock);
     printf("Runtime: save data '%s' mounted at %s (%s%s)\n",dir->data,result->point.data,
@@ -204,15 +205,8 @@ static ABI int32_t save_transferring_mount(const TransferringMount *m, MountResu
     memcpy(title,m->title->data,sizeof(m->title->data));
     title[sizeof(m->title->data)]=0;
     if (!valid_name(title,sizeof(title))) return traced("sceSaveDataTransferringMount","bad title",ERR_PARAMETER);
-    const int32_t status=mount(m->user,title,m->dir,0,MODE_RDONLY,result);
-    const int slot=status ? -1 : slot_of(&result->point);
-    if (slot>=0) {
-        pthread_mutex_lock(&lock);
-        slots[slot].read_only=1;
-        pthread_mutex_unlock(&lock);
-        runtime_file_mount_read_only(result->point.data,slots[slot].host);
-    }
-    return traced("sceSaveDataTransferringMount",m->dir ? m->dir->data : "null",status);
+    return traced("sceSaveDataTransferringMount",m->dir ? m->dir->data : "null",
+                  mount(m->user,title,m->dir,0,MODE_RDONLY,result));
 }
 static int32_t umount(const MountPoint *point) {
     if (!initialized) return ERR_NOT_INITIALIZED;

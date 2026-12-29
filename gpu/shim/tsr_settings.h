@@ -55,8 +55,9 @@ struct Values {
     std::atomic<int> display_width{0}, display_height{0}, opened_width{0}, opened_height{0};
     // Presentation pacing (driver.cpp). 0: Unlimited.
     std::atomic<int> frame_rate{60};
-    // Port hotkey as an SDL scancode (tsr_keys.h): the window mode switch.
+    // Port hotkeys as SDL scancodes (tsr_keys.h). 0: the Cheats menu's is also another control's key, which keeps it.
     std::atomic<int> window_mode_key{SDL_SCANCODE_F11};
+    std::atomic<int> cheats_key{SDL_SCANCODE_F10};
 };
 
 /// Switches the frame counter for the session.

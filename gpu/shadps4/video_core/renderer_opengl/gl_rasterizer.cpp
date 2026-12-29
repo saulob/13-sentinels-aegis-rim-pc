@@ -19,6 +19,7 @@
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/renderer_opengl/gl_primitives.h"
 #include "video_core/renderer_opengl/gl_rasterizer.h"
+#include "video_core/renderer_opengl/gl_show_picture.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/renderer_vulkan/vk_blend_rewrite.h"
 #include "video_core/renderer_vulkan/vk_depth_stencil_state.h"
@@ -1589,21 +1590,8 @@ void LogRenderTotals() {
 }
 
 void Rasterizer::ResetState() {
-    using Cap = GlState::Cap;
-    state.BindFramebuffer(0);
-    for (const Cap cap : {Cap::ScissorTest, Cap::DepthTest, Cap::StencilTest, Cap::CullFace,
-                          Cap::PolygonOffsetFill, Cap::DepthClamp, Cap::RasterizerDiscard,
-                          Cap::PrimitiveRestart, Cap::ColorLogicOp, Cap::FramebufferSrgb}) {
-        state.Enable(cap, false);
-    }
-    state.ClipDistances(0);
-    for (u32 cb = 0; cb < AmdGpu::NUM_COLOR_BUFFERS; ++cb) {
-        state.BlendEnable(cb, false);
-        state.ColorMask(cb, 0xF);
-    }
-    state.PolygonMode(GL_FILL);
-    state.DepthRange(0.0, 1.0);
-    state.DepthMask(GL_TRUE);
+    static_assert(AmdGpu::NUM_COLOR_BUFFERS == GlState::MaxColorTargets);
+    ResetForPass(state);
 }
 
 } // namespace OpenGL

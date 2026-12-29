@@ -7,18 +7,19 @@
 
 #include "cheat_sites.h"
 #include "cheats.h"
+#include "localization/ui_text.h"
+#include "options.h"
 #include "page_scroll.h"
 
 namespace tsr {
 namespace {
 
 constexpr char kIntro[] =
-    "Every cheat is off until you turn it on. What you choose here applies each time the game starts. To change a cheat "
-    "while you play, open the Options menu (F1, or L3 + R3) and go to its Cheats page: a change made there lasts until you "
-    "close the game and is not saved here.";
+    "Every cheat is off until you turn it on. What you choose here applies each time the game starts. A change made while "
+    "you play lasts until you close the game and is not saved here.";
 constexpr char kActionHelp[] =
-    " Only in the game: open the Options menu (F1, or L3 + R3) in a battle or in a menu that shows your Meta-Chips. It asks "
-    "before it does anything.";
+    " Only in the game: open the Cheats menu in a battle or in a menu that shows your Meta-Chips. It asks before it does "
+    "anything.";
 constexpr char kPermanentHelp[] = " What you gain stays in your save, even with the cheat off again.";
 
 std::string HelpOf(const CheatInfo& cheat) {
@@ -54,13 +55,30 @@ const char* CheatsProblem(const GameBuild* build) {
     return cheat_sites_known(CodeBuildKey(*build).c_str()) ? "" : "Cheats are not available for the installed version of the game.";
 }
 
+std::string CheatsInGame(const trg::SettingsStore& settings) {
+    const std::string key = KeyDisplayName(SavedKey(settings, TSR_KEY_HOTKEY_CHEATS));
+    const std::string other = KeyTakenBy(settings, TSR_KEY_HOTKEY_CHEATS);
+    if (!other.empty()) {
+        return key + Tr(" is also the key of ") + Tr(other) +
+               Tr(", so it does not open the Cheats menu: choose another key on the Controls page, under Port hotkeys. You can "
+                  "access Cheats from the Options menu with F1 or L3 + R3 on a controller.");
+    }
+    return Tr("Press ") + key +
+           Tr(" while playing to open or close the Cheats menu. You can also access Cheats from the Options menu with F1 or "
+              "L3 + R3 on a controller.");
+}
+
 bool CheatsPage(trg::Ui& ui, const GameBuild* build) {
     const char* problem = CheatsProblem(build);
-    ui.Help(kIntro);
     if (*problem) {
-        ui.Spacer(4);
         ui.StatusCard(trg::Status::kAttention, "Cheats are unavailable", problem);
+    } else {
+        const bool taken = !KeyTakenBy(ui.settings(), TSR_KEY_HOTKEY_CHEATS).empty();
+        ui.StatusCard(taken ? trg::Status::kAttention : trg::Status::kReady, "Cheats menu in the game",
+                      CheatsInGame(ui.settings()).c_str());
     }
+    ui.Spacer(4);
+    ui.Help(kIntro);
     bool changed = false;
     ImGui::BeginDisabled(*problem != '\0');
     for (int category = 0; category < CHEAT_CATEGORY_COUNT; ++category) {

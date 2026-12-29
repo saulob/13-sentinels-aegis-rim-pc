@@ -161,7 +161,7 @@ inline constexpr Setting kSettings[] = {
     {Id::AspectRatio, Page::Display, "display_aspect", "Aspect Ratio",
      "Sets the game's target rendering format and the Window size choices.", Apply::Restart, kDisplayAspects},
     {Id::TrueUltrawide, Page::Display, "true_ultrawide", "True Ultrawide",
-     "Expands the horizontal view while preserving the original proportions. Available with 21:9 and 32:9.",
+     "More of the 3D world at the sides, nothing cut or enlarged. Title, pictures and videos stay 16:9. 21:9, 32:9.",
      Apply::Restart, kOffOn},
     {Id::TrueAspectRatio, Page::Display, "true_aspect_ratio", "True Aspect Ratio",
      "Expands the vertical view while preserving the original proportions. Available with 16:10, 4:3 and 5:4.",

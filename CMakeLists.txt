@@ -120,7 +120,7 @@ else()
 endif()
 
 set(TSR_HOOK_SOURCES src/guest_hook.c src/code_signature.c src/code_shape.c src/skip_intro.c src/exit_game.c src/exit_game_assets.c
-    src/exit_game_data.c src/capture_readback.c src/menu_buttons.c src/cheat_sites.c src/cheat_hooks.c src/wide_view.c)
+    src/exit_game_data.c src/capture_readback.c src/menu_buttons.c src/cheat_sites.c src/cheat_hooks.c src/host_memory.c src/wide_view.c)
 # The hook stubs save xmm0-7 only, and the cheats' sites lie inside functions that use the others.
 set_source_files_properties(src/cheat_hooks.c PROPERTIES COMPILE_OPTIONS -mgeneral-regs-only)
 # The Exit Game title labels are assembled into exit_game_data.c (.incbin): rebuild it when they change.
@@ -216,8 +216,8 @@ endif()
 set(TSR_TEST_STACK_SOURCES $<$<NOT:$<BOOL:${WIN32}>>:src/runtime_memory.c>)
 tsr_add_test(tsr-game-hook-tests tests/game_hook_tests.c ${TSR_HOOK_SOURCES})
 target_link_libraries(tsr-game-hook-tests PRIVATE tsr_cheats)
-tsr_add_test(tsr-exit-game-tests tests/exit_game_tests.c ${TSR_HOOK_SOURCES})
-target_link_libraries(tsr-exit-game-tests PRIVATE tsr_cheats)
+tsr_add_test(tsr-exit-game-tests tests/exit_game_tests.c tests/exit_game_catalog.cpp ${TSR_HOOK_SOURCES})
+target_link_libraries(tsr-exit-game-tests PRIVATE tsr_cheats tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
 tsr_add_test(tsr-isa-tests tests/isa_tests.c src/isa_emulate.c src/lzcnt_compat.c)
 target_compile_options(tsr-isa-tests PRIVATE -Werror)
 tsr_add_test(tsr-module-history-tests tests/module_history_tests.c src/module_history.c src/call_site.c src/startup_phase.c)
@@ -226,7 +226,7 @@ tsr_add_test(tsr-window-tests tests/window_fit_tests.cpp)
 tsr_add_test(tsr-frame-pacing-tests tests/frame_pacing_tests.cpp)
 tsr_add_test(tsr-runtime-tests tests/runtime_tests.c src/runtime_mutex.c ${TSR_TEST_COMPAT_SOURCES} ${TSR_TEST_STACK_SOURCES})
 target_link_libraries(tsr-runtime-tests PRIVATE ${TSR_TEST_SYSTEM_LIBS})
-tsr_add_test(tsr-savedata-tests tests/savedata_tests.c src/runtime_file.c ${TSR_TEST_COMPAT_SOURCES})
+tsr_add_test(tsr-savedata-tests tests/savedata_tests.c tests/long_paths.cpp src/runtime_file.c ${TSR_TEST_COMPAT_SOURCES} ${TSR_TEST_UTF8_PATHS})
 target_compile_definitions(tsr-savedata-tests PRIVATE TSR_SAVEDATA_TEST_ROOT="${CMAKE_BINARY_DIR}/savedata-tests")
 target_link_libraries(tsr-savedata-tests PRIVATE ${TSR_TEST_SYSTEM_LIBS})
 # The game's file calls on files a mod's are laid over.
@@ -268,6 +268,34 @@ tsr_add_test(tsr-ultrawide-tests tests/ultrawide_tests.cpp tests/cheat_guest.c)
 target_link_libraries(tsr-ultrawide-tests PRIVATE tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
 tsr_add_test(tsr-ultrawide-hooks-tests tests/ultrawide_hooks_tests.cpp tests/cheat_guest.c)
 target_link_libraries(tsr-ultrawide-hooks-tests PRIVATE tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
+# The whole picture of the title, the scenes and the menus in every build, and its counterproofs.
+tsr_add_test(tsr-ultrawide-scenes-tests tests/ultrawide_scenes_tests.cpp tests/cheat_guest.c src/isa_emulate.c)
+target_include_directories(tsr-ultrawide-scenes-tests PRIVATE gpu/shadps4)
+target_link_libraries(tsr-ultrawide-scenes-tests PRIVATE tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
+tsr_add_test(tsr-ultrawide-scenes-counterproofs tests/ultrawide_scenes_counterproofs.cpp
+    tests/cheats_window_ultrawide_defects/wide_view.c tests/cheat_guest.c)
+target_link_libraries(tsr-ultrawide-scenes-counterproofs PRIVATE tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
+# Exit Game on the title and battle files every build reads, and its counterproofs.
+tsr_add_test(tsr-exit-game-editions-tests tests/exit_game_editions_tests.cpp tests/cheat_guest.c)
+target_link_libraries(tsr-exit-game-editions-tests PRIVATE tsr_launcher_core tsr_hooks ${TSR_TEST_SYSTEM_LIBS})
+# Skip Intro in the logo scene's own code of every build, up to the title behind it.
+tsr_add_test(tsr-skip-intro-scene-tests tests/skip_intro_scene_tests.cpp tests/cheat_guest.c)
+target_include_directories(tsr-skip-intro-scene-tests PRIVATE gpu/shadps4)
+target_link_libraries(tsr-skip-intro-scene-tests PRIVATE tsr_launcher_core tsr_hooks ${TSR_TEST_SYSTEM_LIBS})
+# The presenters' commands carried out without a graphics card.
+tsr_add_test(tsr-ultrawide-renderers-tests tests/ultrawide_renderers_tests.cpp)
+set_target_properties(tsr-ultrawide-renderers-tests PROPERTIES CXX_STANDARD 23)
+target_include_directories(tsr-ultrawide-renderers-tests PRIVATE gpu/shadps4)
+target_link_libraries(tsr-ultrawide-renderers-tests PRIVATE tsr_launcher_core)
+# The game's window with SDL's calls replaced, from its creation to the end of the process.
+tsr_add_test(tsr-window-flow-tests tests/window_flow_tests.cpp gpu/shim/tsr_settings.cpp gpu/shim/common/assert.cpp)
+set_target_properties(tsr-window-flow-tests PROPERTIES CXX_STANDARD 23)
+target_include_directories(tsr-window-flow-tests PRIVATE gpu/shadps4)
+target_compile_definitions(tsr-window-flow-tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(tsr-window-flow-tests PRIVATE tsr_launcher_core fmt::fmt ${TSR_TEST_SYSTEM_LIBS})
+# How the game's window comes up, over a simulated desktop.
+tsr_add_test(tsr-window-startup-tests tests/window_startup_tests.cpp)
+target_link_libraries(tsr-window-startup-tests PRIVATE tsr_launcher_core)
 tsr_add_test(tsr-ultrawide-presentation-tests tests/ultrawide_presentation_tests.cpp
     gpu/shadps4/video_core/surface_capture.cpp gpu/shadps4/video_core/renderer_opengl/gl_detile.cpp
     gpu/shadps4/video_core/amdgpu/tiling.cpp gpu/shim/common/assert.cpp)

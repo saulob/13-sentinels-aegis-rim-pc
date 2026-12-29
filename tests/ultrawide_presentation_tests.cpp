@@ -570,16 +570,15 @@ void ThumbnailFraming() {
 
 std::string Source(const char* file) { return Read(tsr::PathFromUtf8(TSR_SOURCE_DIR) / tsr::PathFromUtf8(file)); }
 bool Has(std::string_view text, std::string_view part) { return text.find(part) != std::string_view::npos; }
-// The renderers are not run here: each has to take the places the scenarios above are about, and leave the rest to the overlay.
+// Each presenter takes the places the scenarios above are about; its commands are carried out in tsr-ultrawide-renderers-tests.
 void Renderer(const char* presenter, std::initializer_list<const char*> parts) {
     const std::string text = Source(presenter);
-    CHECK(Has(text, "#include \"tsr_picture.h\""));
     for (const char* part : parts) {
         const About about(part);
         CHECK(Has(text, part));
     }
     const std::string overlay = Source("gpu/shim/tsr_overlay.cpp"), shim = Source("gpu/shim/tsrgpu.cpp");
-    CHECK(Has(overlay, "TsrPicture::Fit(") && Has(overlay, "TsrPicture::OutsideOriginal(") && Has(overlay, "CoverOutside(width, height);"));
+    CHECK(Has(overlay, "TsrPicture::Cover(") && Has(overlay, "CoverOutside(width, height);"));
     CHECK(Has(shim, "VideoCore::KeepOriginalFraming(captured"));
     for (const TsrSize screen : kScreens) { // the shape both arrive at
         const TsrSize target = TargetFor(screen);
@@ -587,10 +586,10 @@ void Renderer(const char* presenter, std::initializer_list<const char*> parts) {
     }
 }
 void Vulkan() {
-    Renderer("gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp", {"TsrPicture::Snap(int(height * image_ratio)", "TsrPicture::Snap(int(width / image_ratio)", "clearColorImage(", "TsrOverlay::Render("});
+    Renderer("gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp", {"TsrPicture::Frame(", "RecordPicture(cmdbuf", "TsrOverlay::Render("});
 }
 void OpenGl() {
-    Renderer("gpu/shadps4/video_core/renderer_opengl/gl_presenter.cpp", {"TsrPicture::Fit(", "gl::Clear(GL_COLOR_BUFFER_BIT)", "TsrOverlay::RenderOpenGL("});
+    Renderer("gpu/shadps4/video_core/renderer_opengl/gl_presenter.cpp", {"DrawPicture(state", "TsrOverlay::RenderOpenGL("});
 }
 void Direct3D11() { // OpenGL ES through ANGLE: the OpenGL presenter, with the texture size OpenGL ES 3 promises
     OpenGl();

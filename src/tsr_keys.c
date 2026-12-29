@@ -30,6 +30,7 @@ const TsrKeyInfo tsr_key_actions[TSR_KEY_COUNT] = {
     {"key_touchpad_left", "Touchpad left (Back)", SDL_SCANCODE_TAB},
     {"key_touchpad_right", "Touchpad right", SDL_SCANCODE_BACKSPACE},
     {"hotkey_window_mode", "Window mode", SDL_SCANCODE_F11},
+    {"hotkey_cheats_menu", "Cheats menu", SDL_SCANCODE_F10},
 };
 
 static const struct { const char *name; int scancode; } aliases[] = {
@@ -86,6 +87,14 @@ int tsr_keys_apply(TsrKeyMap *map, const char *ini_key, const char *value) {
         return 1;
     }
     return 0;
+}
+
+const char *tsr_key_taken_by(const TsrKeyMap *map, TsrKeyAction action) {
+    static const TsrKeyInfo fixed[] = {{NULL, "Options menu", SDL_SCANCODE_F1}, {NULL, "Frame counter", SDL_SCANCODE_F2}};
+    const int scancode=map->scancode[action];
+    for (size_t i=0;i<sizeof(fixed)/sizeof(*fixed);++i) if (fixed[i].default_scancode==scancode) return fixed[i].label;
+    for (int i=0;i<TSR_KEY_COUNT;++i) if (i!=(int)action && map->scancode[i]==scancode) return tsr_key_actions[i].label;
+    return NULL;
 }
 
 static char *trim(char *text) {

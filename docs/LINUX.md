@@ -23,8 +23,8 @@ Its files are copied, so it can be moved or deleted once the installation is com
 Mods and translations are the same as on Windows: the **Mods** page installs a translation's `.pkg`, its extracted folder or a
 mod folder into `user/mods` ([README](../README.md#mods-and-translations), [MODS.md](MODS.md)).
 
-Cheats are the same too: the launcher's **Cheats** page chooses what is on at every start, and the game's Options menu (F1, or
-L3 + R3) changes them for the session ([README](../README.md#cheats), [CHEATS.md](CHEATS.md)). On a Steam Deck the menu opens
+Cheats are the same too: the launcher's **Cheats** page chooses what is on at every start, and the game's Options menu (F10, or
+F1 or L3 + R3) changes them for the session ([README](../README.md#cheats), [CHEATS.md](CHEATS.md)). On a Steam Deck the menu opens
 with both sticks pressed in, like on any controller.
 
 Ultrawide and other aspect ratios are the same as well ([README](../README.md#ultrawide-and-aspect-ratios),
@@ -67,7 +67,7 @@ pins change.
 | `tools/build.sh` | fetches `gpu/deps.txt`, builds FFmpeg once, builds `build/cmake/linux/bin/13_sentinels_aegis_rim` |
 | `tools/build.sh --run [args...]` | builds, starts that loader and ends with `Full log: <full path>` of the run's log, kept even with Detailed logging off |
 | `tools/build.sh --test` | also builds and runs the 38 headless Linux tests (`TSR_TEST_IMAGES`: the real boot images of the nine builds) |
-| `tools/test-linux.sh TEST...` | brings a Linux mirror of the checkout up to date and builds and runs only those tests there |
+| `tools/test-linux.sh [--test-jobs N] TEST...` | brings a Linux mirror of the checkout up to date and builds and runs only those tests there, N at a time |
 | `tools/package-linux.sh` | `dist/13SentinelsAegisRimPC-v<version>-x86_64.AppImage` and `.sha256`; debug symbols in `dist/<name>-symbols/` |
 | `tools/package-linux.sh --self-test` | runs every release check on fixtures that must pass and fixtures that must fail |
 | `tools\package-release.ps1` (Windows) | the Windows ZIP and this AppImage in one run (below) |

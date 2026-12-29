@@ -1110,6 +1110,8 @@ private:
             }
         }
         if (ui.Section("Port hotkeys", true)) {
+            ui.Help("The Cheats menu opens and closes with its key. F1, or L3 + R3 on a controller, opens the Options menu, and F2 "
+                    "the frame counter.");
             for (int action = TSR_KEY_FIRST_HOTKEY; action < TSR_KEY_COUNT; ++action) {
                 KeyRow(ui, static_cast<TsrKeyAction>(action));
             }
@@ -1117,7 +1119,10 @@ private:
     }
 
     void KeyRow(trg::Ui& ui, TsrKeyAction action) {
-        const std::optional<ImGuiKey> key = ui.KeyBindRow(Tr(tsr_key_actions[action].label), nullptr,
+        const std::string other = action == TSR_KEY_HOTKEY_CHEATS ? KeyTakenBy(settings_, action) : std::string();
+        const std::string help = other.empty() ? std::string()
+                                               : Tr("Also the key of ") + Tr(other) + Tr(", so it does not open the Cheats menu.");
+        const std::optional<ImGuiKey> key = ui.KeyBindRow(Tr(tsr_key_actions[action].label), help.empty() ? nullptr : help.c_str(),
                                                           KeyDisplayName(SavedKey(settings_, action)));
         if (!key) {
             return;

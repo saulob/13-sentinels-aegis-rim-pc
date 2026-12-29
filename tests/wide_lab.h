@@ -183,7 +183,31 @@ inline constexpr WideForm kWideForms[] = {
 struct PassLayout {
     uint32_t size, viewport, list, frame, frame_size, frame_index, queue;
 };
-inline constexpr PassLayout kLaterPass{0xb90, 0x280, 0x20, 0x3c0, 0x3e0, 0xb80, 0x3c0}, kEarlierPass{0x950, 0x1c0, 0x18, 0x300, 0x320, 0x940, 0x308};
+inline constexpr PassLayout kLaterPass{0xb90, 0x280, 0x20, 0x3c0, 0x3e0, 0xb80, 0x3c0}, kEarlierPass{0x950, 0x1c0, 0x18, 0x300, 0x320, 0x940, 0x300};
+
+// The game's own code around the drawing command of a sprite layer: the end of the function that makes it, up to the call that
+// queues it, and the beginning of the one that draws it. No other code runs in between.
+struct LayerCode {
+    const char* build;
+    uint32_t maker, queues, reader, reader_end;
+    int next, pass; // where the maker's frame has the following element and the render pass, below rbp
+};
+inline constexpr LayerCode kLayerCode[] = {
+    {"CUSA19610-1.00", 0x6373da, 0x63757b, 0x5f4443, 0x5f44d6, 0x98, 0xa0}, {"CUSA19610-1.01", 0x6389da, 0x638bf3, 0x5f59d3, 0x5f5a66, 0x98, 0xa0},
+    {"CUSA19610-1.02", 0x56d5b0, 0x56d7b0, 0x527daf, 0x527e15, 0xc0, 0xa0}, {"CUSA10602-1.00", 0x5caf86, 0x5cb124, 0x58c3c3, 0x58c456, 0xa0, 0xa8},
+    {"CUSA10602-1.03", 0x636c1a, 0x636e33, 0x5f3c13, 0x5f3ca6, 0x98, 0xa0}, {"CUSA10602-1.04", 0x56b840, 0x56ba40, 0x52603f, 0x5260a5, 0xc0, 0xa0},
+    {"CUSA18093-1.00", 0x63d356, 0x63d4f4, 0x5fe8a3, 0x5fe936, 0xa0, 0xa8}};
+inline const LayerCode& LayerCodeOf(std::string_view build) {
+    return *std::ranges::find_if(kLayerCode, [&](const LayerCode& code) { return build == code.build; });
+}
+// What a command has where, for made-up images, which lack that code.
+struct CommandLayout {
+    size_t resource, elements, opacity, file; // the last one in the resource
+};
+inline constexpr CommandLayout kLaterCommand{0x78, 0x1a0, 0x18b, 0x180}, kEarlierCommand{0x70, 0x198, 0x183, 0x160};
+inline constexpr size_t kFileBytes = 0x2c00; // of a made-up sprite file
+// The elements of the keyframe before, the one shown, and the two that follow.
+using Keyframes = std::array<const uint8_t*, 4>;
 
 inline const WideForm& WideFormOf(std::string_view build) {
     for (const WideForm& form : kWideForms) {
@@ -310,12 +334,43 @@ inline std::vector<Span> Differences(const uint8_t* before, const uint8_t* after
     return spans;
 }
 
+struct SpriteKind {
+    uint8_t texture = 0;
+    bool plain = false, masked = false; // without a picture; cut by a mask
+    std::optional<std::array<float, 4>> box{}; // where the layer does not say it: left, low, right, high
+    std::array<float, 4> area{0, 0, 1, 1};     // of its texture
+};
+// One element of a sprite as a made-up file has it.
+struct SpriteLayer {
+    std::vector<SpriteKind> sprites{{}};
+    std::string part = "scene";
+    std::array<float, 4> bounds{-960, -540, 960, 540};
+    std::array<uint8_t, 4> colour{0xff, 0xff, 0xff, 0xff}; // of the first one
+    std::array<uint8_t, 4> corners{0xff, 0xff, 0xff, 0xff}; // how much of it is seen at each corner: left low, right low, right high, left high
+    uint8_t opacity = 0xff;
+    std::array<uint8_t, 3> shade{0xff, 0xff, 0xff}; // the keyframe's colour
+    Matrix matrix{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+};
+// What comes first is applied first.
+inline Matrix Times(const Matrix& first, const Matrix& second) {
+    Matrix product{};
+    for (size_t row = 0; row < 4; ++row) {
+        for (size_t column = 0; column < 4; ++column) {
+            for (size_t i = 0; i < 4; ++i) {
+                product[4 * row + column] += first[4 * row + i] * second[4 * i + column];
+            }
+        }
+    }
+    return product;
+}
+
 class WideGame {
 public:
     static constexpr uint32_t kMadeUpSize = 0x710000, kConstants = 0x700000, kWorldPass = 0x0b, kInterfacePass = 0x60, kPasses = 0x80;
 
     explicit WideGame(const WideForm& form, const std::string* boot = nullptr) : form(form), real(boot != nullptr), pass_(form.later ? kLaterPass : kEarlierPass) {
         passes_.resize(pass_.size * kPasses / 8 + 8);
+        ListPasses(kPasses);
         boot ? Link(*boot) : MakeUp();
         original_.assign(image(), image() + size_);
         step_ = "prepared";
@@ -331,6 +386,25 @@ public:
     uint64_t size() const { return size_; }
     uint64_t entry() const { return entry_; }
     uint8_t* stubs() { return pages_ + size_; }
+    // For the other features of the port in the same image.
+    uint8_t* Image() { return pages_; }
+    uint64_t ImageSize() const { return size_; }
+    uint64_t Entry() const { return entry_; }
+    std::pair<uint8_t*, size_t> OtherStubs() { return {pages_ + room_ - kOtherStubs, kOtherStubs}; }
+    // A whole function of the game's.
+    GuestState Call(uint32_t function, GuestState state) {
+        step_ = Text("function at 0x%x", function);
+        guest_code_run(&state, pages_ + function, 0);
+        return state;
+    }
+    // The game's code from one place until it comes to another.
+    GuestState RunUntil(uint32_t from, uint32_t to, GuestState state) {
+        const Probe probe(*this, WIDE_SITE_LAYER);
+        step_ = Text("code from 0x%x to 0x%x", from, to);
+        EndAt(to);
+        guest_code_run(&state, pages_ + from, 1);
+        return state;
+    }
     const std::vector<uint8_t>& original() const { return original_; }
     uint32_t At(WideSite site) const { return sites_[site].offset; }
     const WideSiteFound& Site(WideSite site) const { return sites_[site]; }
@@ -377,6 +451,13 @@ public:
                     HexOf(pages_ + from, to - from) + "\n";
         }
         return text;
+    }
+    std::vector<Span> Code() const {
+        std::vector<Span> code;
+        for (const auto& [from, length, access] : segments_) {
+            if (access & 1) code.push_back({uint32_t(from), uint32_t(from + length)});
+        }
+        return code;
     }
     const char* SectionOf(uint32_t at) const {
         if (!real) {
@@ -465,8 +546,10 @@ public:
     }
 
     // The points a function that fills the screen is given, after the hook.
-    Corners Fill(WideSite site, Corners corners, int count) {
+    Corners Fill(WideSite site, Corners corners, int count, const std::array<uint8_t, 4>* colour = nullptr) {
         GuestState state = Registers();
+        state.rdi = kInterfacePass;
+        state.rcx = Address(colour);
         uint64_t* const arguments[] = {&state.rsi, &state.rdx, &state.rcx, &state.r8};
         for (int i = 0; i < count; ++i) {
             *arguments[i] = Address(corners.at[size_t(i)].data());
@@ -540,17 +623,129 @@ public:
                 std::memcpy(queues + 8, &end, 8);
             }
         }
-        const uint64_t list[3] = {0, Address(Pass(0)), Address(Pass(kPasses))};
-        const Probe probe(*this, WIDE_SITE_PASSES);
-        Watch(At(WIDE_SITE_PASSES) + Site(WIDE_SITE_PASSES).length, true);
-        covered_ = -1;
-        wide_view_set_cover_handler([](int covered) { covered_ = covered; });
-        GuestState state = Registers();
-        state.rdx = Address(list);
-        guest_code_run(&state, pages_ + At(WIDE_SITE_PASSES), 0);
+        Record(true);
         fixture::Require(covered_ >= 0, __LINE__, "the hook looked at the frame");
         return covered_ != 0;
     }
+    // The render thread takes up a frame, or none: what the sides are told, -1 when nothing is.
+    float Record(bool any) {
+        const Probe probe(*this, WIDE_SITE_PASSES);
+        EndAt(At(WIDE_SITE_PASSES) + Site(WIDE_SITE_PASSES).length);
+        covered_ = -1;
+        wide_view_set_cover_handler([](float kept) { covered_ = kept; });
+        const uint64_t* const list = &renderer_[pass_.list / 8 - 1];
+        std::array<uint64_t, 0x560 / 8> recorder{};
+        recorder[0x540 / 8] = any ? Address(list) : 0;
+        GuestState state = Registers();
+        state.r12 = Address(recorder.data());
+        state.r14 = state.r15 = Address(list); // each build has it in one of these
+        guest_code_run(&state, pages_ + At(WIDE_SITE_PASSES), 1);
+        fixture::Require(state.r12 == Address(recorder.data()) && state.r14 == Address(list) && state.r15 == Address(list) &&
+                             (form.later ? state.rdx : state.r10) == list[2], __LINE__, "the render thread goes on with its list");
+        return covered_;
+    }
+    // How many passes the game has: none before it has made them.
+    void ListPasses(uint32_t count) {
+        renderer_[pass_.list / 8] = count ? Address(Pass(0)) : 0;
+        renderer_[pass_.list / 8 + 1] = count ? Address(Pass(count)) : 0;
+    }
+    // The shape around the centre that Covers() was told to keep, 0 for all of the picture.
+    static double Kept() { return covered_; }
+
+    // The matrix a layer is queued with, by the game's own instructions; its pass has to be Set() before.
+    Matrix Queue(const SpriteLayer& layer, uint32_t pass = kInterfacePass) {
+        const auto [file, elements] = MakeFile(layer);
+        return Queue(file, elements, layer.matrix, layer.opacity, pass, layer.shade);
+    }
+    // A command as the game makes it, without its code. Only the file is shared: for several threads with one layer.
+    void Fabricate(std::array<uint64_t, 0x300 / 8>& command, std::array<uint64_t, 0x200 / 8>& resource, const SpriteLayer& layer) const {
+        Fabricate(command, resource, reinterpret_cast<const uint8_t*>(made_file_.data()), KeyframesOf(made_file_), layer.matrix, layer.opacity, layer.shade);
+    }
+    const uint64_t* PassList() const { return &renderer_[pass_.list / 8 - 1]; }
+    std::pair<const uint8_t*, Keyframes> MakeFile(const SpriteLayer& layer) {
+        constexpr size_t kSprites = 0x200, kParts = 0x1000, kColours = 0x1100, kSpriteSize = 20, kElementCount = 16, kMostPoints = 64;
+        constexpr size_t kAreas = 0x1400, kPositions = kAreas + kMostPoints * 48;
+        static_assert(kPositions + kMostPoints * 48 <= kFileBytes);
+        std::array<uint64_t, kFileBytes / 8>& file = made_file_;
+        auto* const bytes = reinterpret_cast<uint8_t*>(file.data());
+        const uint16_t count = uint16_t(layer.sprites.size());
+        fixture::Require(kSprites + count * kSpriteSize <= kParts && layer.part.size() < 0x18, __LINE__, "the layer fits the made-up file");
+        file.fill(0);
+        for (const auto& [field, at] : {std::pair<size_t, size_t>{0xb0, kColours}, {0xb8, kAreas}, {0xc0, kPositions}, {0xd0, kSprites}, {0xf8, kParts}}) {
+            file[field / 8] = Address(bytes + at);
+        }
+        for (size_t i = 0; i < count; ++i) {
+            uint8_t* const sprite = bytes + kSprites + i * kSpriteSize;
+            sprite[5] = uint8_t((layer.sprites[i].plain ? 4 : 1) | (layer.sprites[i].masked ? 0x10 : 0));
+            sprite[7] = layer.sprites[i].texture;
+            const uint16_t own = uint16_t(std::min<size_t>(i, kMostPoints - 1));
+            const uint32_t position = own;
+            std::memcpy(sprite + 12, &own, 2);
+            std::memcpy(sprite + 16, &position, 4);
+            for (const auto& [table, box] : {std::pair{kAreas, layer.sprites[i].area}, std::pair{kPositions, layer.sprites[i].box.value_or(layer.bounds)}}) {
+                const auto& [left, low, right, high] = box;
+                const std::array<float, 12> points{(left + right) / 2, (low + high) / 2, left, low, right, low, right, high, left, high, left, low};
+                std::memcpy(bytes + table + own * sizeof(points), points.data(), sizeof(points));
+            }
+        }
+        std::memcpy(bytes + kParts + 0x10, layer.part.data(), layer.part.size());
+        for (size_t point = 0; point < 6; ++point) {
+            std::memcpy(bytes + kColours + 4 * point, layer.colour.data(), 4);
+            if (point) bytes[kColours + 4 * point + 3] = uint8_t(layer.colour[3] * layer.corners[(point - 1) % 4] / 255);
+        }
+        // Elements lie side by side; what follows the one shown is never what a layer is made of.
+        constexpr std::array<float, 4> kOther{-1441.5f, -607, 1301, 840};
+        constexpr uint32_t kFlags = 0x40001;
+        for (size_t i = 0; i < kElementCount; ++i) {
+            uint8_t* const element = bytes + kElements + i * kElementSize;
+            std::memcpy(element, i == 1 ? layer.bounds.data() : kOther.data(), 16);
+            std::memcpy(element + 0x16, &count, 2);
+            std::memcpy(element + 0x18, &kFlags, 4);
+        }
+        return {bytes, KeyframesOf(file)};
+    }
+    // The same with elements of a sprite file as the game has it in memory.
+    Matrix Queue(const uint8_t* file, const Keyframes& elements, const Matrix& matrix, uint8_t opacity = 0xff, uint32_t pass = kInterfacePass,
+                 std::array<uint8_t, 3> shade = {0xff, 0xff, 0xff}) {
+        constexpr size_t kMatrix = 0x10;
+        alignas(16) std::array<uint64_t, 0x300 / 8> command{};
+        std::array<uint64_t, 0x200 / 8> resource{};
+        auto* const bytes = reinterpret_cast<uint8_t*>(command.data());
+        Fabricate(command, resource, file, elements, matrix, opacity, shade);
+        const Probe probe(*this, WIDE_SITE_LAYER);
+        if (real) {
+            const CommandLayout& layout = Layout();
+            command[layout.resource / 8] = 0; // the game's instructions put these there
+            std::fill_n(command.begin() + std::ptrdiff_t(layout.elements / 8), elements.size(), uint64_t(0));
+            MakeCommand(bytes, resource.data(), elements, pass);
+            ReadCommand(bytes, file, elements);
+        } else {
+            const auto before = command;
+            const std::array<uint64_t, 0x100 / 8> transform{};
+            EndAt(At(WIDE_SITE_LAYER) + Site(WIDE_SITE_LAYER).length);
+            GuestState state = Registers();
+            state.r12 = Address(bytes);
+            state.rcx = Address(Pass(pass));
+            state.rsi = Address(transform.data());
+            guest_code_run(&state, pages_ + At(WIDE_SITE_LAYER), 1);
+            auto after = command;
+            std::memcpy(reinterpret_cast<uint8_t*>(after.data()) + kMatrix, matrix.data(), sizeof(matrix));
+            fixture::Require(state.r12 == Address(bytes) && state.rcx == Address(Pass(pass)) && after == before, __LINE__,
+                             "nothing but the matrix of the layer is changed");
+        }
+        Matrix queued;
+        std::memcpy(queued.data(), bytes + kMatrix, sizeof(queued));
+        return queued;
+    }
+
+    // The registers a hooked place leaves, or the same place without the hook.
+    GuestState Leaves(WideSite site, GuestState state) {
+        const Probe probe(*this, site);
+        EndAt(At(site) + Site(site).length);
+        guest_code_run(&state, pages_ + At(site), 1);
+        return state;
+    }
+    const uint8_t* PassAt(uint32_t id) { return Pass(id); }
     void ShowIllustration(WideSite site) {
         GuestState state = Registers();
         const Corners corners;
@@ -592,12 +787,86 @@ private:
         }
     }
 
+    static constexpr size_t kElements = 0x1200, kElementSize = 28;
+    static Keyframes KeyframesOf(const std::array<uint64_t, kFileBytes / 8>& file) {
+        const uint8_t* const first = reinterpret_cast<const uint8_t*>(file.data()) + kElements;
+        return {first, first + kElementSize, first + 2 * kElementSize, first + 3 * kElementSize};
+    }
+    const CommandLayout& Layout() const { return form.later ? kLaterCommand : kEarlierCommand; }
+    void Fabricate(std::array<uint64_t, 0x300 / 8>& command, std::array<uint64_t, 0x200 / 8>& resource, const uint8_t* file, const Keyframes& elements,
+                   const Matrix& matrix, uint8_t opacity, std::array<uint8_t, 3> shade) const {
+        const CommandLayout& layout = Layout();
+        resource[layout.file / 8] = Address(file);
+        command[layout.resource / 8] = Address(resource.data());
+        for (size_t i = 0; i < elements.size(); ++i) {
+            command[layout.elements / 8 + i] = Address(elements[i]);
+        }
+        auto* const bytes = reinterpret_cast<uint8_t*>(command.data());
+        std::memcpy(bytes + 0x10, matrix.data(), sizeof(matrix));
+        bytes[layout.opacity] = opacity;
+        std::memcpy(bytes + layout.opacity - shade.size(), shade.data(), shade.size());
+    }
+    // The game's own instructions fill the command, pass the hook and work out the queue.
+    void MakeCommand(uint8_t* command, const uint64_t* resource, const Keyframes& elements, uint32_t pass) {
+        const LayerCode& code = LayerCodeOf(form.build);
+        step_ = Text("a layer's command made at 0x%x", code.maker);
+        std::array<uint64_t, 0x300 / 8> owner{};
+        const std::array<uint64_t, 0x100 / 8> transform{}, flags{}, keyframe{};
+        owner[1] = Address(resource);
+        alignas(16) std::array<uint64_t, 0x200 / 8> frame{};
+        const auto local = [&](int below) -> uint64_t& { return frame[(0x180 - size_t(below)) / 8]; };
+        GuestState state = Registers();
+        state.rbp = Address(frame.data()) + 0x180;
+        state.r12 = Address(command);
+        local(code.pass) = Address(Pass(pass));
+        local(code.next) = Address(elements[2]);
+        if (form.later) {
+            state.rbx = Address(owner.data());
+            state.r14 = Address(flags.data());
+            state.rsi = Address(transform.data());
+            state.rdi = Address(keyframe.data());
+            local(0xc8) = Address(elements[0]);
+            state.r13 = Address(elements[1]);
+            state.rdx = Address(elements[3]);
+        } else {
+            state.r14 = Address(owner.data());
+            state.rbx = Address(flags.data());
+            state.r15 = Address(transform.data());
+            state.rsi = Address(keyframe.data());
+            state.rdi = Address(elements[0]);
+            local(0xf8) = Address(elements[1]);
+            state.r8 = Address(elements[3]);
+        }
+        EndAt(code.queues);
+        guest_code_run(&state, pages_ + code.maker, 1);
+        const uint64_t queue = Address(Pass(pass)) + pass_.frame + Pass(pass)[pass_.frame_index] * uint64_t(pass_.frame_size);
+        fixture::Require(state.rsi == Address(command) && state.rdi == queue, __LINE__, "the game queues the command in the pass the hook was told");
+    }
+    // The game's own instructions take the sprites and the element shown from the command.
+    void ReadCommand(uint8_t* command, const uint8_t* file, const Keyframes& elements) {
+        const LayerCode& code = LayerCodeOf(form.build);
+        step_ = Text("a layer's command read at 0x%x", code.reader);
+        alignas(16) std::array<uint64_t, 0x400 / 8> frame{};
+        GuestState state = Registers();
+        state.rbp = Address(frame.data()) + 0x300;
+        (form.later ? state.rbx : state.r15) = Address(command);
+        EndAt(code.reader_end);
+        guest_code_run(&state, pages_ + code.reader, 1);
+        uint64_t sprites;
+        std::memcpy(&sprites, file + 0xd0, 8);
+        fixture::Require(state.r12 == sprites && (form.later ? state.rsi : state.r14) == Address(elements[1]), __LINE__,
+                         "the game draws the sprites of the file, by the element shown");
+    }
+
     static uint64_t Address(const void* at) { return reinterpret_cast<uint64_t>(at); }
+public:
     static GuestState Registers() {
         GuestState state{};
         state.rflags = 0x202;
         return state;
     }
+
+private:
     void CallWithNumbers(uint32_t function, void* object, std::array<float, 5> numbers) {
         GuestState state = Registers();
         state.rdi = Address(object);
@@ -629,7 +898,7 @@ private:
     }
     void Allocate(uint64_t size) {
         size_ = size;
-        room_ = size + wide_view_stub_bytes() + 0x100;
+        room_ = size + wide_view_stub_bytes() + 0x100 + kOtherStubs;
         pages_ = test_pages(room_, 1);
         if (!pages_) {
             throw std::runtime_error("no memory for the game's image");
@@ -745,8 +1014,6 @@ private:
         }
         // The engine it asks for has only a renderer, and that only its passes.
         engine_[8] = Address(renderer_);
-        renderer_[pass_.list / 8] = Address(Pass(0));
-        renderer_[pass_.list / 8 + 1] = Address(Pass(kPasses));
         std::vector<uint8_t> getter{0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0xc3};
         const uint64_t engine = Address(engine_);
         std::memcpy(&getter[2], &engine, 8);
@@ -758,11 +1025,12 @@ private:
     }
 
     static inline WideGame* active_ = nullptr;
-    static inline int covered_ = 0;
+    static inline float covered_ = 0;
     const PassLayout pass_;
     uint8_t* pages_ = nullptr;
     uint64_t size_ = 0, entry_ = 0;
     size_t room_ = 0;
+    static constexpr size_t kOtherStubs = 0x2000; // for hooks of other features
     bool installed_ = false;
     TsrSize picture_ = kFullHd;
     std::string step_ = "nothing";
@@ -772,6 +1040,7 @@ private:
     std::vector<uint8_t> original_;
     std::vector<uint64_t> passes_;
     std::vector<std::pair<uint32_t, std::vector<uint8_t>>> changes_;
+    std::array<uint64_t, kFileBytes / 8> made_file_{};
     uint64_t engine_[16] = {}, renderer_[16] = {}, seen_[8] = {};
 };
 

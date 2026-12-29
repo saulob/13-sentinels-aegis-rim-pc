@@ -1,4 +1,5 @@
 #include "module_diagnostics.h"
+#include "guest_hook.h"
 #include "call_site.h"
 #include "module_history.h"
 #include "startup_phase.h"
@@ -333,6 +334,7 @@ void module_diagnostics_report_backtrace(const CONTEXT *fault, uintptr_t guest_b
         const uintptr_t pc = (uintptr_t)context.Rip;
         describe_pc(text, sizeof(text), pc, guest_base, guest_size);
         fprintf(stderr, "Crash: frame %u %p %s\n", frame, (void *)pc, text);
+        if (guest_hook_describe(text, sizeof(text), pc)) fprintf(stderr, "Crash: frame %u is in the port's code, %s\n", frame, text);
         if (context.Rsp < stack_low || context.Rsp + sizeof(uint64_t) > stack_high) break;
         DWORD64 image_base = 0;
         const RUNTIME_FUNCTION *function = RtlLookupFunctionEntry(frame ? pc - 1 : pc, &image_base, NULL);

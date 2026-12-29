@@ -1,5 +1,7 @@
 #include "guest_hook.h"
 
+#include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
 
 enum { STUB_ALIGN = 16 };
@@ -113,6 +115,64 @@ GuestHookStatus guest_hooks_verify(const uint8_t *image, uint64_t size, uint64_t
     return GUEST_HOOK_OK;
 }
 
+/* The latest stubs written, for guest_hook_place(): more than the port has hooks. */
+enum { MOST_KNOWN = 96 };
+static struct {
+    atomic_uintptr_t stub; /* 0: free. Written last */
+    const char *name;
+    uint32_t offset, code;
+    uint8_t length;
+} known[MOST_KNOWN];
+static atomic_uint next_known;
+
+static void forget_stubs(uintptr_t from, size_t size) {
+    for (size_t i = 0; i < MOST_KNOWN; ++i) {
+        const uintptr_t stub = atomic_load(&known[i].stub);
+        if (stub && stub < from + size && from < stub + guest_hook_stub_size()) atomic_store(&known[i].stub, 0);
+    }
+}
+
+static void remember_stub(const uint8_t *stub, const GuestHook *hook, const uint8_t *code) {
+    const unsigned slot = atomic_fetch_add(&next_known, 1) % MOST_KNOWN;
+    atomic_store(&known[slot].stub, 0);
+    known[slot].name = hook->name;
+    known[slot].offset = hook->offset;
+    known[slot].length = hook->length;
+    known[slot].code = (uint32_t)(code - stub);
+    atomic_store_explicit(&known[slot].stub, (uintptr_t)stub, memory_order_release);
+}
+
+static const char *stub_part(uint32_t into, uint32_t code) {
+    enum { CALLED = sizeof(stub_save) + 8, RETURNED = CALLED + 2 };
+    return into < CALLED      ? "saving the game's registers"
+           : into < RETURNED  ? "calling the port's handler"
+           : into == RETURNED ? "back from the port's handler"
+           : into < code      ? "restoring the game's registers"
+                              : "the replaced instructions of the game and the way back";
+}
+
+int guest_hook_place(uintptr_t address, GuestHookPlace *place) {
+    const uint32_t size = (uint32_t)guest_hook_stub_size();
+    for (size_t i = 0; i < MOST_KNOWN; ++i) {
+        const uintptr_t stub = atomic_load_explicit(&known[i].stub, memory_order_acquire);
+        if (!stub || address - stub >= size) continue;
+        const uint32_t into = (uint32_t)(address - stub);
+        *place = (GuestHookPlace){known[i].name, stub_part(into, known[i].code), known[i].offset, known[i].offset + known[i].length,
+                                  into, size, known[i].length};
+        return 1;
+    }
+    return 0;
+}
+
+int guest_hook_describe(char *out, size_t size, uintptr_t address) {
+    GuestHookPlace place;
+    if (!guest_hook_place(address, &place)) return 0;
+    snprintf(out, size, "hook \"%s\" of guest offset 0x%x (%u bytes), +0x%x of its stub of 0x%x bytes: %s; the game goes on at 0x%x",
+             place.name ? place.name : "", (unsigned)place.offset, (unsigned)place.length, (unsigned)place.into, (unsigned)place.stub_size,
+             place.part, (unsigned)place.resume);
+    return 1;
+}
+
 static uint8_t *emit(uint8_t *at, const void *data, size_t length) {
     memcpy(at, data, length);
     return at + length;
@@ -130,6 +190,7 @@ GuestHookStatus guest_hooks_install(uint8_t *image, uint64_t size, uint64_t entr
             (int64_t)(intptr_t)(stubs + i * stride) - (int64_t)(intptr_t)(image + hooks[i].offset + 5);
         if (distance > INT32_MAX || distance < INT32_MIN) return GUEST_HOOK_NO_ROOM;
     }
+    forget_stubs((uintptr_t)stubs, count * stride);
     for (size_t i = 0; i < count; ++i) {
         const GuestHook *hook = &hooks[i];
         uint8_t *stub = stubs + i * stride;
@@ -139,6 +200,7 @@ GuestHookStatus guest_hooks_install(uint8_t *image, uint64_t size, uint64_t entr
         at = emit(at, stub_save, sizeof(stub_save));
         at = emit(at, &handler, 8);
         at = emit(at, stub_call, sizeof(stub_call));
+        remember_stub(stub, hook, at + (is_relative_branch(hook) && hook->original[0] == 0xe8 ? sizeof(stub_skip_call) : sizeof(stub_skip_return)));
         if (is_relative_branch(hook)) {
             int32_t displacement;
             memcpy(&displacement, hook->original + 1, 4);

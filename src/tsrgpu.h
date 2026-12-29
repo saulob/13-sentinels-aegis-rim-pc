@@ -30,8 +30,9 @@ int tsrgpu_init(const TsrGpuConfig *config);
 void tsrgpu_display_size(int *display_width, int *display_height, int *window_width, int *window_height);
 /* The size of the game's main picture when it is not a 16:9 one: tsrgpu_read_back_surface keeps its original part. */
 void tsrgpu_set_picture_size(uint32_t width, uint32_t height);
-/* Covers what that picture shows outside the original 16:9 one with black, until told otherwise. Any thread. */
-void tsrgpu_cover_outside(int covered);
+/* Covers with black what that picture shows outside its middle part of this shape, 0 for nothing, until told otherwise.
+ * Any thread. */
+void tsrgpu_cover_outside(float kept);
 /* Function for an imported NID ("NID#lib"), or 0 when the video core does not provide it. */
 uintptr_t tsrgpu_resolve(const char *scoped_nid);
 /* Called first by the loader's fault handler: 1 when a GPU page-tracking fault was handled. */

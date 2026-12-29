@@ -68,6 +68,19 @@ GuestHookStatus guest_hooks_install(uint8_t *image, uint64_t size, uint64_t entr
                                     const GuestHook *hooks, size_t count, uint8_t *stubs, size_t stubs_size,
                                     size_t *bad);
 
+typedef struct {
+    const char *name, *part; /* of the hook, and what its stub does there */
+    uint32_t offset, resume; /* image offsets: the replaced code, and where the game goes on */
+    uint32_t into, stub_size;
+    uint8_t length;
+} GuestHookPlace;
+
+/* The hook whose stub an address is in, 0 for any other address. For a fault handler: no lock, allocation or read of
+ * the stub. */
+int guest_hook_place(uintptr_t address, GuestHookPlace *place);
+/* The same as text for the crash report. */
+int guest_hook_describe(char *out, size_t size, uintptr_t address);
+
 #ifdef __cplusplus
 }
 #endif

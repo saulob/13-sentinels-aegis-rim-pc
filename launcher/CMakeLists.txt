@@ -274,6 +274,20 @@ add_executable(tsr-cheats-ui-tests EXCLUDE_FROM_ALL ../tests/cheats_ui_tests.cpp
     ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_settings.cpp)
 target_link_libraries(tsr-cheats-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
 target_include_directories(tsr-cheats-ui-tests PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
+# The Cheats key from the settings file to the page it opens; the counterproofs compile the port's files with one defect each.
+add_executable(tsr-cheats-hotkey-tests EXCLUDE_FROM_ALL ../tests/cheats_hotkey_tests.cpp cheats_page.cpp
+    ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_options_input.cpp ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_options_menu.cpp
+    ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_settings.cpp)
+set(TSR_FAULTY_RULES)
+foreach(rule cheats_page tsr_options_input tsr_settings)
+    list(APPEND TSR_FAULTY_RULES ../tests/cheats_window_ultrawide_defects/${rule}.cpp)
+endforeach()
+add_executable(tsr-cheats-hotkey-counterproofs EXCLUDE_FROM_ALL ../tests/cheats_hotkey_counterproofs.cpp
+    ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_options_menu.cpp ${TSR_FAULTY_RULES})
+foreach(test tsr-cheats-hotkey-tests tsr-cheats-hotkey-counterproofs)
+    target_link_libraries(${test} PRIVATE tsr_launcher_core trg_launcher_headless)
+    target_include_directories(${test} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/gpu/shim)
+endforeach()
 # Aspect Ratio, True Ultrawide and True Aspect Ratio in the launcher and in the in-game Options menu.
 add_executable(tsr-ultrawide-ui-tests EXCLUDE_FROM_ALL ../tests/ultrawide_ui_tests.cpp aspect_rows.cpp
     ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_options_input.cpp ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_options_menu.cpp
@@ -300,7 +314,8 @@ foreach(test tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnos
         tsr-bugreports04-discovery-tests tsr-bugreports04-preservation-tests tsr-bugreports04-discovery-counterproofs
         tsr-bug-report-feedback-tests tsr-bug-report-ui-tests
         tsr-menu-buttons-ui-tests
-        tsr-cheats-ui-tests tsr-ultrawide-ui-tests tsr-mods-tests tsr-mod-install-tests tsr-russian-translation-tests tsr-localization-tests tsr-mods-ui-tests)
+        tsr-cheats-ui-tests tsr-cheats-hotkey-tests tsr-cheats-hotkey-counterproofs
+        tsr-ultrawide-ui-tests tsr-mods-tests tsr-mod-install-tests tsr-russian-translation-tests tsr-localization-tests tsr-mods-ui-tests)
     target_compile_definitions(${test} PRIVATE TSR_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     set_target_properties(${test} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     target_compile_options(${test} PRIVATE -Wall -Wextra)

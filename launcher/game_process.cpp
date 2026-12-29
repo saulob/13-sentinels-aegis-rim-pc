@@ -177,7 +177,9 @@ bool CreateGameProcess(const std::filesystem::path& executable, const std::vecto
         return false;
     }
     g_game = process;
-    std::printf("Launcher: game process %lu created\n", process.dwProcessId);
+    // Before this window closes: only the program in front can let the game's window come to the front.
+    const bool allowed = AllowSetForegroundWindow(process.dwProcessId) != FALSE;
+    std::printf("Launcher: game process %lu created, %s come to the front\n", process.dwProcessId, allowed ? "may" : "may not");
     return true;
 }
 #else

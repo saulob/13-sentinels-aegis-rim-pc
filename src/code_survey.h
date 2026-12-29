@@ -14,9 +14,9 @@
 extern "C" {
 #endif
 
-#define CODE_SURVEY_CHECKS 8
+#define CODE_SURVEY_CHECKS 12
 #define CODE_SURVEY_RANGES 96
-#define CODE_SURVEY_POINTS 32
+#define CODE_SURVEY_POINTS 40
 #define CODE_SURVEY_VALUES 4
 
 typedef struct {

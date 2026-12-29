@@ -485,8 +485,9 @@ void TestBackends() {
     const fs::path video = fs::path(TSR_SOURCE_DIR) / "gpu" / "shadps4" / "video_core";
     const std::string vulkan = ReadText(video / "renderer_vulkan" / "vk_presenter.cpp");
     const std::string opengl = ReadText(video / "renderer_opengl" / "gl_presenter.cpp");
-    CHECK(vulkan.find("MakeImageBlitFit(frame->width, frame->height, extent.width, extent.height)") != std::string::npos);
-    CHECK(vulkan.find("FitImage(") != std::string::npos && opengl.find("FitInside(") != std::string::npos);
+    // What these two do is tested in ultrawide_renderers_tests.cpp.
+    CHECK(vulkan.find("RecordPicture(cmdbuf, frame->image, frame->width, frame->height, swapchain_image, extent,") != std::string::npos);
+    CHECK(opengl.find("DrawPicture(state,") != std::string::npos);
     CHECK(vulkan.find("Framing") == std::string::npos && opengl.find("Framing") == std::string::npos);
     CHECK(vulkan.find("aspect_ratio") == std::string::npos && opengl.find("aspect_ratio") == std::string::npos);
     // ANGLE's minimum texture size covers the largest render target.

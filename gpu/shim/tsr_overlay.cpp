@@ -85,7 +85,7 @@ std::vector<TsrPng::Image> choice_pictures;
 std::vector<ImTextureData*> choice_textures, choice_retired;
 std::atomic<bool> choice_retiring{false};
 float base_scale = 1.0f;
-std::atomic<bool> outside_covered{false};
+std::atomic<float> outside_kept{0.0f}; // the shape left uncovered, 0 for all of the picture
 
 // Present rate for the FPS counter.
 std::chrono::steady_clock::time_point last_present{};
@@ -108,14 +108,8 @@ std::string OverlayText() {
 // Everything else of the overlay is drawn over it. The game's own fades are under it.
 void CoverOutside(u32 width, u32 height) {
     const auto& s = TsrSettings::Get();
-    const int image_width = s.image_width, image_height = s.image_height;
-    if (!outside_covered || image_width <= 0 || image_height <= 0) {
-        return;
-    }
-    const TsrPicture::Area shown = s.presentation == TsrGraphics::Stretch
-                                       ? TsrPicture::Area{0, 0, int(width), int(height)}
-                                       : TsrPicture::Fit(image_width, image_height, int(width), int(height));
-    const TsrPicture::Outside outside = TsrPicture::OutsideOriginal(shown, float(image_width) / float(image_height));
+    const TsrPicture::Outside outside = TsrPicture::Cover(s.image_width, s.image_height, int(width), int(height),
+                                                          s.presentation == TsrGraphics::Stretch, outside_kept);
     if (!outside.any) {
         return;
     }
@@ -525,8 +519,8 @@ void SetLoading(bool active, u32 done, u32 total) {
     loading = active;
 }
 
-void SetOutsideCovered(bool covered) {
-    outside_covered = covered;
+void SetOutsideCovered(float kept) {
+    outside_kept = kept;
 }
 
 void ShowNotice(const std::string& text) {
@@ -537,7 +531,7 @@ void ShowNotice(const std::string& text) {
 bool Visible() {
     const auto& s = TsrSettings::Get();
     return initialized && (loading || background_total || TsrOptionsInput::Open() || text_entry_active || choice_active ||
-                           choice_retiring || s.show_fps || outside_covered || NoticeShown());
+                           choice_retiring || s.show_fps || outside_kept > 0.0f || NoticeShown());
 }
 
 void SetDisplayScale(float scale) {

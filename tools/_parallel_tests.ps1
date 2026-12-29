@@ -26,19 +26,19 @@ function New-Tail([string]$Path) { [pscustomobject]@{ Path = $Path; At = [long]0
 
 # --- UbuntuBuild
 
-function Start-LinuxLane([object[]]$Entries, [int]$Seconds, [string]$Folder) {
+function Start-LinuxLane([object[]]$Entries, [int]$Seconds, [string]$Folder, [int]$Jobs = 1) {
     $wsl = Get-WslProgram
     $problem = Get-LinuxProblem $wsl
     if ($problem) { Skip-Platform $Entries $problem; return }
     $checkout = ConvertTo-LinuxPath $wsl $root
-    $arguments = "-d UbuntuBuild --exec /usr/bin/env $((Get-LinuxTestPaths $wsl) -join ' ') /bin/bash `"$checkout/tools/test-linux.sh`" --test-timeout $Seconds $(($Entries | ForEach-Object { $_.Target }) -join ' ')"
+    $arguments = "-d UbuntuBuild --exec /usr/bin/env $((Get-LinuxTestPaths $wsl) -join ' ') /bin/bash `"$checkout/tools/test-linux.sh`" --test-timeout $Seconds$(if ($Jobs -gt 1) { " --test-jobs $Jobs" }) $(($Entries | ForEach-Object { $_.Target }) -join ' ')"
     $output = Join-Path $Folder 'linux.log'
     Send-Marker 'run' 'Linux', 'build'
     Show-Line "> $wsl $arguments"
     [pscustomobject]@{
         Entries = $Entries; Tail = (New-Tail $output); Process = (Start-FileProcess $wsl $arguments $output)
         Clock = [Diagnostics.Stopwatch]::StartNew(); Limit = 3600 + $Seconds * $Entries.Count
-        Queue = (New-Object System.Collections.Generic.Queue[object]); Test = ''; Building = $true; Broken = $false
+        Queue = (New-Object System.Collections.Generic.Queue[object]); Test = ''; Building = $true; Broken = $false; Together = $false
         Lines = (New-Object System.Collections.Generic.List[string]); Done = $false; TimedOut = $false
     }
 }
@@ -74,14 +74,18 @@ function Write-LinuxLane($Lane) {
             }
             $Lane.Test = ''
             $Lane.Lines.Clear()
-        } elseif ($item.Line -match '^==> Test (\S+)$') {
-            $name = $Matches[1]
+        } elseif ($item.Line -match '^TIME (mirror|preparation|build|tests) (\d+)$') {
+            Send-Info "Linux $($Matches[1])" "$($Matches[2]) s"
+        } elseif ($item.Line -match '^(TEST-START|==> Test) (\S+)$') {
+            $started, $name = ($Matches[1] -eq 'TEST-START'), $Matches[2]
             Send-LinuxBuild $Lane $(if ($Lane.Broken) { Result 'FAIL' 'a test did not build' } else { Result 'PASS' }) $item.At
             $Lane.Test = $name
             $Lane.Lines.Clear()
-            Send-Marker 'run' 'Linux', $name
+            # Of several at once the block of one comes after its start, when it is over.
+            if ($started -or -not $Lane.Together) { Send-Marker 'run' 'Linux', $name }
+            if ($started) { $Lane.Together = $true }
         } else {
-            if (-not $Lane.Test -and $item.Line -match '^(FAILED: |ninja: (error|build stopped))') { $Lane.Broken = $true }
+            if ($Lane.Building -and $item.Line -match '^(FAILED: |ninja: (error|build stopped))') { $Lane.Broken = $true }
             $Lane.Lines.Add($item.Line)
         }
     }
@@ -146,7 +150,12 @@ function Write-ProgramResult($Job) {
     Complete-Entry $Job.Entry (Get-RunResult $run $TimeoutSeconds) $Job.Clock.Elapsed.TotalSeconds
 }
 
-function Invoke-ParallelTests([object[]]$Plan, [int]$Seconds, [int]$Most, [string[]]$First) {
+# The longest first, so that none of them is left to run alone at the end.
+function Get-LongestFirst([object[]]$Entries, [string[]]$First) {
+    @($First | ForEach-Object { $name = $_; $Entries | Where-Object { $_.Target -eq $name } }) + @($Entries | Where-Object { $First -notcontains $_.Target })
+}
+
+function Invoke-ParallelTests([object[]]$Plan, [int]$Seconds, [int]$Most, [string[]]$First, [int]$LinuxMost = 1) {
     $folder = Join-Path ([IO.Path]::GetTempPath()) "tsr-parallel-$PID"
     New-Item -ItemType Directory -Force -Path $folder | Out-Null
     Send-Marker 'lanes' $Most
@@ -164,14 +173,13 @@ function Invoke-ParallelTests([object[]]$Plan, [int]$Seconds, [int]$Most, [strin
                 Sync-GpuDependencies | ForEach-Object { Show-Line "$_" }
             }
         }
-        if ($linux.Count) { $lane = Start-LinuxLane $linux $Seconds $folder }
+        if ($linux.Count) { $lane = Start-LinuxLane (Get-LongestFirst $linux $First) $Seconds $folder $LinuxMost }
         $queue = New-Object System.Collections.Generic.Queue[object]
         if ($windows.Count) {
             $built = Invoke-WindowsBuild $windows $folder $lane
             if ($built) {
-                # The longest first, so that none of them is left to run alone at the end.
-                $ordered = @($First | ForEach-Object { $name = $_; $windows | Where-Object { $_.Target -eq $name } }) + @($windows | Where-Object { $First -notcontains $_.Target })
-                foreach ($entry in $ordered) {
+                $running = [Diagnostics.Stopwatch]::StartNew()
+                foreach ($entry in Get-LongestFirst $windows $First) {
                     $exe = Join-Path $buildDir "bin\$($entry.Target).exe"
                     if ($built[$entry.Target] -and (Test-Path -LiteralPath $exe)) { $queue.Enqueue($entry); continue }
                     Send-Begin 'Windows' $entry.Target
@@ -202,6 +210,7 @@ function Invoke-ParallelTests([object[]]$Plan, [int]$Seconds, [int]$Most, [strin
                 Write-ProgramResult $job
                 $job.Process.Dispose()
                 $null = $active.Remove($job)
+                if (-not $queue.Count -and -not $active.Count) { Send-Info 'Windows tests' "$([int]$running.Elapsed.TotalSeconds) s" }
             }
             Write-LinuxLane $lane
         }

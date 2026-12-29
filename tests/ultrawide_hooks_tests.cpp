@@ -10,6 +10,7 @@
 #include "cheats.h"
 #include "log_scrubber.h"
 #include "lzcnt_compat.h"
+#include "menu_buttons.h"
 #include "settings.h"
 #include "tsr_launcher.h"
 
@@ -478,7 +479,7 @@ void Diagnosis() {
     CHECK(Has(on, "Settings: Aspect Ratio 21:9 Ultrawide, True Ultrawide on, True Aspect Ratio off") && Has(on, "in effect for 3440:1440"));
     CHECK(Has(line("display_aspect = 21:9\n", &original), "original 16:9 picture (True Ultrawide is off)"));
     CHECK(Has(line("", nullptr), "Settings: Aspect Ratio 16:9 Original, True Ultrawide off, True Aspect Ratio off"));
-    const std::string logged = "Aspect Ratio: True Ultrawide in effect, shape 3440:1440 of the display, 29 places of CUSA19610-1.02 set, "
+    const std::string logged = "Aspect Ratio: True Ultrawide in effect, shape 3440:1440 of the display, 30 places of CUSA19610-1.02 set, "
                                "render target 2580x1080, 16:9 part 1920x1080\n";
     const PrivateFacts somebody{{"marina.silva"}, {"THEIR-PC"}, {"C:\\Users\\marina.silva"}, {"D:\\Games\\13S"}};
     CHECK(ScrubText(logged, somebody) == logged && ScrubText(on, somebody) == on); // a report keeps all of it
@@ -782,9 +783,23 @@ void UnknownWithoutHooks() {
 
 // ---------------------------------------------------- everything the loader installs ---
 
+// The nine builds of the catalog, each with its own image.
+template <typename Run> void ForEachBuild(Run&& run) {
+    size_t missing = 0;
+    for (const GameBuild& build : SupportedBuilds()) {
+        const std::string key = BuildKey(build);
+        const About about(key);
+        if (std::optional<Guest> guest = OpenGuest(BootOf(key))) {
+            run(build, *guest);
+        } else {
+            ++missing;
+        }
+    }
+    MissingImages(missing, SupportedBuilds().size());
+}
 void WithEverythingElse() {
-    ForEachImage([](const WideForm& form, Guest& guest) {
-        const GameBuild& build = Supported(form.build);
+    ForEachBuild([](const GameBuild& build, Guest& guest) {
+        const std::string code = CodeBuildKey(build);
         const std::vector<uint8_t> start = guest.bytes;
         uint8_t* at = guest.stubs();
         const auto room = [&](size_t size) { return std::exchange(at, at + size); };
@@ -797,19 +812,19 @@ void WithEverythingElse() {
             const char* name;
             std::function<bool()> install;
         } steps[] = {
-            {"True Ultrawide", [&] { return wide_view_install(guest.image(), guest.size, guest.entry, form.build, size.width, size.height, wide, wide_view_stub_bytes(), why, sizeof(why)) == 1; }},
+            {"True Ultrawide", [&] { return wide_view_install(guest.image(), guest.size, guest.entry, code.c_str(), size.width, size.height, wide, wide_view_stub_bytes(), why, sizeof(why)) == 1; }},
             {"its render target", [&] { return tsr_apply_resolution(guest.image(), guest.size, build.resolution_sites.data(), build.resolution_sites.size(), &size, why, sizeof(why)) == 1; }},
             {"CPU compatibility", [&] { return lzcnt_compat_install(guest.image(), guest.size, guest.entry, lzcnt, lzcnt_compat_stub_bytes(), nullptr) == LZCNT_COMPAT_OK; }},
-            {"Skip Intro", [&] { return skip_intro_install(guest.image(), guest.size, guest.entry, form.build, intro, skip_intro_stub_bytes()) != 0; }},
+            {"Skip Intro", [&] { return skip_intro_install(guest.image(), guest.size, guest.entry, code.c_str(), intro, skip_intro_stub_bytes()) != 0; }},
             {"Exit Game", [&] {
-                 const int installed = exit_game_install(guest.image(), guest.size, guest.entry, form.build, exit, exit_game_stub_bytes());
+                 const int installed = exit_game_install(guest.image(), guest.size, guest.entry, code.c_str(), exit, exit_game_stub_bytes());
                  exit_game_reset();
                  return installed != 0;
              }},
-            {"save thumbnails", [&] { return capture_readback_install(guest.image(), guest.size, guest.entry, form.build, readback, capture_readback_stub_bytes()) != 0; }},
+            {"save thumbnails", [&] { return capture_readback_install(guest.image(), guest.size, guest.entry, code.c_str(), readback, capture_readback_stub_bytes()) != 0; }},
             {"cheats", [&] {
                  cheats_start(nullptr);
-                 return cheat_sites_install(guest.image(), guest.size, guest.entry, form.build, cheats, cheat_sites_stub_bytes()) == CHEAT_COUNT;
+                 return cheat_sites_install(guest.image(), guest.size, guest.entry, code.c_str(), cheats, cheat_sites_stub_bytes()) == CHEAT_COUNT;
              }}};
         std::vector<std::vector<Span>> changes;
         for (const auto& step : steps) {
@@ -825,6 +840,7 @@ void WithEverythingElse() {
             }
             changes.push_back(changed);
         }
+        CHECK(menu_buttons_select(guest.image(), guest.size, code.c_str(), 1) == 1); // it patches nothing
         const std::vector<uint8_t> all = guest.bytes;
         wide_view_remove(guest.image());
         for (size_t step = 0; step < changes.size(); ++step) { // its places go back, the others' stay
@@ -883,15 +899,15 @@ void FailureAfterTheHooks() {
 }
 
 constexpr Scenario kScenarios[] = {
-    {111, "CUSA19610 1.00 [real image]", [] { SupportedBuild("CUSA19610-1.00", 30); }},
-    {112, "CUSA19610 1.01 [real image]", [] { SupportedBuild("CUSA19610-1.01", 30); }},
-    {113, "CUSA19610 1.02 [real image]", [] { SupportedBuild("CUSA19610-1.02", 29); }},
-    {114, "CUSA19620 1.00 [real image]", [] { SupportedBuild("CUSA19620-1.00", 30); }},
-    {115, "CUSA19620 1.01 [real image]", [] { SupportedBuild("CUSA19620-1.01", 30); }},
-    {116, "CUSA10602 1.00 [real image]", [] { SupportedBuild("CUSA10602-1.00", 30); }},
-    {117, "CUSA10602 1.03 [real image]", [] { SupportedBuild("CUSA10602-1.03", 30); }},
-    {118, "CUSA10602 1.04 [real image]", [] { SupportedBuild("CUSA10602-1.04", 29); }},
-    {119, "CUSA18093 VERSION 01.01 [real image]", [] { SupportedBuild("CUSA18093-1.00", 30); }},
+    {111, "CUSA19610 1.00 [real image]", [] { SupportedBuild("CUSA19610-1.00", 31); }},
+    {112, "CUSA19610 1.01 [real image]", [] { SupportedBuild("CUSA19610-1.01", 31); }},
+    {113, "CUSA19610 1.02 [real image]", [] { SupportedBuild("CUSA19610-1.02", 30); }},
+    {114, "CUSA19620 1.00 [real image]", [] { SupportedBuild("CUSA19620-1.00", 31); }},
+    {115, "CUSA19620 1.01 [real image]", [] { SupportedBuild("CUSA19620-1.01", 31); }},
+    {116, "CUSA10602 1.00 [real image]", [] { SupportedBuild("CUSA10602-1.00", 31); }},
+    {117, "CUSA10602 1.03 [real image]", [] { SupportedBuild("CUSA10602-1.03", 31); }},
+    {118, "CUSA10602 1.04 [real image]", [] { SupportedBuild("CUSA10602-1.04", 30); }},
+    {119, "CUSA18093 VERSION 01.01 [real image]", [] { SupportedBuild("CUSA18093-1.00", 31); }},
     {120, "other packaging of CUSA19620", AlternateEurope},
     {121, "equivalent executables", EquivalentExecutable},
     {122, "unknown build", UnknownBuild},

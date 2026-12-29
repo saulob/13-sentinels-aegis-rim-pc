@@ -60,6 +60,7 @@ static uint64_t module_count;
 static int entered_game;
 static int gpu_enabled;
 static char crash_build[96]="not a supported build";
+static char crash_picture[96]="original 16:9";
 
 static void fail(const char *message) { fprintf(stderr, "ERROR: %s\n", message); exit(1); }
 /* For failures after the GPU threads started: exit() would run destructors under them. */
@@ -153,6 +154,20 @@ static void illegal_instruction_text(char *out, size_t size, uint64_t rip, const
     snprintf(out,size,"Crash: illegal instruction %s\nCrash: CPU %s, has %s, AVX %s\nCrash: %s before it\n",text,name,
              *sets ? sets : "none of the game's extensions",avx_state_text(),counts);
 }
+/* The crash report's lines that tell a fault of the port's hooks from one of the game. */
+static void fault_details_text(char *out, size_t size, const uint8_t *code, size_t readable, int without_address) {
+    char bytes[3*16+1]="";
+    for (size_t i=0; i<readable && i<16; ++i) snprintf(bytes+3*i,4," %02x",code[i]);
+    static const char wide[]="Crash: wide hooks ";
+    snprintf(out,size,"Crash: picture %s\nCrash: code at RIP%s\n%s",crash_picture,*bytes ? bytes : " not readable",
+             without_address ? "Crash: the processor gives no address: most likely a pointer that is none, see the registers\n" : "");
+    const size_t used=strlen(out);
+    if (picture.kind!=TSR_ASPECT_NONE && used+sizeof(wide)+1<size) {
+        memcpy(out+used,wide,sizeof(wide));
+        wide_view_hook_text(out+used+sizeof(wide)-1,size-used-sizeof(wide));
+        strcat(out,"\n");
+    }
+}
 /* A TsrGraphicsCheck for the processor, which runs the game's PS4 (Jaguar) code directly. */
 static int cpu_usable(char *cause, size_t cause_size, char *advice, size_t advice_size) {
     char missing[96];
@@ -220,17 +235,22 @@ static LONG fatal_exception(EXCEPTION_POINTERS *info) {
         record->ExceptionCode==EXCEPTION_ACCESS_VIOLATION && record->NumberParameters>=2 ? (uintptr_t)record->ExceptionInformation[1] : (uintptr_t)game.Rip,
         (uintptr_t)image,0x20000000);
     fprintf(stderr,"Crash: game build %s\n",crash_build);
+    unsigned char code[16];
+    char text[1024];
+    SIZE_T readable=0;
+    if (!ReadProcessMemory(GetCurrentProcess(),(void *)c->Rip,code,sizeof(code),&readable)) readable=0;
+    fault_details_text(text,sizeof(text),code,readable,record->ExceptionCode==EXCEPTION_ACCESS_VIOLATION && record->NumberParameters>=2 &&
+                       record->ExceptionInformation[0]==0 && record->ExceptionInformation[1]==UINTPTR_MAX);
+    fputs(text,stderr);
     if (record->ExceptionCode==EXCEPTION_ILLEGAL_INSTRUCTION) {
-        unsigned char code[15];
-        char text[1024];
-        SIZE_T readable=0;
-        if (!ReadProcessMemory(GetCurrentProcess(),(void *)c->Rip,code,sizeof(code),&readable)) readable=0;
         illegal_instruction_text(text,sizeof(text),c->Rip,code,readable);
         fputs(text,stderr);
     }
     module_diagnostics_report_backtrace(&game,(uintptr_t)image,0x20000000);
     fprintf(stderr,"  rax=%016llx rbx=%016llx rcx=%016llx rdx=%016llx\n  rsi=%016llx rdi=%016llx rbp=%016llx rsp=%016llx\n",
             c->Rax,c->Rbx,c->Rcx,c->Rdx,c->Rsi,c->Rdi,c->Rbp,c->Rsp);
+    fprintf(stderr,"  r8=%016llx r9=%016llx r10=%016llx r11=%016llx\n  r12=%016llx r13=%016llx r14=%016llx r15=%016llx\n",
+            c->R8,c->R9,c->R10,c->R11,c->R12,c->R13,c->R14,c->R15);
     if (gpu_enabled) tsrgpu_dump_guest_writes(info);
     /* Top stack words: after a call through a null pointer [rsp] is the caller's return address. */
     uintptr_t words[8];
@@ -364,11 +384,25 @@ static void fault(int sig, siginfo_t *info, void *context) {
     { ssize_t written_=write(2, line, strlen(line)); (void)written_; }
     snprintf(line, sizeof(line), "Crash: game build %s\n", crash_build);
     { ssize_t written_=write(2, line, strlen(line)); (void)written_; }
+    unsigned char code[16];
+    char text[1024], hook[320];
+    struct iovec local={code,sizeof(code)}, remote={(void *)rip,sizeof(code)};
+    const ssize_t readable=process_vm_readv(getpid(),&local,1,&remote,1,0);
+    fault_details_text(text, sizeof(text), code, readable>0 ? (size_t)readable : 0, sig == SIGSEGV && info->si_code == SI_KERNEL);
+    { ssize_t written_=write(2, text, strlen(text)); (void)written_; }
+    if (guest_hook_describe(hook, sizeof(hook), rip)) {
+        snprintf(line, sizeof(line), "Crash: RIP is in the port's code, %s\n", hook);
+        ssize_t written_=write(2, line, strlen(line)); (void)written_;
+    }
+    static const struct { const char *name; int index; } registers[16]={
+        {"rax",REG_RAX},{"rbx",REG_RBX},{"rcx",REG_RCX},{"rdx",REG_RDX},{"rsi",REG_RSI},{"rdi",REG_RDI},{"rbp",REG_RBP},{"rsp",REG_RSP},
+        {"r8",REG_R8},{"r9",REG_R9},{"r10",REG_R10},{"r11",REG_R11},{"r12",REG_R12},{"r13",REG_R13},{"r14",REG_R14},{"r15",REG_R15}};
+    for (int i = 0; i < 16; ++i) {
+        snprintf(line, sizeof(line), "%s%s=%016llx%s", i % 4 ? " " : "  ", registers[i].name,
+                 (unsigned long long)uc->uc_mcontext.gregs[registers[i].index], i % 4 == 3 ? "\n" : "");
+        ssize_t written_=write(2, line, strlen(line)); (void)written_;
+    }
     if (sig == SIGILL) {
-        unsigned char code[15];
-        char text[1024];
-        struct iovec local={code,sizeof(code)}, remote={(void *)rip,sizeof(code)};
-        const ssize_t readable=process_vm_readv(getpid(),&local,1,&remote,1,0);
         illegal_instruction_text(text, sizeof(text), rip, code, readable>0 ? (size_t)readable : 0);
         { ssize_t written_=write(2, text, strlen(text)); (void)written_; }
     }
@@ -383,6 +417,10 @@ static void fault(int sig, siginfo_t *info, void *context) {
         else
             snprintf(line, sizeof(line), "  #%d %p\n", i, frames[i]);
         ssize_t written_=write(2, line, strlen(line)); (void)written_;
+        if (guest_hook_describe(hook, sizeof(hook), (uintptr_t)frames[i])) {
+            snprintf(line, sizeof(line), "Crash: #%d is in the port's code, %s\n", i, hook);
+            written_=write(2, line, strlen(line));
+        }
     }
     runtime_log_flush();
     _exit(128 + sig);
@@ -510,6 +548,8 @@ static int start_wide_view(const TsrViewChoice *choice,const TsrGameBuild *build
         printf("Aspect Ratio: original 16:9 picture: %s\n",picture.reason);
         return 0;
     }
+    snprintf(crash_picture,sizeof(crash_picture),"%s, render target %dx%d, code of %.24s",picture.kind==TSR_ASPECT_WIDER ? "True Ultrawide" : "True Aspect Ratio",
+             picture.target.width,picture.target.height,code_key);
     const TsrFrame original=tsr_original_frame(picture.target.width,picture.target.height);
     printf("Aspect Ratio: %s in effect, shape %d:%d of the %s, %d places of %s set, render target %dx%d%s, "
            "16:9 part %dx%d\n",picture.kind==TSR_ASPECT_WIDER ? "True Ultrawide" : "True Aspect Ratio",
@@ -518,8 +558,9 @@ static int start_wide_view(const TsrViewChoice *choice,const TsrGameBuild *build
            original.width,original.height);
     if (gpu_enabled) {
         tsrgpu_set_picture_size((uint32_t)picture.target.width,(uint32_t)picture.target.height);
+        wide_view_set_memory_map(runtime_memory_is_mapped);
         wide_view_set_cover_handler(tsrgpu_cover_outside);
-        tsrgpu_cover_outside(1);
+        tsrgpu_cover_outside(16.0f/9.0f);
     }
     render_resolution=&wide_resolution;
     return 1;

@@ -190,7 +190,9 @@ turn them on.
 | Where | What it does |
 | --- | --- |
 | Launcher, **Cheats** page | chooses what is on each time the game starts. **Save** or **Play** keeps it |
-| In the game, **F1** or **L3 + R3**, then the **Cheats** page | changes a cheat at once, for this session only. The next start uses the launcher's choice again |
+| In the game, **F10**, or **F1** or **L3 + R3** and then the **Cheats** page | changes a cheat at once, for this session only. The next start uses the launcher's choice again |
+
+**F10** opens the Cheats page and closes it again. Choose another key under **Controls**, **Port hotkeys**, in the launcher.
 
 | Cheat | What it does |
 | --- | --- |
@@ -242,13 +244,15 @@ Both are on the **Display** page of the launcher and of the in-game Options menu
   remembered and only applies with a shape of its own.
 - **True Ultrawide** shows more of the scenes to the left and right. **True Aspect Ratio** shows more above and below. The
   scenes are not stretched, zoomed or cropped, and characters keep their size and shape.
+- The artwork behind the title is one painted 16:9 picture with nothing real beside it. It keeps its size, with black sides:
+  filling them would cut off the top and bottom of the picture. Illustrations and videos keep 16:9 the same way.
 - **Stretch** (Presentation) is something else: it pulls the picture over the whole window and shows nothing more.
 - **Render resolution** is the size the game draws at, and the window or display size is what it is shown at. An ultrawide
   picture keeps the height of the render resolution: on 3440 × 1440, Native draws 2580 × 1080 and 1440p draws 3440 × 1440.
   At 1800p and 4K the picture is made smaller in proportion to stay inside the memory the game has for 4K, for example
   4096 × 1728 on 5120 × 2160.
-- Menus, text and battle information keep their proportions in the middle 16:9 part. Videos, illustrations and full-screen
-  menus stay 16:9, with black sides.
+- Menus, text and battle information keep their proportions in the middle 16:9 part; fades and dark frames reach the sides.
+  The title screen, videos, illustrations and menus with nothing but a picture behind them stay 16:9, with black sides.
 - Displays wider than 32:9 get a 32:9 picture; displays narrower than 5:4 keep the original one.
 - Save thumbnails show the original 16:9 part.
 - **Known limitation:** the game was made for 16:9, so things waiting just outside the original picture may be seen at the
@@ -262,7 +266,7 @@ How it works: [docs/ULTRAWIDE.md](docs/ULTRAWIDE.md).
 
 TRG Launcher pages: **Play** (install game, install update, remove update), **Display**, **Graphics**, **Gameplay**
 (text language, voice language note, skip intro, frame readouts, overlay programs), **Cheats**, **Controls** (detected
-controllers, controller icons, keyboard bindings, port hotkeys), **Mods** (install, enable, disable and remove mods and
+controllers, controller icons, keyboard bindings, port hotkeys such as F10 for the cheats), **Mods** (install, enable, disable and remove mods and
 translations), **Trophies** (kept on this PC), **Bug Report**, **About** (folders, logs, diagnostics, sponsor). There is no
 Online page.
 
@@ -346,6 +350,7 @@ Windows 10 1903+ with [MSYS2](https://www.msys2.org/) CLANG64:
 .\tools\test.ps1 -Group BugReports05  # processors without MOVBE, BMI1 or LZCNT
 .\tools\test.ps1 -Group BugReports06  # loops of guest shaders with OpenGL and Direct3D 11
 .\tools\test.ps1 -Group PR09          # metadata entries of a package, and trophies
+.\tools\test.ps1 -Group CheatsWindowUltrawide  # Cheats key, the game's window, wider picture
 ```
 
 The output is `build\cmake\clang64\bin\13_sentinels_aegis_rim.exe` (launcher and game in one program) and the update

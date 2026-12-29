@@ -158,14 +158,17 @@ The game shows its original 16:9 picture until you choose otherwise.
 
 - Aspect Ratio alone shows no more of the game: the scenes stay 16:9 with black
   bars until True Ultrawide or True Aspect Ratio is on.
-- Nothing is stretched, zoomed or cropped. "Stretch" (Presentation) is something
-  else: it pulls the picture over the window and shows nothing more.
+- Nothing is stretched, zoomed or cropped to fill the sides. The title screen is
+  one painted 16:9 picture, so it keeps its size with black sides. "Stretch"
+  (Presentation) is something else: it pulls the picture over the window and
+  shows nothing more.
 - Render resolution is the size the game draws at, the window or display size is
   what it is shown at. On 3440x1440, Native draws 2580x1080 and 1440p draws
   3440x1440. At 1800p and 4K an ultrawide picture is drawn a little smaller, in
   proportion, to fit the game's memory.
-- Menus and text keep their proportions in the middle. Videos, illustrations and
-  full-screen menus stay 16:9 with black sides. Save thumbnails stay 16:9.
+- Menus and text keep their proportions in the middle. The title screen, videos,
+  illustrations and menus with nothing but a picture behind them stay 16:9 with
+  black sides. Save thumbnails stay 16:9.
 - The game was made for 16:9: things waiting just outside the original picture
   may be seen at the sides.
 - Back to the original: "Aspect Ratio" on "16:9 Original", or both options off.
@@ -178,9 +181,11 @@ CHEATS
 All cheats are off until you turn them on.
 
 - In the launcher: the Cheats page chooses what is on each time the game starts.
-- In the game: F1 (or L3 + R3 on a controller) opens the Options menu; go to its
-  Cheats page. A change there works at once and lasts until you close the game.
-  The next start uses the launcher's choice again.
+- In the game: F10 opens the Cheats page and closes it again. F1 (or L3 + R3 on a
+  controller) opens the Options menu, which has the same page. A change there
+  works at once and lasts until you close the game. The next start uses the
+  launcher's choice again.
+- Another key instead of F10: Controls page of the launcher, Port hotkeys.
 
   Infinite Health            your Sentinels take no damage
   Infinite EP                your Sentinels spend no EP and can use any weapon
@@ -235,6 +240,7 @@ from the project's GitHub releases page, choose "More info", then
 PLAYING
 -------
 - F1 (or L3 + R3 on a controller) opens the Options menu.
+- F10 opens and closes the Cheats page.
 - F11 switches between Windowed and Borderless Fullscreen. F2 shows the frame
   counter.
 - Xbox controllers work without setup.

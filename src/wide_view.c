@@ -1,6 +1,8 @@
 #include "wide_view.h"
 
+#include <inttypes.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,6 +10,7 @@
 
 #include "code_shape.h"
 #include "code_signature.h"
+#include "host_memory.h"
 
 /* ------------------------------------------------------------- what the hooks do --- */
 
@@ -18,13 +21,163 @@ static struct {
     float shape;            /* of the render target */
     float across, down;     /* the original picture's share of it */
     float width, height;    /* the target in the interface's units */
+    float target[2];        /* and in pixels */
     float (GUEST_HOOK_ABI *tangent)(float);
 } view;
 
-static void (*cover_handler)(int covered);
+static void (*cover_handler)(float kept);
+static WideMapped game_mapped;
 static atomic_int art_frames;
+static atomic_uint_fast64_t pass_list; /* the game's own, which stays where it is */
+static _Atomic float filled[2]; /* by each of the two frames in turn, in times the original picture */
+static atomic_int closed[2];    /* whether a black panel hides all of it */
 
-void wide_view_set_cover_handler(void (*handler)(int covered)) { cover_handler = handler; }
+void wide_view_set_cover_handler(void (*handler)(float kept)) { cover_handler = handler; }
+
+void wide_view_set_memory_map(WideMapped mapped) { game_mapped = mapped; }
+
+/* The game's mappings answer first: the system is only asked about what lies outside them. */
+static int readable(const void *start, uint64_t size) {
+    const uintptr_t at = (uintptr_t)start;
+    const uint64_t lowest = 0x10000, past = 0x800000000000;
+    if (at < lowest || at >= past || size > past - at) return 0;
+    return (game_mapped && game_mapped(at, size)) || host_memory_readable(at, at + size);
+}
+
+static WideCompositions compositions;
+static _Atomic float told_expansion;
+static atomic_uint camera_changes;
+
+static struct {
+    atomic_uint_fast64_t calls[WIDE_HOOKS], applied[WIDE_HOOKS], first[WIDE_HOOKS], layers[WIDE_LAYER_OUTCOMES], bad[WIDE_BAD_KINDS];
+} counts;
+static unsigned reported; /* the hooks the log has named, the render thread's own */
+
+static uint64_t counted(const atomic_uint_fast64_t *count) { return atomic_load_explicit(count, memory_order_relaxed); }
+
+static void count_one(atomic_uint_fast64_t *count) { atomic_fetch_add_explicit(count, 1, memory_order_relaxed); }
+
+static int reject(WideBad kind) {
+    count_one(&counts.bad[kind]);
+    return 0;
+}
+
+static void count_call(WideHook hook) {
+    if (!atomic_fetch_add_explicit(&counts.calls[hook], 1, memory_order_relaxed))
+        atomic_store_explicit(&counts.first[hook], counted(&counts.calls[WIDE_HOOK_PASSES]), memory_order_relaxed);
+}
+
+static void count_applied(WideHook hook) { count_one(&counts.applied[hook]); }
+
+WideHookCounts wide_view_hook_counts(void) {
+    WideHookCounts now;
+    for (int i = 0; i < WIDE_HOOKS; ++i) {
+        now.calls[i] = counted(&counts.calls[i]);
+        now.applied[i] = counted(&counts.applied[i]);
+        now.first_frame[i] = counted(&counts.first[i]);
+    }
+    for (int i = 0; i < WIDE_LAYER_OUTCOMES; ++i) now.layers[i] = counted(&counts.layers[i]);
+    for (int i = 0; i < WIDE_BAD_KINDS; ++i) now.bad[i] = counted(&counts.bad[i]);
+    return now;
+}
+
+__attribute__((format(printf, 4, 5))) static void append(char *out, size_t size, size_t *used, const char *format, ...) {
+    if (*used >= size) return;
+    va_list values;
+    va_start(values, format);
+    const int length = vsnprintf(out + *used, size - *used, format, values);
+    va_end(values);
+    if (length > 0) *used += (size_t)length;
+}
+
+void wide_view_hook_text(char *out, size_t size) {
+    static const char *const kNames[WIDE_HOOKS] = {"projection", "fill", "gradient", "render passes", "sprite layer",
+                                                   "screen copy", "illustration", "marker", "camera limit"};
+    static const char *const kOutcomes[WIDE_LAYER_OUTCOMES] = {"flat widened", "not a canvas", "incomplete",
+                                                               "smaller than the canvas", "picture kept at its size",
+                                                               "invalid data"};
+    static const char *const kBad[WIDE_BAD_KINDS] = {"command", "resource", "sprite file", "element",
+                                                     "numbers", "sprites",  "colours",     "passes"};
+    const WideHookCounts now = wide_view_hook_counts();
+    size_t used = 0;
+    if (!size) return;
+    out[0] = 0;
+    append(out, size, &used, "calls/applied@first frame:");
+    for (int i = 0; i < WIDE_HOOKS; ++i) {
+        if (!now.calls[i]) append(out, size, &used, " %s not run;", kNames[i]);
+        else append(out, size, &used, " %s %" PRIu64 "/%" PRIu64 "@%" PRIu64 ";", kNames[i], now.calls[i], now.applied[i], now.first_frame[i]);
+    }
+    append(out, size, &used, " layers");
+    for (int i = 0; i < WIDE_LAYER_OUTCOMES; ++i) append(out, size, &used, " %s %" PRIu64 ",", kOutcomes[i], now.layers[i]);
+    for (int i = 0; i < WIDE_BAD_KINDS; ++i)
+        if (now.bad[i]) append(out, size, &used, " refused %s %" PRIu64 ",", kBad[i], now.bad[i]);
+    append(out, size, &used, " frames with 16:9 kept %" PRIu64, now.calls[WIDE_HOOK_PASSES] - now.applied[WIDE_HOOK_PASSES]);
+}
+
+/* A line when a hook first runs, then at every doubling of the frames. */
+static void report_hooks(void) {
+    const uint64_t frame = counted(&counts.calls[WIDE_HOOK_PASSES]);
+    unsigned seen = 0;
+    for (int i = 0; i < WIDE_HOOKS; ++i) seen |= (unsigned)(counted(&counts.calls[i]) != 0) << i;
+    if (seen == reported && (frame < 64 || frame & (frame - 1))) return;
+    reported = seen;
+    char text[WIDE_HOOK_TEXT];
+    wide_view_hook_text(text, sizeof(text));
+    printf("Wide hooks, frame %" PRIu64 ": %s\n", frame, text);
+}
+
+/* What the last textured layer over the canvas was. A thread that finds it in use leaves it as it is. */
+static struct {
+    atomic_flag busy;
+    const uint8_t *element;
+    WidePicture last;
+} picture = {.busy = ATOMIC_FLAG_INIT};
+
+static int take_picture(void) { return !atomic_flag_test_and_set_explicit(&picture.busy, memory_order_acquire); }
+
+static void leave_picture(void) { atomic_flag_clear_explicit(&picture.busy, memory_order_release); }
+
+static void forget_picture(void) {
+    memset(&picture.last, 0, sizeof(picture.last));
+    picture.element = NULL;
+    leave_picture();
+}
+
+WidePicture wide_view_picture(void) {
+    WidePicture seen = {0};
+    if (!take_picture()) return seen;
+    seen = picture.last;
+    leave_picture();
+    return seen;
+}
+
+void wide_view_picture_text(char *out, size_t size) {
+    const WidePicture seen = wide_view_picture();
+    size_t used = 0;
+    if (!size) return;
+    out[0] = 0;
+    if (!seen.known) return;
+    const float across = view.target[0] / view.width, up = view.target[1] / view.height;
+    append(out, size, &used, "sprites %d of texture %d, its area %.3f-%.3f x %.3f-%.3f; shown %.0fx%.0f at %.0f, %.0f in %.0fx%.0f",
+           seen.sprites, seen.texture, seen.area_low[0], seen.area_high[0], seen.area_low[1], seen.area_high[1],
+           (seen.high[0] - seen.low[0]) * across, (seen.high[1] - seen.low[1]) * up, view.target[0] / 2 + seen.low[0] * across,
+           view.target[1] / 2 - seen.high[1] * up, view.target[0], view.target[1]);
+    append(out, size, &used, "; scaled by the port 1.000 x 1.000; past the 16:9 part as in the original: top %.0f, bottom %.0f, left %.0f, right %.0f"
+           "; still or animated: unknown",
+           fmaxf(0, (seen.high[1] - kHeight / 2) * up), fmaxf(0, (-kHeight / 2 - seen.low[1]) * up),
+           fmaxf(0, (-kWidth / 2 - seen.low[0]) * across), fmaxf(0, (seen.high[0] - kWidth / 2) * across));
+}
+
+enum { kCanvases = 256 };
+static atomic_uint_fast64_t canvases[kCanvases]; /* the render passes that show the interface, by address */
+
+static void forget_canvases(void) {
+    for (size_t i = 0; i < kCanvases; ++i) atomic_store(&canvases[i], 0);
+}
+
+static atomic_uint_fast64_t *canvas_slot(uint64_t pass) { return &canvases[pass / view.layout.pass_size % kCanvases]; }
+
+static int is_canvas(uint64_t pass) { return pass && atomic_load_explicit(canvas_slot(pass), memory_order_relaxed) == pass; }
 
 void wide_view_configure(const WideLayout *layout, int width, int height) {
     const float original = kWidth / kHeight;
@@ -34,8 +187,28 @@ void wide_view_configure(const WideLayout *layout, int width, int height) {
     view.down = view.shape < original ? view.shape / original : 1;
     view.width = kWidth / view.across;
     view.height = kHeight / view.down;
+    view.target[0] = (float)width;
+    view.target[1] = (float)height;
     view.tangent = NULL;
     atomic_store(&art_frames, 0);
+    atomic_store(&pass_list, 0);
+    atomic_store(&filled[0], 0);
+    atomic_store(&filled[1], 0);
+    atomic_store(&closed[0], 0);
+    atomic_store(&closed[1], 0);
+    forget_picture();
+    memset(&compositions, 0, sizeof(compositions));
+    atomic_store(&told_expansion, 0);
+    atomic_store(&camera_changes, 0);
+    for (int i = 0; i < WIDE_HOOKS; ++i) {
+        atomic_store(&counts.calls[i], 0);
+        atomic_store(&counts.applied[i], 0);
+        atomic_store(&counts.first[i], 0);
+    }
+    for (int i = 0; i < WIDE_LAYER_OUTCOMES; ++i) atomic_store(&counts.layers[i], 0);
+    for (int i = 0; i < WIDE_BAD_KINDS; ++i) atomic_store(&counts.bad[i], 0);
+    reported = 0;
+    forget_canvases();
 }
 
 /* The game copies its arguments before it returns, on any of its threads. */
@@ -56,11 +229,31 @@ static uint64_t replaced_point(uint64_t point, float x, float y) {
 
 static int near_ratio(float value, float wanted, float share) { return fabsf(value - wanted) <= wanted * share; }
 
+WideCamera wide_view_camera(void) {
+    return (WideCamera){atomic_load(&told_expansion), atomic_load(&camera_changes)};
+}
+
+/* A line for each new shape of what the camera shows: its own zooms change both tangents alike. */
+static void note_camera(const float matrix[16], const float viewport[4]) {
+    if (matrix[15] != 0 || matrix[0] == 0 || matrix[5] == 0) return;
+    const float expansion = fabsf(matrix[5] / matrix[0]) / (kWidth / kHeight);
+    if (fabsf(expansion - atomic_load(&told_expansion)) < 0.005f) return;
+    atomic_store(&told_expansion, expansion);
+    const unsigned count = atomic_fetch_add(&camera_changes, 1) + 1;
+    if (count > 4 && count & (count - 1)) return;
+    printf("Wide camera: viewport %.0fx%.0f, seen at distance 1: across %.4f, up %.4f; %.3f times the width of 16:9 for that height"
+           ", vertical field of view %.1f degrees, %.1f%% more at each side; change %u\n",
+           viewport[2], viewport[3], 1 / fabsf(matrix[0]), 1 / fabsf(matrix[5]), expansion,
+           2 * atanf(1 / fabsf(matrix[5])) * 57.29578f, fmaxf(0, expansion - 1) * 50, count);
+}
+
 /* The interface's projections span 1920 x 1080 around the centre. One with its origin in a corner copies a whole texture,
  * and a pass whose viewport has another shape renders a shadow or a picture of its own. */
 void GUEST_HOOK_ABI wide_projection_hook(GuestRegs *regs) {
     float viewport[4], matrix[16];
+    count_call(WIDE_HOOK_PROJECTION);
     if (!regs->rdi || !regs->rsi) return;
+    atomic_store_explicit(canvas_slot(regs->rdi), 0, memory_order_relaxed);
     memcpy(viewport, (const uint8_t *)(uintptr_t)regs->rdi + view.layout.viewport, sizeof(viewport));
     memcpy(matrix, (const void *)(uintptr_t)regs->rsi, sizeof(matrix));
     if (!(viewport[2] > 0) || !(viewport[3] > 0) || !near_ratio(viewport[2] / viewport[3], view.shape, 0.01f)) return;
@@ -70,18 +263,26 @@ void GUEST_HOOK_ABI wide_projection_hook(GuestRegs *regs) {
     if (near_ratio(shape, kWidth / kHeight, 0.002f)) {
         across = view.across;
         down = view.down;
+        if (near_ratio(fabsf(matrix[0]), 2 / kWidth, 0.002f)) atomic_store_explicit(canvas_slot(regs->rdi), regs->rdi, memory_order_relaxed);
     } else if (view.down < 1 && matrix[15] == 0 && near_ratio(shape, view.shape, 0.002f)) {
         across = down = view.down; /* the game keeps the height of the view; this keeps its width */
     }
-    if (across == 1 && down == 1) return;
+    if (across == 1 && down == 1) {
+        note_camera(matrix, viewport);
+        return;
+    }
     for (int i = 0; i < 4; ++i) {
         matrix[4 * i] *= across;
         matrix[4 * i + 1] *= down;
     }
+    note_camera(matrix, viewport);
     float *const copy = argument();
     memcpy(copy, matrix, sizeof(matrix));
     regs->rsi = (uint64_t)(uintptr_t)copy;
+    count_applied(WIDE_HOOK_PROJECTION);
 }
+
+static const float kAll = 100;
 
 static float reach(float at, float edge, float wanted) {
     if (at <= 0.5f - edge) return fminf(at, -wanted);
@@ -90,45 +291,20 @@ static float reach(float at, float edge, float wanted) {
 }
 
 /* Fades, flashes and film bars: what spans the original width spans the new one. */
-static void widen(uint64_t *const points[], int count) {
+static int widen(uint64_t *const points[], int count) {
     float at[4][2], low = INFINITY, high = -INFINITY;
     for (int i = 0; i < count; ++i) {
-        if (!*points[i]) return;
+        if (!*points[i]) return 0;
         memcpy(at[i], (const void *)(uintptr_t)*points[i], sizeof(at[i]));
         low = fminf(low, at[i][0]);
         high = fmaxf(high, at[i][0]);
     }
-    if (low > 0.5f - kWidth / 2 || high < kWidth / 2 - 0.5f) return;
+    if (low > 0.5f - kWidth / 2 || high < kWidth / 2 - 0.5f) return 0;
     for (int i = 0; i < count; ++i) {
         *points[i] = replaced_point(*points[i], reach(at[i][0], kWidth / 2, view.width / 2),
                                     reach(at[i][1], kHeight / 2, view.height / 2));
     }
-}
-
-void GUEST_HOOK_ABI wide_fill_hook(GuestRegs *regs) {
-    uint64_t *const points[] = {&regs->rsi, &regs->rdx};
-    widen(points, 2);
-}
-
-void GUEST_HOOK_ABI wide_gradient_hook(GuestRegs *regs) {
-    uint64_t *const points[] = {&regs->rsi, &regs->rdx, &regs->rcx, &regs->r8};
-    widen(points, 4);
-}
-
-void GUEST_HOOK_ABI wide_copy_hook(GuestRegs *regs) {
-    uint64_t *const points[] = {&regs->rsi, &regs->rdx};
-    for (int i = 0; i < 2; ++i) {
-        float at[2];
-        if (!*points[i]) continue;
-        memcpy(at, (const void *)(uintptr_t)*points[i], sizeof(at));
-        *points[i] = replaced_point(*points[i], at[0] / view.across, at[1] / view.down);
-    }
-}
-
-/* Two frames: the picture is drawn into one frame while the one before it is recorded. */
-void GUEST_HOOK_ABI wide_art_hook(GuestRegs *regs) {
-    (void)regs;
-    atomic_store(&art_frames, 2);
+    return 1;
 }
 
 static uint64_t word(const uint8_t *at) {
@@ -137,14 +313,339 @@ static uint64_t word(const uint8_t *at) {
     return value;
 }
 
+static uint32_t half_word(const uint8_t *at) {
+    uint32_t value;
+    memcpy(&value, at, sizeof(value));
+    return value;
+}
+
+/* NULL for one the list does not have, as the game's own lookup. */
+static const uint8_t *pass_of(uint64_t list, uint32_t id) {
+    const uint8_t *const range = (const uint8_t *)(uintptr_t)list;
+    if (!readable(range + 8, 16)) return reject(WIDE_BAD_PASSES), NULL;
+    const uint64_t first = word(range + 8), last = word(range + 16);
+    if (last < first || id >= (last - first) / view.layout.pass_size) return NULL;
+    const uint8_t *const pass = (const uint8_t *)(uintptr_t)first + (uint64_t)id * view.layout.pass_size;
+    return readable(pass, view.layout.pass_size) ? pass : (reject(WIDE_BAD_PASSES), NULL);
+}
+
+static void note_filled(const uint8_t *pass, float times) {
+    if (!readable(pass + view.layout.frame_index, 4)) return;
+    _Atomic float *const frame = &filled[half_word(pass + view.layout.frame_index) & 1];
+    float before = atomic_load(frame);
+    while (before < times && !atomic_compare_exchange_weak(frame, &before, times)) {}
+}
+
+/* Black sides look the same covered or not, and stay covered. */
+static int shows_colour(const uint8_t *colour) { return colour[3] >= 0x80 && (colour[0] | colour[1] | colour[2]) >= 0x10; }
+
+void GUEST_HOOK_ABI wide_fill_hook(GuestRegs *regs) {
+    uint64_t *const points[] = {&regs->rsi, &regs->rdx};
+    count_call(WIDE_HOOK_FILL);
+    if (!widen(points, 2)) return;
+    count_applied(WIDE_HOOK_FILL);
+    if (!regs->rcx || !shows_colour((const uint8_t *)(uintptr_t)regs->rcx)) return;
+    const uint64_t passes = atomic_load(&pass_list);
+    const uint8_t *const pass = passes ? pass_of(passes, (uint32_t)regs->rdi) : NULL;
+    if (pass) note_filled(pass, kAll);
+}
+
+void GUEST_HOOK_ABI wide_gradient_hook(GuestRegs *regs) {
+    uint64_t *const points[] = {&regs->rsi, &regs->rdx, &regs->rcx, &regs->r8};
+    count_call(WIDE_HOOK_GRADIENT);
+    if (widen(points, 4)) count_applied(WIDE_HOOK_GRADIENT);
+}
+
+void GUEST_HOOK_ABI wide_copy_hook(GuestRegs *regs) {
+    uint64_t *const points[] = {&regs->rsi, &regs->rdx};
+    int replaced = 0;
+    count_call(WIDE_HOOK_COPY);
+    for (int i = 0; i < 2; ++i) {
+        float at[2];
+        if (!*points[i]) continue;
+        memcpy(at, (const void *)(uintptr_t)*points[i], sizeof(at));
+        *points[i] = replaced_point(*points[i], at[0] / view.across, at[1] / view.down);
+        replaced = 1;
+    }
+    if (replaced) count_applied(WIDE_HOOK_COPY);
+}
+
+/* Two frames: the picture is drawn into one frame while the one before it is recorded. */
+void GUEST_HOOK_ABI wide_art_hook(GuestRegs *regs) {
+    (void)regs;
+    count_call(WIDE_HOOK_ART);
+    count_applied(WIDE_HOOK_ART);
+    atomic_store(&art_frames, 2);
+}
+
+/* A drawing command of one sprite layer: where it stands, and the element it shows. The elements around that are those of the
+ * keyframes before and after. */
+enum { kCommandMatrix = 0x10, kOpacityBefore = 5, kElement = 0x18 };
+/* A sprite file in memory: a table for each kind of record. */
+enum { kColours = 0xb0, kAreas = 0xb8, kPositions = 0xc0, kSprites = 0xd0 };
+/* One sprite of it. Areas and positions are a middle, four corners and the first one again. */
+enum { kSprite = 20, kKind = 5, kTexture = 7, kArea = 12, kColourIndex = 14, kPosition = 16, kColour = 24, kPoints = 48 };
+enum { kPlain = 4, kMasked = 0x10 };
+
+typedef struct {
+    uint8_t *matrix;
+    const uint8_t *file, *element;
+    uint8_t opacity, colour[3];
+    float low[2], high[2]; /* on the canvas */
+} Layer;
+
+typedef struct {
+    int count, plain, masked;
+    const uint8_t *first, *first_colours;
+} LayerSprites;
+
+static int all_finite(const float *values, int count) {
+    for (int i = 0; i < count; ++i) {
+        if (!isfinite(values[i])) return 0;
+    }
+    return 1;
+}
+
+/* Nothing is read through a pointer that does not hold what it should; `why` says which kind of failure it was. */
+static int read_layer(uint8_t *command, Layer *layer, WideLayerOutcome *why) {
+    enum { kTableBytes = 8 * 11, kElementBytes = 0x1c };
+    *why = WIDE_LAYER_INVALID;
+    if (!readable(command, view.layout.command_bounds + kElement + 8)) return reject(WIDE_BAD_COMMAND);
+    const uint8_t *const fields = command + view.layout.command_bounds;
+    const uint64_t resource = word(command + view.layout.command_resource), element = word(fields + kElement);
+    if (!resource || !element) return *why = WIDE_LAYER_INCOMPLETE, 0;
+    const uint8_t *const owner = (const uint8_t *)(uintptr_t)resource + view.layout.resource_file;
+    if (!readable(owner, 8)) return reject(WIDE_BAD_RESOURCE);
+    const uint64_t file = word(owner);
+    float edges[4], matrix[16];
+    if (!file) return *why = WIDE_LAYER_INCOMPLETE, 0;
+    if (!readable((const uint8_t *)(uintptr_t)file + kColours, kTableBytes)) return reject(WIDE_BAD_FILE);
+    if (!readable((const void *)(uintptr_t)element, kElementBytes)) return reject(WIDE_BAD_ELEMENT);
+    *layer = (Layer){command + kCommandMatrix, (const uint8_t *)(uintptr_t)file, (const uint8_t *)(uintptr_t)element,
+                     *(fields - kOpacityBefore), {0}, {INFINITY, INFINITY}, {-INFINITY, -INFINITY}};
+    memcpy(layer->colour, fields - kOpacityBefore - sizeof(layer->colour), sizeof(layer->colour));
+    memcpy(edges, layer->element, sizeof(edges));
+    memcpy(matrix, layer->matrix, sizeof(matrix));
+    if (!all_finite(edges, 4) || !all_finite(matrix, 16)) return reject(WIDE_BAD_NUMBERS);
+    for (int corner = 0; corner < 4; ++corner) {
+        const float x = edges[corner & 1 ? 2 : 0], y = edges[corner & 2 ? 3 : 1];
+        for (int axis = 0; axis < 2; ++axis) {
+            const float at = x * matrix[axis] + y * matrix[4 + axis] + matrix[12 + axis];
+            layer->low[axis] = fminf(layer->low[axis], at);
+            layer->high[axis] = fmaxf(layer->high[axis], at);
+        }
+    }
+    return 1;
+}
+
+/* The bytes a table of the file has: up to the table that follows it. */
+static uint64_t room(const uint8_t *file, uint64_t table) {
+    enum { kTables = 11 };
+    uint64_t next = UINT64_MAX;
+    for (int i = 0; i < kTables; ++i) {
+        const uint64_t other = word(file + kColours + 8 * i);
+        if (other > table && other < next) next = other;
+    }
+    return next - table;
+}
+
+static LayerSprites sprites_of(const Layer *layer) {
+    enum { kFirst = 0x10, kCount = 0x16 };
+    LayerSprites sprites = {0};
+    const uint64_t table = word(layer->file + kSprites), colours = word(layer->file + kColours);
+    uint16_t count, colour;
+    memcpy(&count, layer->element + kCount, sizeof(count));
+    if (!table || !colours || !count) return sprites;
+    const uint64_t first = half_word(layer->element + kFirst);
+    const uint8_t *sprite = (const uint8_t *)(uintptr_t)table + first * kSprite;
+    sprites.count = -1; /* a range outside the file's tables */
+    if ((first + count) * kSprite > room(layer->file, table) || !readable(sprite, (uint64_t)count * kSprite)) {
+        reject(WIDE_BAD_SPRITES);
+        return sprites;
+    }
+    memcpy(&colour, sprite + kColourIndex, sizeof(colour));
+    if (((uint64_t)colour + 1) * kColour > room(layer->file, colours) ||
+        !readable((const uint8_t *)(uintptr_t)colours + (size_t)colour * kColour, kColour)) {
+        reject(WIDE_BAD_COLOURS);
+        return sprites;
+    }
+    sprites.count = count;
+    sprites.first = sprite;
+    sprites.first_colours = (const uint8_t *)(uintptr_t)colours + (size_t)colour * kColour;
+    for (unsigned i = 0; i < count; ++i, sprite += kSprite) {
+        sprites.plain += (sprite[kKind] & kPlain) != 0;
+        sprites.masked |= sprite[kKind] & kMasked;
+    }
+    return sprites;
+}
+
+/* How a flat layer is to grow: along `axis`, away from what stays where it is. */
+typedef struct {
+    int whole;  /* it covers the canvas */
+    int beside; /* it comes in from one side, which only a light does that fades out inside the picture */
+    float grow[2], fixed;
+} Growth;
+
+/* What covers the canvas, spans it from side to side, or comes in from one of its sides along all of it, reaches the new edge
+ * there. 0 for everything else. */
+static int growth(const Layer *layer, Growth *how) {
+    enum { kRounding = 4 };
+    const float original[2] = {kWidth / 2, kHeight / 2}, wanted[2] = {view.width / 2, view.height / 2};
+    const int axis = wanted[1] > original[1], other = !axis;
+    int low[2], high[2];
+    for (int i = 0; i < 2; ++i) {
+        low[i] = layer->low[i] <= kRounding - original[i];
+        high[i] = layer->high[i] >= original[i] - kRounding;
+    }
+    const float from = layer->low[axis], to = layer->high[axis];
+    *how = (Growth){low[0] && high[0] && low[1] && high[1], 0, {1, 1}, 0};
+    if (low[axis] && high[axis]) {
+        how->grow[axis] = fmaxf(1, wanted[axis] / fminf(-from, to));
+        return 1;
+    }
+    if (low[axis] == high[axis] || !low[other] || !high[other] || to - from < 1) return 0;
+    how->beside = 1;
+    how->fixed = low[axis] ? to : from;
+    how->grow[axis] = fmaxf(1, (low[axis] ? to + wanted[axis] : wanted[axis] - from) / (to - from));
+    return 1;
+}
+
+static void scale_layer(const Layer *layer, const Growth *how) {
+    const int axis = how->grow[1] > 1;
+    float matrix[16];
+    memcpy(matrix, layer->matrix, sizeof(matrix));
+    for (int row = 0; row < 4; ++row) matrix[4 * row + axis] *= how->grow[axis];
+    matrix[12 + axis] += (1 - how->grow[axis]) * how->fixed;
+    memcpy(layer->matrix, matrix, sizeof(matrix));
+}
+
+static void note_layer(const uint8_t *pass, const Layer *layer, float across, float down) {
+    note_filled(pass, view.across < 1 ? fminf(-layer->low[0], layer->high[0]) * across / (kWidth / 2)
+                                      : fminf(-layer->low[1], layer->high[1]) * down / (kHeight / 2));
+}
+
+/* A translucent film shows nothing beside a picture: its own colour and the keyframe's opacity both count. */
+static int fills(const uint8_t *colour, uint8_t opacity) { return shows_colour(colour) && colour[3] * opacity / 255 >= 0x80; }
+
+/* What a sprite names in another table, NULL when the file does not have it. */
+static const uint8_t *record_of(const uint8_t *file, int table, uint64_t index, uint64_t size) {
+    const uint64_t start = word(file + table);
+    const uint8_t *const record = (const uint8_t *)(uintptr_t)start + index * size;
+    return start && (index + 1) * size <= room(file, start) && readable(record, size) ? record : NULL;
+}
+
+static void note_picture(const Layer *layer, const LayerSprites *sprites) {
+    if (!take_picture()) return;
+    WidePicture *const last = &picture.last;
+    memcpy(last->low, layer->low, sizeof(last->low));
+    memcpy(last->high, layer->high, sizeof(last->high));
+    if (picture.element != layer->element || last->sprites != sprites->count) {
+        picture.element = layer->element;
+        last->sprites = sprites->count;
+        last->texture = -1;
+        for (int axis = 0; axis < 2; ++axis) last->area_low[axis] = INFINITY, last->area_high[axis] = -INFINITY;
+        for (int i = 0; i < sprites->count; ++i) {
+            const uint8_t *const sprite = sprites->first + (size_t)i * kSprite;
+            uint16_t area;
+            memcpy(&area, sprite + kArea, sizeof(area));
+            const uint8_t *const points = sprite[kKind] & kPlain ? NULL : record_of(layer->file, kAreas, area, kPoints);
+            if (!points) continue;
+            last->texture = sprite[kTexture];
+            for (int corner = 1; corner < 5; ++corner) {
+                float at[2];
+                memcpy(at, points + 8 * corner, sizeof(at));
+                for (int axis = 0; axis < 2; ++axis) {
+                    last->area_low[axis] = fminf(last->area_low[axis], at[axis]);
+                    last->area_high[axis] = fmaxf(last->area_high[axis], at[axis]);
+                }
+            }
+        }
+        last->known = last->texture >= 0 && all_finite(last->area_low, 2) && all_finite(last->area_high, 2);
+    }
+    leave_picture();
+}
+
+/* Whether a flat black sprite of a layer hides the whole canvas, as the panel of a scene change does once it is there. */
+static int hides_canvas(const Layer *layer, const LayerSprites *sprites) {
+    if ((layer->colour[0] | layer->colour[1] | layer->colour[2]) >= 0x10 || layer->opacity < 0xf8) return 0;
+    float matrix[16];
+    memcpy(matrix, layer->matrix, sizeof(matrix));
+    if (fabsf(matrix[1]) > 0.001f || fabsf(matrix[4]) > 0.001f) return 0;
+    for (int i = 0; i < sprites->count; ++i) {
+        const uint8_t *const sprite = sprites->first + (size_t)i * kSprite;
+        if (!(sprite[kKind] & kPlain) || sprite[kKind] & kMasked) continue;
+        uint16_t own;
+        memcpy(&own, sprite + kColourIndex, sizeof(own));
+        const uint8_t *const points = record_of(layer->file, kPositions, half_word(sprite + kPosition), kPoints);
+        const uint8_t *const colour = record_of(layer->file, kColours, own, kColour);
+        if (!points || !colour || colour[3] < 0xf8) continue;
+        float low[2] = {INFINITY, INFINITY}, high[2] = {-INFINITY, -INFINITY};
+        for (int corner = 1; corner < 5; ++corner) {
+            float at[2];
+            memcpy(at, points + 8 * corner, sizeof(at));
+            for (int axis = 0; axis < 2; ++axis) {
+                const float there = at[axis] * matrix[5 * axis] + matrix[12 + axis];
+                low[axis] = fminf(low[axis], there);
+                high[axis] = fmaxf(high[axis], there);
+            }
+        }
+        if (low[0] <= -kWidth / 2 && high[0] >= kWidth / 2 && low[1] <= -kHeight / 2 && high[1] >= kHeight / 2) return 1;
+    }
+    return 0;
+}
+
+static int fades_out(const LayerSprites *sprites) {
+    for (int corner = 1; sprites->count == 1 && corner < 5; ++corner) {
+        if (sprites->first_colours[4 * corner + 3] < 0x10) return 1;
+    }
+    return 0;
+}
+
+/* A flat piece over the whole canvas or along one of its sides, such as a fade, the dark frame of a scene or a light from the
+ * side, reaches the new edges. A picture keeps its size and place: enlarging it would cut off what the game shows of it. */
+static WideLayerOutcome widen_layer(const GuestRegs *regs) {
+    Layer layer;
+    Growth how;
+    if (!regs->r12) return WIDE_LAYER_INCOMPLETE;
+    if (!is_canvas(regs->rcx)) return WIDE_LAYER_NOT_CANVAS;
+    WideLayerOutcome why;
+    if (!read_layer((uint8_t *)(uintptr_t)regs->r12, &layer, &why)) return why;
+    if (!growth(&layer, &how)) return WIDE_LAYER_SMALL;
+    const LayerSprites sprites = sprites_of(&layer);
+    if (sprites.count <= 0) return sprites.count ? WIDE_LAYER_INVALID : WIDE_LAYER_INCOMPLETE;
+    const uint8_t *const pass = (const uint8_t *)(uintptr_t)regs->rcx;
+    if (sprites.plain != sprites.count || sprites.masked) {
+        if (!how.whole) return WIDE_LAYER_SMALL;
+        note_picture(&layer, &sprites);
+        if (sprites.plain && hides_canvas(&layer, &sprites) && readable(pass + view.layout.frame_index, 4))
+            atomic_store(&closed[half_word(pass + view.layout.frame_index) & 1], 1);
+        return WIDE_LAYER_PICTURE_KEPT;
+    }
+    /* Short of the whole canvas, what enters from a side or would grow taller has to be a light: a menu's panel does not. */
+    if ((how.beside || (!how.whole && how.grow[1] > 1)) && !fades_out(&sprites)) return WIDE_LAYER_SMALL;
+    scale_layer(&layer, &how);
+    if (how.whole && sprites.count == 1 && fills(sprites.first_colours, layer.opacity))
+        note_layer(pass, &layer, how.grow[0], how.grow[1]);
+    return WIDE_LAYER_GROWN;
+}
+
+void GUEST_HOOK_ABI wide_layer_hook(GuestRegs *regs) {
+    count_call(WIDE_HOOK_LAYER);
+    const WideLayerOutcome outcome = widen_layer(regs);
+    count_one(&counts.layers[outcome]);
+    if (outcome == WIDE_LAYER_GROWN) count_applied(WIDE_HOOK_LAYER);
+}
+
 static int has_commands(const uint8_t *pass) {
-    enum { kQueue = 0x20 };
-    uint32_t index;
-    memcpy(&index, pass + view.layout.frame_index, sizeof(index));
+    enum { kQueue = 0x20, kMostQueues = 4096 };
+    const uint32_t index = half_word(pass + view.layout.frame_index);
     const uint8_t *const queues = pass + view.layout.frame + (~index & 1) * view.layout.frame_size + view.layout.queue;
-    const uint8_t *const end = (const uint8_t *)(uintptr_t)word(queues + 8);
-    for (const uint8_t *at = (const uint8_t *)(uintptr_t)word(queues); at && at + kQueue <= end; at += kQueue) {
-        if (word(at + 8) != word(at + 16)) return 1;
+    if (!readable(queues, 16)) return 0;
+    const uint64_t begin = word(queues), end = word(queues + 8);
+    if (!begin || end < begin || end - begin > kMostQueues * kQueue || !readable((const void *)(uintptr_t)begin, end - begin)) return 0;
+    for (uint64_t at = begin; at + kQueue <= end; at += kQueue) {
+        const uint8_t *const queue = (const uint8_t *)(uintptr_t)at;
+        if (word(queue + 8) != word(queue + 16)) return 1;
     }
     return 0;
 }
@@ -152,19 +653,67 @@ static int has_commands(const uint8_t *pass) {
 /* The passes that show the world, from the first one of the build. */
 static const uint32_t kWorldPasses = 0x6ffff;
 
+/* The shape of what stays uncovered around the centre, 0 when all of the target does. */
+static float kept_shape(float times) {
+    const float original = kWidth / kHeight, close = 0.998f, most = fmaxf(times, 1);
+    if (view.across < 1) return most * view.across >= close ? 0 : original * most;
+    if (view.down < 1) return most * view.down >= close ? 0 : original / most;
+    return 0;
+}
+
+const char *wide_composition_name(WideComposition composition) {
+    static const char *const kNames[WIDE_COMPOSITIONS] = {
+        "world, more of it beside the 16:9 part", "flat colour over the whole target, pictures at their own size",
+        "16:9 illustration with its own text", "16:9 picture preserved, nothing real beside it",
+        "scene change behind black, the sides with it"};
+    return (unsigned)composition < WIDE_COMPOSITIONS ? kNames[composition] : "";
+}
+
+/* A line for each kind at first, then only at every doubling of the changes. */
+static void note_composition(WideComposition now, float kept) {
+    WideCompositions *const all = &compositions;
+    const int first = !all->frames[now]++;
+    if (all->frames[now] > 1 && all->now == now) return;
+    all->now = now;
+    ++all->changes;
+    if (!first && all->changes & (all->changes - 1)) return;
+    printf("Wide picture: %s, nothing cut or stretched", wide_composition_name(now));
+    if (kept > 0) printf(", shape kept %.3f of %.3f", kept, view.shape);
+    printf("; change %u, frames %u/%u/%u/%u/%u\n", all->changes, all->frames[0], all->frames[1], all->frames[2], all->frames[3], all->frames[4]);
+    char shown[WIDE_PICTURE_TEXT];
+    if (now != WIDE_WORLD && now != WIDE_CLOSED) wide_view_picture_text(shown, sizeof(shown));
+    else shown[0] = 0;
+    if (shown[0]) printf("Wide picture: %s\n", shown);
+}
+
+WideCompositions wide_view_compositions(void) { return compositions; }
+
+/* The render thread's object is in r12; it has just seen that a frame's passes are there. */
 void GUEST_HOOK_ABI wide_passes_hook(GuestRegs *regs) {
-    if (!regs->rdx || !cover_handler) return;
-    const uint8_t *const list = (const uint8_t *)(uintptr_t)regs->rdx;
-    const uint8_t *const first = (const uint8_t *)(uintptr_t)word(list + 8);
-    const uint64_t count = first ? (word(list + 16) - word(list + 8)) / view.layout.pass_size : 0;
+    enum { kPassesToRecord = 0x540 };
+    count_call(WIDE_HOOK_PASSES);
+    report_hooks();
+    if (!cover_handler) return;
+    const uint8_t *const held = (const uint8_t *)(uintptr_t)regs->r12 + kPassesToRecord;
+    if (!readable(held, 8)) return;
+    const uint64_t list = word(held);
+    if (!list) return;
+    const uint8_t *const first = pass_of(list, 0);
     int world = 0;
     for (uint32_t left = kWorldPasses; left && !world; left &= left - 1) {
-        const uint32_t id = view.layout.first_world_pass + (uint32_t)__builtin_ctz(left);
-        world = id < count && has_commands(first + (uint64_t)id * view.layout.pass_size);
+        const uint8_t *const pass = pass_of(list, view.layout.first_world_pass + (uint32_t)__builtin_ctz(left));
+        world = pass && has_commands(pass);
     }
     const int art = atomic_load(&art_frames);
     if (art > 0) atomic_store(&art_frames, art - 1);
-    cover_handler(!world || art > 0);
+    atomic_store(&pass_list, list);
+    const uint32_t recorded = first ? ~half_word(first + view.layout.frame_index) & 1 : 0;
+    const float times = first ? atomic_exchange(&filled[recorded], 0) : 0;
+    const int black = first && atomic_exchange(&closed[recorded], 0);
+    const float kept = art || black ? kept_shape(1) : world ? 0 : kept_shape(times);
+    note_composition(art ? WIDE_ILLUSTRATION : black ? WIDE_CLOSED : world ? WIDE_WORLD : !kept ? WIDE_FLAT : WIDE_ORIGINAL, kept);
+    if (!kept) count_applied(WIDE_HOOK_PASSES);
+    cover_handler(kept);
 }
 
 static float low_float(const uint8_t *xmm) {
@@ -176,12 +725,16 @@ static float low_float(const uint8_t *xmm) {
 static void set_low_float(uint8_t *xmm, float value) { memcpy(xmm, &value, sizeof(value)); }
 
 void GUEST_HOOK_ABI wide_marker_hook(GuestRegs *regs) {
+    count_call(WIDE_HOOK_MARKER);
+    count_applied(WIDE_HOOK_MARKER);
     set_low_float(regs->xmm[2], low_float(regs->xmm[2]) + (view.width - kWidth) / 2);
     set_low_float(regs->xmm[3], low_float(regs->xmm[3]) + (view.height - kHeight) / 2);
 }
 
 void GUEST_HOOK_ABI wide_limit_hook(GuestRegs *regs) {
+    count_call(WIDE_HOOK_LIMIT);
     if (view.down == 1 || !view.tangent) return;
+    count_applied(WIDE_HOOK_LIMIT);
     set_low_float(regs->xmm[0], view.tangent(low_float(regs->xmm[0])) / view.down);
     regs->skip = 1;
 }
@@ -195,11 +748,12 @@ typedef struct {
 
 /* USA 1.02 and Japan 1.04. */
 static const CodeForm kLater = {
-    {0xb90, 0x280, 0x3c0, 0x3e0, 0xb80, 0x3c0, 0xb},
+    {0xb90, 0x280, 0x3c0, 0x3e0, 0xb80, 0x3c0, 0xb, 0x190, 0x78, 0x180},
     {"[554889e55350]c5fa10064889fbc5fa118780000000",
      "[554889e54157]415641554154534883ec184189fcbf60000000",
      "[554889e54157]415641554154534883ec184c8b6d10897dd4bf60000000",
-     "[554889e54156]53488b5a084c8b7210",
+     "410f95842448050000e8????????[498b56104d8b4608]48b8",
+     "0fb681800b0000[8b96b8000000]4c89e64869c0e0030000",
      "41566a00[e8????????]4883c4204885c0",
      "6a00[e8????????]4883c4204885c07412",
      "6a006a0141556a00[e8????????]4883c420",
@@ -235,7 +789,8 @@ static const CodeForm kLater = {
      "[554889e54157]415641554154534883ec184d89ce4c8945c84989cc4989d54989f7897dd4e8????????be600000004889c7e8??" \
      "??????488d0d????????4889c34885db8b018b4904894310894b14894328894b2c894340894b44894358894b5c0f84????????49" \
      "8b17", \
-     "[554889e54156]53488b5a084c8b7210", \
+     "410f95842448050000e8????????[4d8b571048b8bdcae28c760f5bdf]", \
+     "[4c89e64189442458]0fb68140090000418b97b80000004869c020030000", \
      "6a006a0241576a00[e8????????]4883c420", \
      "6a00[e8????????]4883c4204885c0740f", \
      "41546a00[e8????????]4883c4204885c0", \
@@ -263,9 +818,9 @@ static const CodeForm kLater = {
      "[c5fa1005????????]c5fa100d????????e8????????c5f828c8", \
      "[c5fa100d????????]e8????????c5f828c8c5fa1045d4"}
 
-static const CodeForm kEarlier = {{0x950, 0x1c0, 0x300, 0x320, 0x940, 0x308, 0xb}, EARLIER_CODE(LIMIT_SHAPE_USA)};
-static const CodeForm kAsia = {{0x950, 0x1c0, 0x300, 0x320, 0x940, 0x308, 0xb}, EARLIER_CODE(LIMIT_SHAPE_FIRST)};
-static const CodeForm kJapan100 = {{0x950, 0x1c0, 0x300, 0x320, 0x940, 0x308, 0xa}, EARLIER_CODE(LIMIT_SHAPE_FIRST)};
+static const CodeForm kEarlier = {{0x950, 0x1c0, 0x300, 0x320, 0x940, 0x300, 0xb, 0x188, 0x70, 0x160}, EARLIER_CODE(LIMIT_SHAPE_USA)};
+static const CodeForm kAsia = {{0x950, 0x1c0, 0x300, 0x320, 0x940, 0x300, 0xb, 0x188, 0x70, 0x160}, EARLIER_CODE(LIMIT_SHAPE_FIRST)};
+static const CodeForm kJapan100 = {{0x950, 0x1c0, 0x300, 0x320, 0x940, 0x300, 0xa, 0x188, 0x70, 0x160}, EARLIER_CODE(LIMIT_SHAPE_FIRST)};
 
 typedef struct {
     const char *build;
@@ -276,31 +831,31 @@ typedef struct {
 
 static const BuildSites kBuilds[] = {
     {"CUSA19610-1.00", &kEarlier, 0x65ad00, 0x17b00,
-     {0x67bf50, 0x65ab40, 0x6595b0, 0x61da60, 0xd350, 0xebe6, 0xef00, 0x1194b, 0x2a33b, 0x391d3c, 0x391e35, 0x391f14,
+     {0x67bf50, 0x65ab40, 0x6595b0, 0x685554, 0x637556, 0xd350, 0xebe6, 0xef00, 0x1194b, 0x2a33b, 0x391d3c, 0x391e35, 0x391f14,
       0x2dbcf5, 0x3dbe56, 0x3dbe78, 0x10eff, 0x10f79, 0x10f86, 0x10fce, 0x10ff8, 0x11046, 0x11e1a, 0x3796b0, 0x3796b8,
       0x3796ca, 0x3796d2, 0x379f7a, 0x379f82, 0x379f94, 0x379f9c}},
     {"CUSA19610-1.01", &kEarlier, 0x65cf40, 0x17b00,
-     {0x67e190, 0x65cd80, 0x65b7f0, 0x61f050, 0xd350, 0xebe6, 0xef00, 0x1194b, 0x2a3eb, 0x39310c, 0x393205, 0x3932e4,
+     {0x67e190, 0x65cd80, 0x65b7f0, 0x6877e4, 0x638bce, 0xd350, 0xebe6, 0xef00, 0x1194b, 0x2a3eb, 0x39310c, 0x393205, 0x3932e4,
       0x2dc695, 0x3dd3b6, 0x3dd3d8, 0x10eff, 0x10f79, 0x10f86, 0x10fce, 0x10ff8, 0x11046, 0x11e1a, 0x37a040, 0x37a048,
       0x37a05a, 0x37a062, 0x37a90a, 0x37a912, 0x37a924, 0x37a92c}},
     {"CUSA19610-1.02", &kLater, 0x5927a0, 0x19c20,
-     {0x5b79f0, 0x592600, 0x590fd0, 0x552c90, 0xe9fe, 0x10836, 0x10c6b, 0x1361f, 0x2c882, 0x34d066, 0x34d12d, 0, 0x299a2a,
+     {0x5b79f0, 0x592600, 0x590fd0, 0x5c0fe7, 0x56d798, 0xe9fe, 0x10836, 0x10c6b, 0x1361f, 0x2c882, 0x34d066, 0x34d12d, 0, 0x299a2a,
       0x395e76, 0x395ea6, 0x12bbf, 0x12c39, 0x12c46, 0x12c8e, 0x12cb1, 0x12cfd, 0x13a2e, 0x334855, 0x33485d, 0x33486f,
       0x334877, 0x334fea, 0x334ff2, 0x335004, 0x33500c}},
     {"CUSA10602-1.00", &kJapan100, 0x5ee7d0, 0x17930,
-     {0x60eb00, 0x5ee610, 0x5ed070, 0x5b1800, 0xd13b, 0xe9f6, 0xed10, 0x11760, 0x2a1fb, 0x32c88c, 0x32c985, 0x32ca64,
+     {0x60eb00, 0x5ee610, 0x5ed070, 0x619134, 0x5cb0ff, 0xd13b, 0xe9f6, 0xed10, 0x11760, 0x2a1fb, 0x32c88c, 0x32c985, 0x32ca64,
       0x27430a, 0x3731e6, 0x373203, 0x10d0f, 0x10d89, 0x10d96, 0x10dde, 0x10e08, 0x10e56, 0x11c3a, 0x314a40, 0x314a48,
       0x314a5a, 0x314a62, 0x3152ea, 0x3152f2, 0x315304, 0x31530c}},
     {"CUSA10602-1.03", &kEarlier, 0x65b310, 0x17ac0,
-     {0x67c630, 0x65b150, 0x659bc0, 0x61d290, 0xd350, 0xebe6, 0xef00, 0x1190b, 0x2a08b, 0x39210c, 0x392205, 0x3922e4,
+     {0x67c630, 0x65b150, 0x659bc0, 0x685c84, 0x636e0e, 0xd350, 0xebe6, 0xef00, 0x1190b, 0x2a08b, 0x39210c, 0x392205, 0x3922e4,
       0x2dbe55, 0x3db5d6, 0x3db5f8, 0x10ebf, 0x10f39, 0x10f46, 0x10f8e, 0x10fb8, 0x11006, 0x11dda, 0x3794c0, 0x3794c8,
       0x3794da, 0x3794e2, 0x379d8a, 0x379d92, 0x379da4, 0x379dac}},
     {"CUSA10602-1.04", &kLater, 0x590a30, 0x19c20,
-     {0x5b5c80, 0x590890, 0x58f260, 0x550f20, 0xe9fe, 0x10836, 0x10c6b, 0x1361f, 0x2c552, 0x34c0e6, 0x34c1ad, 0, 0x29956a,
+     {0x5b5c80, 0x590890, 0x58f260, 0x5bf277, 0x56ba28, 0xe9fe, 0x10836, 0x10c6b, 0x1361f, 0x2c552, 0x34c0e6, 0x34c1ad, 0, 0x29956a,
       0x394106, 0x394136, 0x12bbf, 0x12c39, 0x12c46, 0x12c8e, 0x12cb1, 0x12cfd, 0x13a2e, 0x333f65, 0x333f6d, 0x333f7f,
       0x333f87, 0x3346fa, 0x334702, 0x334714, 0x33471c}},
     {"CUSA18093-1.00", &kAsia, 0x660b90, 0x17d20,
-     {0x6813f0, 0x6609d0, 0x65f430, 0x623ce0, 0xd52b, 0xede6, 0xf100, 0x11b50, 0x2a66b, 0x39de0c, 0x39df05, 0x39dfe4,
+     {0x6813f0, 0x6609d0, 0x65f430, 0x68b9b4, 0x63d4cf, 0xd52b, 0xede6, 0xf100, 0x11b50, 0x2a66b, 0x39de0c, 0x39df05, 0x39dfe4,
       0x2e4fca, 0x3e55f6, 0x3e5613, 0x110ff, 0x11179, 0x11186, 0x111ce, 0x111f8, 0x11246, 0x1202a, 0x3855c0, 0x3855c8,
       0x3855da, 0x3855e2, 0x385e6a, 0x385e72, 0x385e84, 0x385e8c}},
 };
@@ -314,6 +869,7 @@ static const struct {
     {"fill", wide_fill_hook},
     {"gradient", wide_gradient_hook},
     {"render passes", wide_passes_hook},
+    {"sprite layer", wide_layer_hook},
     {"screen copy 1", wide_copy_hook},
     {"screen copy 2", wide_copy_hook},
     {"screen copy 3", wide_copy_hook},
@@ -745,9 +1301,12 @@ void wide_view_survey_with(const uint8_t *image, uint64_t size, const CodeRefere
         const char *name;
         unsigned first, count;
     } kGroups[] = {{"projection", WIDE_SITE_PROJECTION, 1},   {"screen fills", WIDE_SITE_FILL, 2},
-                   {"render passes", WIDE_SITE_PASSES, 1},    {"screen copies", WIDE_SITE_COPY_0, 5},
+                   {"render passes", WIDE_SITE_PASSES, 1},    {"sprite layers", WIDE_SITE_LAYER, 1},
+                   {"screen copies", WIDE_SITE_COPY_0, 5},
                    {"illustrations", WIDE_SITE_ART_0, 3},     {"markers", WIDE_SITE_MARKER, 1},
                    {"camera limits", WIDE_SITE_LIMIT_FOV, 2}, {"transitions", WIDE_SITE_TILE_ROWS, 15}};
+    _Static_assert(sizeof(kGroups) / sizeof(*kGroups) <= CODE_SURVEY_CHECKS && WIDE_SITE_COUNT + kConversionCount <= CODE_SURVEY_POINTS,
+                   "a survey has room for every place");
     memset(survey, 0, sizeof(*survey));
     Times times[kFormCount][WIDE_SITE_COUNT] = {0};
     Pattern best[WIDE_SITE_COUNT], tried[WIDE_SITE_COUNT];
@@ -880,6 +1439,10 @@ int wide_view_install(uint8_t *image, uint64_t size, uint64_t entry, const char 
         memcpy(slots + i * kSlot, slot, kSlot);
         memcpy(image + site->offset + site->length - 4, &displacements[i], 4);
     }
+    const int wide = view.across < 1;
+    const long part = lroundf(wide ? (float)width * view.across : (float)height * view.down);
+    printf("Wide view: %ld more pixels %s of the 16:9 part for the 3D world and flat colours; pictures and videos keep their size, "
+           "none is cut or stretched\n", ((wide ? width : height) - part) / 2, wide ? "at each side" : "above and below");
     return 1;
 }
 

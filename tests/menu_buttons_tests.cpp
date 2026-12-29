@@ -1066,7 +1066,7 @@ void Reconnected() {
 }
 void Hotkeys() {
     constexpr struct { SDL_Scancode code; SDL_Keycode key; } kHotkeys[] = {
-        {SDL_SCANCODE_F1, SDLK_F1}, {SDL_SCANCODE_F2, SDLK_F2}, {SDL_SCANCODE_F11, SDLK_F11}};
+        {SDL_SCANCODE_F1, SDLK_F1}, {SDL_SCANCODE_F2, SDLK_F2}, {SDL_SCANCODE_F10, SDLK_F10}, {SDL_SCANCODE_F11, SDLK_F11}};
     BothLayouts([&](bool on) {
         Run run(Layout(on));
         for (const auto& [code, key] : kHotkeys) {
@@ -1076,7 +1076,7 @@ void Hotkeys() {
         TsrKeyMap keys{};
         const Ini ini(Layout(on));
         tsr_keys_load(ini.path().c_str(), &keys);
-        CHECK(keys.scancode[TSR_KEY_FIRST_HOTKEY] == SDL_SCANCODE_F11);
+        CHECK(keys.scancode[TSR_KEY_FIRST_HOTKEY] == SDL_SCANCODE_F11 && keys.scancode[TSR_KEY_HOTKEY_CHEATS] == SDL_SCANCODE_F10);
     });
 }
 

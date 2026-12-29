@@ -3,10 +3,10 @@
 # date and builds and runs only the named headless tests there, incrementally. The program is not built, nothing is
 # packaged, and nothing is written into the checkout.
 #
-#   tools/test-linux.sh [--test-timeout SECONDS] TEST...
+#   tools/test-linux.sh [--test-timeout SECONDS] [--test-jobs N] TEST...
 #
 # TSR_TEST_IMAGES names the folder with the real boot images of the nine builds, TSR_TEST_MOD_PACKAGE the real Russian
-# translation and TSR_TEST_GAMES the prepared games; all are only read.
+# translation, TSR_TEST_GAMES the prepared games and TSR_TEST_SAVEDATA a folder of saves; all are only read.
 set -euo pipefail
 [[ -z ${UB_RUN_ID:-} && -x /opt/ubuntu-build/bin/ub-run ]] && exec /opt/ubuntu-build/bin/ub-run --project 13s --config dev -- bash "$0" "$@"
 source=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
@@ -16,7 +16,8 @@ require_ub_run
 options=()
 while (($#)); do
     case $1 in
-        --test-timeout) options=(--test-timeout "${2:-}"); (($# < 2)) || shift ;;
+        --test-timeout) options+=(--test-timeout "${2:-}"); (($# < 2)) || shift ;;
+        --test-jobs) options+=(--test-jobs "${2:-}"); (($# < 2)) || shift ;;
         -h|--help) sed -n '2,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "Unknown option: $1" >&2; exit 2 ;;
         *) break ;;
@@ -28,5 +29,6 @@ command -v rsync >/dev/null || { echo 'ERROR: rsync is missing. UbuntuBuild is p
 
 printf '\n==> Mirroring the sources\n'
 mirror_checkout "$source"
+echo "TIME mirror $SECONDS"
 cd "$mirror"
 exec bash tools/build.sh "${options[@]}" --only-tests "$@"

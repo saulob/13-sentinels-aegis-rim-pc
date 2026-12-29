@@ -1,4 +1,4 @@
-# tools\test.ps1 -Issue, -Group BugReportAdmin, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03, BugReports04, BugReports05, BugReports06 and PR09: the chosen tests, each once per platform, on Windows and in UbuntuBuild.
+# tools\test.ps1 -Issue, -Group BugReportAdmin, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03, BugReports04, BugReports05, BugReports06, PR09 and CheatsWindowUltrawide: the chosen tests, each once per platform, on Windows and in UbuntuBuild.
 # Dot-sourced by tools\test.ps1, whose build and result functions it uses.
 
 function Select-Issues([object[]]$Known, [string[]]$Numbers) {
@@ -94,7 +94,7 @@ function ConvertTo-LinuxPath([string]$Wsl, [string]$Path) { ((Invoke-Native { & 
 
 # The real files some tests need, as arguments of env.
 function Get-LinuxTestPaths([string]$Wsl) {
-    foreach ($name in 'TSR_TEST_IMAGES', 'TSR_TEST_MOD_PACKAGE', 'TSR_TEST_GAMES') {
+    foreach ($name in 'TSR_TEST_IMAGES', 'TSR_TEST_MOD_PACKAGE', 'TSR_TEST_GAMES', 'TSR_TEST_PACKAGES', 'TSR_TEST_SAVEDATA') {
         $path = [Environment]::GetEnvironmentVariable($name)
         "`"$name=$(if ($path) { ConvertTo-LinuxPath $Wsl $path })`""
     }
@@ -162,7 +162,8 @@ function Get-IssueExitCode([object[]]$Plan) {
     return 0
 }
 
-# A group with Parallel runs that many Windows programs at once, the ones it names in First before the others.
+# A group with Parallel runs that many Windows programs at once, the ones it names in First before the others, and
+# with LinuxParallel that many in UbuntuBuild.
 function Invoke-IssueTests([object[]]$Plan, [int]$Seconds, $Group = $null) {
     if (-not $env:TSR_TEST_IMAGES) {
         . (Join-Path $PSScriptRoot 'release-inputs.ps1')
@@ -171,6 +172,37 @@ function Invoke-IssueTests([object[]]$Plan, [int]$Seconds, $Group = $null) {
     }
     $prepared = Join-Path $root 'game\prepared'
     if (-not $env:TSR_TEST_GAMES -and (Test-Path -LiteralPath $prepared)) { $env:TSR_TEST_GAMES = $prepared }
+    # Neither platform is given the player's save itself: both read a copy made for this run and removed with it.
+    $named = $env:TSR_TEST_SAVEDATA
+    $snapshot = $null
+    $code = 1
+    try {
+        if (@($Plan | Where-Object { $_.Target -eq 'tsr-savedata-tests' }).Count) {
+            . (Join-Path $PSScriptRoot '_save_snapshot.ps1')
+            $source = if ($named) { $named } else { Join-Path $root 'user\savedata\1\CUSA19610' }
+            $copies = Join-Path $root 'build\test-save-copy'
+            $abandoned = Remove-AbandonedSnapshots $copies
+            if ($abandoned) { Write-Host "Save copy: removed $abandoned left by a run that was ended" }
+            $snapshot = New-SaveSnapshot $source $copies
+            if ($snapshot.Status -eq 'copied') { $env:TSR_TEST_SAVEDATA = $snapshot.Folder }
+            elseif ($named -or $snapshot.Status -ne 'absent') {
+                # A save that is there and cannot be copied fails the save test rather than being skipped.
+                Write-Host "Save copy: $($snapshot.Status): $source"
+                $env:TSR_TEST_SAVEDATA = Join-Path $root "build\test-save-copy\$($snapshot.Status)"
+            }
+        }
+        $code = Invoke-PlannedTests $Plan $Seconds $Group
+    } finally {
+        $env:TSR_TEST_SAVEDATA = $named
+        if ($snapshot -and -not (Complete-SaveSnapshot $snapshot)) {
+            Write-Host "Save copy: the original changed while the tests ran: $($snapshot.Source)"
+            $code = 1
+        }
+    }
+    return $code
+}
+
+function Invoke-PlannedTests([object[]]$Plan, [int]$Seconds, $Group) {
     $rows = @($Plan | ForEach-Object { $_.Row } | Select-Object -Unique)
     foreach ($row in $rows) {
         if ($row -ne 'Shared') { Send-Unit $row $row 'build' 'build' }
@@ -179,7 +211,7 @@ function Invoke-IssueTests([object[]]$Plan, [int]$Seconds, $Group = $null) {
     Send-Info 'Platforms' (@($rows | Where-Object { $_ -ne 'Shared' }) -join ', ')
     if ($Group -and $Group.PSObject.Properties['Parallel']) {
         . (Join-Path $PSScriptRoot '_parallel_tests.ps1')
-        Invoke-ParallelTests $Plan $Seconds $Group.Parallel $Group.First
+        Invoke-ParallelTests $Plan $Seconds $Group.Parallel $Group.First $(if ($Group.PSObject.Properties['LinuxParallel']) { $Group.LinuxParallel } else { 1 })
         return Get-IssueExitCode $Plan
     }
     foreach ($row in $rows) {

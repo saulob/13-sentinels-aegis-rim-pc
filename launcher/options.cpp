@@ -134,6 +134,15 @@ int SavedKey(const trg::SettingsStore& settings, TsrKeyAction action) {
     return saved ? saved : tsr_key_actions[action].default_scancode;
 }
 
+std::string KeyTakenBy(const trg::SettingsStore& settings, TsrKeyAction action) {
+    TsrKeyMap keys;
+    for (int i = 0; i < TSR_KEY_COUNT; ++i) {
+        keys.scancode[i] = SavedKey(settings, static_cast<TsrKeyAction>(i));
+    }
+    const char* const other = tsr_key_taken_by(&keys, action);
+    return other ? other : "";
+}
+
 void SetKey(trg::SettingsStore& settings, TsrKeyAction action, int scancode) {
     char name[32];
     if (tsr_key_name(scancode, name, sizeof(name))[0]) {

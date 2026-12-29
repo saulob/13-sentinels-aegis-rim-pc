@@ -97,6 +97,7 @@ std::string KeyName(int scancode) {
 std::vector<Info> Hotkeys() {
     const auto& settings = TsrSettings::Get();
     return {{tsr::Tr("Options menu"), KeyName(TsrOptions::kKey) + "  /  L3 + R3"},
+            {tsr::Tr("Cheats menu"), KeyName(settings.cheats_key)},
             {tsr::Tr("Display mode"), KeyName(settings.window_mode_key)},
             {tsr::Tr("Frame counter"), KeyName(TsrSettings::kFrameCounterKey)}};
 }
@@ -168,7 +169,9 @@ std::string Help(const RowRef& row) {
 }
 
 std::string NoteOf(Page page) {
-    return tsr::Tr(TsrOptions::PageNote(page));
+    const std::string note = tsr::Tr(TsrOptions::PageNote(page));
+    const int cheats_key = TsrSettings::Get().cheats_key;
+    return page == Page::Cheats && cheats_key != 0 ? note + " " + KeyName(cheats_key) + tsr::Tr(" opens and closes this page.") : note;
 }
 
 float RowHeight(float em) {
@@ -592,6 +595,14 @@ void SettingsLoaded() {
 void Reset() {
     state = {};
     max_chips_dismiss();
+}
+
+bool CheatsShown() {
+    return state.page == Page::Cheats;
+}
+
+void ShowCheats() {
+    SelectPage(Page::Cheats);
 }
 
 bool CancelQuestion() {

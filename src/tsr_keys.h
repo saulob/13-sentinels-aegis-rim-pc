@@ -17,7 +17,7 @@ typedef enum {
     TSR_KEY_L1, TSR_KEY_R1, TSR_KEY_L2, TSR_KEY_R2, TSR_KEY_L3, TSR_KEY_R3,
     TSR_KEY_DPAD_UP, TSR_KEY_DPAD_DOWN, TSR_KEY_DPAD_LEFT, TSR_KEY_DPAD_RIGHT,
     TSR_KEY_OPTIONS, TSR_KEY_TOUCHPAD_LEFT, TSR_KEY_TOUCHPAD_RIGHT,
-    TSR_KEY_HOTKEY_WINDOW_MODE,
+    TSR_KEY_HOTKEY_WINDOW_MODE, TSR_KEY_HOTKEY_CHEATS,
     TSR_KEY_COUNT
 } TsrKeyAction;
 
@@ -46,6 +46,9 @@ const char *tsr_key_name(int scancode, char *buffer, size_t size);
 int tsr_keys_apply(TsrKeyMap *map, const char *ini_key, const char *value);
 /* Defaults, then every valid binding in the tsr.ini at `path`; a missing file or line keeps the default. */
 void tsr_keys_load(const char *path, TsrKeyMap *map);
+
+/* The label of what else has the key of this action: another action or a fixed port key; NULL when nothing has. */
+const char *tsr_key_taken_by(const TsrKeyMap *map, TsrKeyAction action);
 
 #ifdef __cplusplus
 }

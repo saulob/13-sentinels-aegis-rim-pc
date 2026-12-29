@@ -1,4 +1,4 @@
-// Focused tests of the windowed-mode fit: share of the usable area, one common factor, centring.
+// Focused tests of the windowed-mode fit: the largest size in the usable area, one common factor, centring.
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -30,17 +30,18 @@ void TestSizes() {
     for (const Area& a : areas) {
         for (const auto& s : sources) {
             const tsr::WindowFit f = tsr::FitWindowToArea(s[0], s[1], kBars, a.x, a.y, a.w, a.h);
-            CHECK(f.width + 2 <= a.w * 0.8 + 1 && f.height + 32 <= a.h * 0.8 + 1);
+            CHECK(f.width <= a.w && f.height + 32 <= a.h);
+            CHECK(f.width == s[0] || f.width >= a.w - 1 || f.height + 32 >= a.h - 1);
             CHECK(std::abs(f.width * s[1] - f.height * s[0]) <= std::max(s[0], s[1])); // the shape kept within rounding
             CHECK(f.width <= s[0] && f.height <= s[1]);
-            CHECK(f.x - 1 >= a.x && f.y - 31 >= a.y);
-            CHECK(f.x + f.width + 1 <= a.x + a.w && f.y + f.height + 1 <= a.y + a.h);
+            CHECK(f.x >= a.x - 1 && f.y - 31 >= a.y); // the frame at the sides is invisible and may overhang
+            CHECK(f.x + f.width <= a.x + a.w + 1 && f.y + f.height + 1 <= a.y + a.h);
         }
     }
     const tsr::WindowFit small = tsr::FitWindowToArea(1280, 720, kBars, 0, 0, 3840, 2100);
     CHECK(small.width == 1280 && small.height == 720);
     const tsr::WindowFit big = tsr::FitWindowToArea(3840, 2160, kBars, 0, 0, 1920, 1040);
-    CHECK(big.width < 1920 * 0.8 && big.height < 1040 * 0.8);
+    CHECK(big.height == 1040 - 32 && big.width == 1792);
 }
 
 void TestCentring() {
@@ -59,9 +60,9 @@ void TestCentring() {
 void TestScaling() {
     // 225% scaling: 3840x2160 desktop reports a 1707x960 logical area; the fit works in whatever unit it is given.
     const tsr::WindowFit logical = tsr::FitWindowToArea(1920, 1080, {31, 1, 1, 1}, 0, 0, 1707, 880);
-    CHECK(logical.width + 2 <= 1707 * 0.8 + 1 && logical.height + 32 <= 880 * 0.8 + 1);
+    CHECK(logical.height == 880 - 32 && logical.width == 1508);
     const tsr::WindowFit physical = tsr::FitWindowToArea(1920, 1080, {70, 2, 2, 2}, 0, 0, 3840, 2100);
-    CHECK(physical.width + 4 <= 3840 * 0.8 + 1 && physical.height + 72 <= 2100 * 0.8 + 1);
+    CHECK(physical.width == 1920 && physical.height == 1080); // it fits: the scale does not shrink it
 }
 
 void TestConfiguredSizeUntouched() {

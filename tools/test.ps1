@@ -11,8 +11,9 @@
   (no installed game, no Python) is SKIPPED with the reason; checks a test leaves out are listed as notes. Nothing is
   PASS unless it ran.
 
-  The tests only read the installed game (game\prepared, build\image) and the user's save (user\savedata): the save
-  test works on a copy in the build folder. TSR_TEST_PACKAGES names a folder with the real USA packages, which are only
+  The tests only read the installed game (game\prepared, build\image) and the user's save (user\savedata). The runner
+  copies the save in TSR_TEST_SAVEDATA (user\savedata\1\CUSA19610 by default) into build\test-save-copy for the run,
+  gives Windows and UbuntuBuild that copy only, removes it and compares the original again. TSR_TEST_PACKAGES names a folder with the real packages, which are only
   opened; TSR_TEST_INSTALL adds a full install into that folder. TSR_TEST_MOD_PACKAGE names the real Russian translation
   package and TSR_TEST_GAMES the prepared games it is tried on (game\prepared by default); both are only read. Instead of
   setting the variables, write them as NAME=path lines into cache\test-paths.txt.
@@ -39,6 +40,10 @@
   here), and the renderer over a simulated ANGLE. No context, device or window.
   -Group PR09 alone does it for pull request 9: the metadata entries of a package (npbind.dat and the others) through every way
   to install, and the trophies that need them, on made-up packages; the real ones of TSR_TEST_PACKAGES are only read.
+  -Group CheatsWindowUltrawide alone does it for the Cheats key, the window the game opens in and the wider picture of the
+  title, the scenes and the menus: the game's own code, the real images that are here and the sprite files of prepared
+  games or of TSR_TEST_PACKAGES (read in place, official archives only), over a simulated desktop, with the other ultrawide,
+  save thumbnail, Exit Game and save tests. What a graphics card shows is not part of it.
   Script tests (Node.js, PowerShell) are about files both platforms share: they run once, here, in a row named Shared,
   also with -Platform. Together with other groups, or in a run of all of them, only the Windows half of these groups runs.
 
@@ -47,13 +52,12 @@
 .PARAMETER Group
   Runtime, CPU, SaveData, Packages, Launcher, BugReportAdmin, Updater, Features, Audio, Video, Graphics, Imports,
   UbuntuBuild, TestRunner, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03, BugReports04,
-  BugReports05, BugReports06, PR09, or All (the
-  default). Several can be given.
+  BugReports05, BugReports06, PR09, CheatsWindowUltrawide, or All (the default). Several can be given.
 .PARAMETER Issue
   One or more issue numbers, instead of groups.
 .PARAMETER Platform
   With -Issue, -Group BugReportAdmin, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03, BugReports04,
-  BugReports05, BugReports06 or PR09: Windows, Linux or All (the default).
+  BugReports05, BugReports06, PR09 or CheatsWindowUltrawide: Windows, Linux or All (the default).
 .PARAMETER List
   Lists the groups and their steps and exits; with -Group or -Issue only those. Nothing is built or run.
 .PARAMETER TimeoutSeconds
@@ -75,6 +79,7 @@
   .\tools\test.ps1 -Group BugReports05
   .\tools\test.ps1 -Group BugReports06
   .\tools\test.ps1 -Group PR09
+  .\tools\test.ps1 -Group CheatsWindowUltrawide
   .\tools\test.ps1 -Issue 1
   .\tools\test.ps1 -Issue 7
   .\tools\test.ps1 -Issue 7 -Platform Linux
@@ -107,7 +112,7 @@ try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch {
 trap { [Console]::WriteLine("error: $($_.Exception.Message) ($(Split-Path "$($_.InvocationInfo.ScriptName)" -Leaf):$($_.InvocationInfo.ScriptLineNumber))"); exit 1 }
 $root = $script:RepoRoot
 $buildDir = Join-Path $root 'build\cmake\clang64'
-$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09')
+$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09', 'CheatsWindowUltrawide')
 # powershell -File passes "-Group A,B" as one string.
 $Group = @($Group | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($name in $Group) {
@@ -118,8 +123,8 @@ $byIssue = $PSBoundParameters.ContainsKey('Issue')
 $Issue = @($Issue | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().TrimStart('#') } | Where-Object { $_ } | Select-Object -Unique)
 if ($byIssue -and -not $Issue.Count) { Stop-Tool '-Issue needs an issue number.' }
 if ($byIssue -and $PSBoundParameters.ContainsKey('Group')) { Stop-Tool '-Issue and -Group cannot be used together.' }
-$onBothPlatforms = -not $byIssue -and "$Group" -in 'BugReportAdmin', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09'
-if (-not $byIssue -and -not $onBothPlatforms -and $PSBoundParameters.ContainsKey('Platform')) { Stop-Tool '-Platform needs -Issue, -Group BugReportAdmin, -Group DisplayRuntimeLogs, -Group FeatureParity, -Group BugReports01, -Group BugReports02, -Group BugReports03, -Group BugReports04, -Group BugReports05, -Group BugReports06 or -Group PR09.' }
+$onBothPlatforms = -not $byIssue -and "$Group" -in 'BugReportAdmin', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09', 'CheatsWindowUltrawide'
+if (-not $byIssue -and -not $onBothPlatforms -and $PSBoundParameters.ContainsKey('Platform')) { Stop-Tool '-Platform needs -Issue, -Group BugReportAdmin, -Group DisplayRuntimeLogs, -Group FeatureParity, -Group BugReports01, -Group BugReports02, -Group BugReports03, -Group BugReports04, -Group BugReports05, -Group BugReports06, -Group PR09 or -Group CheatsWindowUltrawide.' }
 
 # Name is the short one shown while the step runs; a test program's is its target.
 function Step([string]$GroupName, [string]$Title, [string]$Target = '', [scriptblock]$Block = $null, [string]$Name = '') {
@@ -370,7 +375,19 @@ $steps = @(
     (Step 'PR09' 'the same through base games, updates, both at once and folders: precedence, cancelling, a full disk, rollback, installations of 0.1.0, files of others, the nine builds (made-up games)' 'tsr-pr09-install-tests'),
     (Step 'PR09' 'trophies: NP Communication ID, pack, progress, dates, reinstalling, updates, regions, saves and settings (made-up trophies)' 'tsr-pr09-trophy-tests'),
     (Step 'PR09' 'counterproofs: each of its rules against the defect it is there for' 'tsr-pr09-counterproofs'),
-    (Step 'PR09' 'scripts\pkg_extract.py: the length of an encrypted entry (Python, a stand-in for the cipher)' -Block { Invoke-PkgExtractScript } -Name 'pr09-script')
+    (Step 'PR09' 'scripts\pkg_extract.py: the length of an encrypted entry (Python, a stand-in for the cipher)' -Block { Invoke-PkgExtractScript } -Name 'pr09-script'),
+    (Step 'CheatsWindowUltrawide' 'the Cheats key: opens and closes the page, holding it, other keys and controllers, a key of the player''s own, conflicts, the settings file, what the launcher and the menu say (no window)' 'tsr-cheats-hotkey-tests'),
+    (Step 'CheatsWindowUltrawide' 'counterproofs of the Cheats key: each of its rules against the defect it is there for' 'tsr-cheats-hotkey-counterproofs'),
+    (Step 'CheatsWindowUltrawide' 'how the game''s window comes up: size, place, scales of 100, 150 and 225%, in front once and never again, with counterproofs (simulated desktop, no window)' 'tsr-window-startup-tests'),
+    (Step 'CheatsWindowUltrawide' 'the wider picture of the title, scenes, fades, frames and menus in ten shapes, the first frames, the hooks, what they tell, and where each renderer puts the picture: the seven forms of the game''s code, then the nine builds and their sprites (real images, prepared games or packages where they are here, else SKIPPED)' 'tsr-ultrawide-scenes-tests'),
+    (Step 'CheatsWindowUltrawide' 'counterproofs of the wider picture and its hooks: each rule against the defect it is there for; crashes in processes of their own' 'tsr-ultrawide-scenes-counterproofs'),
+    (Step 'CheatsWindowUltrawide' 'what the presenters of Vulkan, OpenGL and Direct3D 11 tell the graphics card, carried out in memory and compared with a reference picture (no device)' 'tsr-ultrawide-renderers-tests'),
+    (Step 'CheatsWindowUltrawide' 'Skip Intro in the logo scene''s own code of the nine builds, off and on, up to the first title picture with Exit Game and True Ultrawide (real images)' 'tsr-skip-intro-scene-tests'),
+    (Step 'CheatsWindowUltrawide' 'Exit Game on the title and battle files each of the nine builds reads, base or update, in every language, with its boot image; wrong, missing and damaged files (prepared games or packages where they are here, else SKIPPED)' 'tsr-exit-game-editions-tests'),
+    (Step 'CheatsWindowUltrawide' 'the game''s window from its creation to the end of the process: windowed, borderless, F11, focus, Exit Game, closing, requests at once (SDL''s calls replaced, no window)' 'tsr-window-flow-tests'),
+    (Step 'CheatsWindowUltrawide' 'the runner in UbuntuBuild: several programs at once, their output, lost results, the path of the save' -Block { . (Join-Path $root 'tests\linux_lane_tests.ps1'); Invoke-LinuxLaneTests } -Name 'linux-lane'),
+    (Step 'CheatsWindowUltrawide' 'what this group consists of: numbers used twice, functions nothing calls, programs nobody runs, scenarios that are gone' -Block { . (Join-Path $root 'tests\test_inventory_tests.ps1'); Invoke-TestInventory $cheatsWindowUltrawide $(if (Test-Path variable:known) { $known } else { $steps }) } -Name 'test-inventory'),
+    (Step 'CheatsWindowUltrawide' 'the copy of a save the runner hands to the tests: whole, refused, changed, cancelled, two at once, and the original left alone (made-up saves)' -Block { . (Join-Path $root 'tests\save_snapshot_tests.ps1'); Invoke-SaveSnapshotTests } -Name 'save-snapshot')
 )
 
 # The test programs that prove an issue's fix; one can belong to several issues.
@@ -402,6 +419,8 @@ $bugReports06 = [pscustomobject]@{ Number = 'BugReports06'; Title = 'gameplay at
     Parallel = 4; First = @('tsr-bugreports06-corpus-tests', 'tsr-bugreports06-shader-tests', 'tsr-bugreports06-draw-tests') }
 $pr09 = [pscustomobject]@{ Number = 'PR09'; Title = 'the metadata entries of a package, pull request 9'; Tests = @('tsr-pr09-metadata-tests', 'tsr-pr09-install-tests', 'tsr-pr09-trophy-tests', 'tsr-pr09-counterproofs', 'pr09-script')
     Parallel = 4; First = @('tsr-pr09-install-tests', 'tsr-pr09-counterproofs') }
+$cheatsWindowUltrawide = [pscustomobject]@{ Number = 'CheatsWindowUltrawide'; Title = 'the Cheats key, the window the game opens in and the wider picture'; Tests = @('tsr-cheats-hotkey-tests', 'tsr-cheats-hotkey-counterproofs', 'tsr-window-startup-tests', 'tsr-window-tests', 'tsr-ultrawide-scenes-tests', 'tsr-ultrawide-scenes-counterproofs', 'tsr-ultrawide-tests', 'tsr-ultrawide-hooks-tests', 'tsr-ultrawide-presentation-tests', 'tsr-save-thumbnail-tests', 'tsr-exit-game-tests', 'tsr-savedata-tests', 'tsr-exit-game-editions-tests', 'tsr-ultrawide-renderers-tests', 'tsr-skip-intro-scene-tests', 'tsr-window-flow-tests', 'save-snapshot', 'linux-lane', 'test-inventory')
+    Parallel = 6; LinuxParallel = 6; First = @('tsr-ultrawide-tests', 'tsr-ultrawide-hooks-tests', 'tsr-ultrawide-scenes-tests', 'tsr-exit-game-editions-tests', 'tsr-skip-intro-scene-tests', 'tsr-ultrawide-scenes-counterproofs', 'tsr-save-thumbnail-tests') }
 
 function Build-TestTargets([string[]]$Names) {
     Send-Stage 'Windows' 'Compiling'
@@ -431,7 +450,7 @@ function Invoke-TestExe([string]$Target, [hashtable]$Built) {
 
 if ($byIssue -or $onBothPlatforms) {
     . (Join-Path $PSScriptRoot '_issue_tests.ps1')
-    $chosen = @(if ($byIssue) { Select-Issues $issues $Issue } elseif ("$Group" -eq 'BugReportAdmin') { $bugReportAdmin } elseif ("$Group" -eq 'FeatureParity') { $featureParity } elseif ("$Group" -eq 'BugReports01') { $bugReports01 } elseif ("$Group" -eq 'BugReports02') { $bugReports02 } elseif ("$Group" -eq 'BugReports03') { $bugReports03 } elseif ("$Group" -eq 'BugReports04') { $bugReports04 } elseif ("$Group" -eq 'BugReports05') { $bugReports05 } elseif ("$Group" -eq 'BugReports06') { $bugReports06 } elseif ("$Group" -eq 'PR09') { $pr09 } else { $displayRuntimeLogs })
+    $chosen = @(if ($byIssue) { Select-Issues $issues $Issue } elseif ("$Group" -eq 'BugReportAdmin') { $bugReportAdmin } elseif ("$Group" -eq 'FeatureParity') { $featureParity } elseif ("$Group" -eq 'BugReports01') { $bugReports01 } elseif ("$Group" -eq 'BugReports02') { $bugReports02 } elseif ("$Group" -eq 'BugReports03') { $bugReports03 } elseif ("$Group" -eq 'BugReports04') { $bugReports04 } elseif ("$Group" -eq 'BugReports05') { $bugReports05 } elseif ("$Group" -eq 'BugReports06') { $bugReports06 } elseif ("$Group" -eq 'PR09') { $pr09 } elseif ("$Group" -eq 'CheatsWindowUltrawide') { $cheatsWindowUltrawide } else { $displayRuntimeLogs })
     $plan = @(Get-IssuePlan $chosen $steps @(if ($Platform -eq 'All') { 'Windows', 'Linux' } else { $Platform }))
     if ($List) { Show-IssuePlan $chosen $plan; exit 0 }
     exit (Invoke-IssueTests $plan $TimeoutSeconds $(if ($chosen.Count -eq 1) { $chosen[0] }))

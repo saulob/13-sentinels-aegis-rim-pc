@@ -18,7 +18,8 @@ typedef enum {
     WIDE_SITE_PROJECTION, /* a render pass gets its projection */
     WIDE_SITE_FILL,       /* a rectangle of one colour */
     WIDE_SITE_GRADIENT,   /* a rectangle with a colour at each corner */
-    WIDE_SITE_PASSES,     /* the render passes of a frame are about to be recorded */
+    WIDE_SITE_PASSES,     /* the game's render thread takes up the passes of a frame */
+    WIDE_SITE_LAYER,      /* a layer of a sprite is about to be queued */
     WIDE_SITE_COPY_0,     /* the rendered scene drawn over the whole screen */
     WIDE_SITE_COPY_1,
     WIDE_SITE_COPY_2,
@@ -60,6 +61,9 @@ typedef struct {
 /* Where a build's render passes keep what the hooks read. */
 typedef struct {
     uint32_t pass_size, viewport, frame, frame_size, frame_index, queue, first_world_pass;
+    uint32_t command_bounds;   /* in a sprite layer's drawing command */
+    uint32_t command_resource; /* its sprite resource */
+    uint32_t resource_file;    /* the sprite file in that */
 } WideLayout;
 
 const char *wide_site_name(WideSite site);
@@ -86,9 +90,97 @@ int wide_view_install(uint8_t *image, uint64_t size, uint64_t entry, const char 
 /* Puts the game's own code back. */
 void wide_view_remove(uint8_t *image);
 
-/* Told once a frame whether what lies outside the 16:9 picture is to be covered: menus, videos and illustrations have
- * nothing to show there. */
-void wide_view_set_cover_handler(void (*handler)(int covered));
+/* Told once a frame the shape around the centre that has something to show, 0 when all of the target has; the rest is to be
+ * covered. Pages of text and screens without a backdrop keep 16:9. */
+void wide_view_set_cover_handler(void (*handler)(float kept));
+
+/* Answers for the game's own mappings, so that checking a pointer of its structures needs no system call. */
+typedef int (*WideMapped)(uintptr_t address, uint64_t size);
+void wide_view_set_memory_map(WideMapped mapped);
+
+typedef enum {
+    WIDE_WORLD,
+    WIDE_FLAT, /* a flat colour reaches the edges */
+    WIDE_ILLUSTRATION,
+    WIDE_ORIGINAL,
+    WIDE_CLOSED, /* a panel of a scene change hides the whole 16:9 part behind black */
+    WIDE_COMPOSITIONS
+} WideComposition;
+
+typedef struct {
+    WideComposition now;
+    unsigned frames[WIDE_COMPOSITIONS], changes;
+} WideCompositions;
+
+const char *wide_composition_name(WideComposition composition);
+
+/* The last textured layer over the whole canvas, in canvas units; `area` is the part of the texture its sprites show. */
+typedef struct {
+    float low[2], high[2], area_low[2], area_high[2];
+    int texture, sprites, known; /* known: 0 when there was none */
+} WidePicture;
+WidePicture wide_view_picture(void);
+/* That picture's source, size, place and scale in one line. */
+void wide_view_picture_text(char *out, size_t size);
+
+/* What the camera of the last perspective view shows: its width over its height, in times 16:9, and how often that changed. */
+typedef struct {
+    float expansion;
+    unsigned changes;
+} WideCamera;
+WideCamera wide_view_camera(void);
+WideCompositions wide_view_compositions(void);
+
+typedef enum {
+    WIDE_HOOK_PROJECTION,
+    WIDE_HOOK_FILL,
+    WIDE_HOOK_GRADIENT,
+    WIDE_HOOK_PASSES,
+    WIDE_HOOK_LAYER,
+    WIDE_HOOK_COPY,
+    WIDE_HOOK_ART,
+    WIDE_HOOK_MARKER,
+    WIDE_HOOK_LIMIT,
+    WIDE_HOOKS
+} WideHook;
+
+/* What became of each call of the sprite layer hook. */
+typedef enum {
+    WIDE_LAYER_GROWN,
+    WIDE_LAYER_NOT_CANVAS,
+    WIDE_LAYER_INCOMPLETE, /* no command, sprite file, element or sprite yet */
+    WIDE_LAYER_SMALL,
+    WIDE_LAYER_PICTURE_KEPT, /* a picture over the whole canvas, left as the game has it */
+    WIDE_LAYER_INVALID,      /* a pointer or a count that does not hold what it should; the game's own call goes on */
+    WIDE_LAYER_OUTCOMES
+} WideLayerOutcome;
+
+/* Which of the game's structures did not hold what it should. */
+typedef enum {
+    WIDE_BAD_COMMAND,
+    WIDE_BAD_RESOURCE,
+    WIDE_BAD_FILE,
+    WIDE_BAD_ELEMENT,
+    WIDE_BAD_NUMBERS,
+    WIDE_BAD_SPRITES,
+    WIDE_BAD_COLOURS,
+    WIDE_BAD_PASSES,
+    WIDE_BAD_KINDS
+} WideBad;
+
+/* Since the hooks were set up. For render passes, applied counts the frames shown over the whole target. */
+typedef struct {
+    uint64_t calls[WIDE_HOOKS], applied[WIDE_HOOKS];
+    uint64_t first_frame[WIDE_HOOKS]; /* render passes frames before the first call */
+    uint64_t layers[WIDE_LAYER_OUTCOMES];
+    uint64_t bad[WIDE_BAD_KINDS];
+} WideHookCounts;
+
+enum { WIDE_HOOK_TEXT = 1024, WIDE_PICTURE_TEXT = 512 };
+
+WideHookCounts wide_view_hook_counts(void);
+/* One line, safe for a fault handler: no locks and no memory of its own. */
+void wide_view_hook_text(char *out, size_t size);
 
 /* What the hooks work with, for a target of this size. */
 void wide_view_configure(const WideLayout *layout, int width, int height);
@@ -97,6 +189,7 @@ void GUEST_HOOK_ABI wide_projection_hook(GuestRegs *regs);
 void GUEST_HOOK_ABI wide_fill_hook(GuestRegs *regs);
 void GUEST_HOOK_ABI wide_gradient_hook(GuestRegs *regs);
 void GUEST_HOOK_ABI wide_passes_hook(GuestRegs *regs);
+void GUEST_HOOK_ABI wide_layer_hook(GuestRegs *regs);
 void GUEST_HOOK_ABI wide_copy_hook(GuestRegs *regs);
 void GUEST_HOOK_ABI wide_art_hook(GuestRegs *regs);
 void GUEST_HOOK_ABI wide_marker_hook(GuestRegs *regs);
