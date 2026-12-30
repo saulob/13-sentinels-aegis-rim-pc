@@ -1,27 +1,25 @@
-// Controller icons, language support, build status and Skip Intro settings on the launcher side: the embedded Xbox
-// patches, the patch applied to, switched on and reverted from copies of real archives of the installed game
-// (game\prepared, only read), refusals, an earlier patch, rollback, shared hard links, voice banks and the settings. With no installed game the archive checks
-// are skipped, never replaced by synthetic data. How the icons look in game stays a manual check.
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
+// Controller icons, language support, build status and Skip Intro settings on the launcher side: the embedded Xbox patches,
+// the prompt archives and voice banks each of the nine builds really reads, the patch applied to, switched on and reverted
+// from the real entries it changes, refusals, an earlier patch, rollback, shared hard links and the settings. The game's
+// archives are read in place, from a prepared game or from the packages of TSR_TEST_PACKAGES; what is in neither is told as
+// skipped, never replaced by synthetic data.
+#include "announced.h"
+#include "official_sprites.h"
+#include "virtual_archive.h"
 
 #include <algorithm>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <optional>
 #include <span>
-#include <sstream>
 #include <string>
 #include <vector>
 
 #include "controller_prompts.h"
 #include "cpk_patch.h"
+#include "game_files.h"
 #include "game_profile.h"
 #include "settings.h"
 #include "tsr_launcher.h"
@@ -30,26 +28,10 @@
 
 namespace fs = std::filesystem;
 using namespace tsr;
+using fixture::Read;
+using fixture::Skip;
 
 namespace {
-
-int checks = 0;
-int failures = 0;
-#define CHECK(condition)                                                                                               \
-    do {                                                                                                               \
-        ++checks;                                                                                                      \
-        if (!(condition)) {                                                                                            \
-            ++failures;                                                                                                \
-            std::printf("FAIL line %d: %s\n", __LINE__, #condition);                                                   \
-        }                                                                                                              \
-    } while (0)
-
-std::string Read(const fs::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    std::ostringstream text;
-    text << in.rdbuf();
-    return text.str();
-}
 
 const GameBuild& Build(const char* version) {
     for (const GameBuild& build : SupportedBuilds()) {
@@ -57,8 +39,12 @@ const GameBuild& Build(const char* version) {
             return build;
         }
     }
-    std::printf("FAIL: no build %s\n", version);
-    std::exit(1);
+    throw fixture::Unprepared(std::string("the build ") + version);
+}
+
+const fixture::TempFolder& Scratch() {
+    static const fixture::TempFolder folder;
+    return folder;
 }
 
 bool IsManualEntry(std::string_view name) {
@@ -132,14 +118,23 @@ void TestEmbeddedPatches() {
     CHECK(!ParseBlockPatch(older).has_value());
 }
 
-void SetReadOnly(const fs::path& file, bool readonly) {
+// Runs `act` while the file cannot be written; false where the system lets this account write it all the same.
+bool WhileReadOnly(const fs::path& file, const std::function<void()>& act) {
 #ifdef _WIN32
     const DWORD attributes = GetFileAttributesW(file.c_str());
-    SetFileAttributesW(file.c_str(), readonly ? attributes | FILE_ATTRIBUTE_READONLY : attributes & ~DWORD(FILE_ATTRIBUTE_READONLY));
+    SetFileAttributesW(file.c_str(), attributes | FILE_ATTRIBUTE_READONLY);
 #else
-    std::error_code ec;
-    fs::permissions(file, fs::perms::owner_write, readonly ? fs::perm_options::remove : fs::perm_options::add, ec);
+    const fixture::OrdinaryAccount account;
+    fs::permissions(file, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
 #endif
+    const bool kept = !std::fstream(file, std::ios::binary | std::ios::in | std::ios::out);
+    if (kept) act();
+#ifdef _WIN32
+    SetFileAttributesW(file.c_str(), attributes);
+#else
+    fs::permissions(file, fs::perms::owner_write, fs::perm_options::add);
+#endif
+    return kept;
 }
 
 const char* const kOneArchive[] = {"ROBO_FR.CPK"};
@@ -151,21 +146,282 @@ GameBuild BuildWith(std::span<const char* const> archives) {
     return build;
 }
 
-// A copy of the installed archive taken back to the original through its own undo record, in a folder of its own.
-bool CopyOriginal(const fs::path& source_folder, const char* archive, const fs::path& folder) {
-    std::error_code ec;
-    if (!fs::is_regular_file(source_folder / archive, ec)) {
-        return false;
-    }
-    fs::create_directories(folder);
-    fs::copy_file(source_folder / archive, folder / archive, fs::copy_options::overwrite_existing);
-    const fs::path undo = UndoPath(source_folder / archive);
-    if (fs::exists(undo, ec)) {
-        fs::copy_file(undo, UndoPath(folder / archive), fs::copy_options::overwrite_existing);
-        if (!RevertBlockPatch(folder / archive).ok) {
-            return false;
+// ------------------------------------------------------------------------------ the archives a build reads ---
+
+using OpenArchive = std::function<std::unique_ptr<std::istream>()>;
+
+// The game's own archive of this name for a build: its update's before its base's. Empty with the reason in `why`.
+OpenArchive OfficialArchive(const GameBuild& build, const std::string& name, std::string& why, std::string& from) {
+    const auto prepared = [&](const GameBuild& installed) -> OpenArchive {
+        const fs::path folder = lab::RealGame(installed);
+        std::error_code ec;
+        if (folder.empty() || !fs::is_regular_file(folder / name, ec)) return {};
+        CpkArchive archive;
+        if (!archive.OpenOriginal(folder / name) || !official::IsOfficial(name, archive)) return {};
+        const auto whole = std::make_shared<const virtual_archive::Archive>(virtual_archive::OfInstalled(folder / name));
+        from = "the prepared " + std::string(installed.label);
+        return [whole] { return std::make_unique<virtual_archive::Stream>(whole); };
+    };
+    const auto packaged = [&](const PackageLayer& layer) -> OpenArchive {
+        official::Package* const package = official::LayerOf(build, layer, {name});
+        if (!package || !package->Archive(name)) return {};
+        from = package->Name();
+        return [package, name] { return package->Stream(name); };
+    };
+    if (OpenArchive own = prepared(build)) return own;
+    for (const PackageLayer& layer : build.layers) {
+        if (layer.update) {
+            if (OpenArchive own = packaged(layer)) return own;
         }
     }
+    if (const GameBuild* const base = BaseBuildOf(build, SupportedBuilds())) {
+        if (OpenArchive own = prepared(*base)) return own;
+    }
+    for (const PackageLayer& layer : build.layers) {
+        if (!layer.update) {
+            if (OpenArchive own = packaged(layer)) return own;
+        }
+    }
+    why = std::string(build.label) + ", " + name + ": neither in a prepared game nor in an official package of TSR_TEST_PACKAGES";
+    return {};
+}
+
+// A game folder with an empty file for each archive, read through from the real ones while this lives.
+class GameView {
+public:
+    GameView(const GameBuild& build, const std::set<std::string>& names) : root_(Scratch().path() / "views" / build.folder) {
+        fs::create_directories(root_);
+        for (const std::string& name : names) {
+            std::string why, from;
+            if (OpenArchive open = OfficialArchive(build, name, why, from)) {
+                fixture::Write(root_ / name, "");
+                archives_[name] = std::move(open);
+                sources_.insert(from);
+            } else {
+                missing_ += (missing_.empty() ? "" : "; ") + why;
+            }
+        }
+        UseArchivesForTests([this](const fs::path& file) -> std::unique_ptr<std::istream> {
+            const auto held = file.parent_path() == root_ ? archives_.find(Utf8(file.filename())) : archives_.end();
+            return held == archives_.end() ? nullptr : held->second();
+        });
+    }
+    ~GameView() { UseArchivesForTests({}); }
+    GameView(const GameView&) = delete;
+    GameView& operator=(const GameView&) = delete;
+
+    const fs::path& root() const { return root_; }
+    const std::string& missing() const { return missing_; }
+    std::string Sources() const {
+        std::string all;
+        for (const std::string& source : sources_) all += (all.empty() ? "" : ", ") + source;
+        return all;
+    }
+
+private:
+    fs::path root_;
+    std::map<std::string, OpenArchive> archives_;
+    std::set<std::string> sources_;
+    std::string missing_;
+};
+
+std::set<std::string> ArchivesOfFeatures(const GameBuild& build) {
+    std::set<std::string> names(build.prompt_archives.begin(), build.prompt_archives.end());
+    for (const TextLanguage& language : build.text_languages) names.emplace(language.archive);
+    names.insert(build.voice_archive);
+    if (*build.english_voice_archive) names.insert(build.english_voice_archive);
+    return names;
+}
+
+// Every build's own archives: the Xbox icons fit each of them, and the voices and languages are the ones its profile tells.
+void PromptsAndVoicesOfEveryBuild() {
+    size_t whole = 0;
+    for (const GameBuild& build : SupportedBuilds()) {
+        const fixture::About about(build.label);
+        const GameView game(build, ArchivesOfFeatures(build));
+        if (!game.missing().empty()) {
+            Skip("prompt fit, voice banks and languages of " + game.missing());
+            continue;
+        }
+        const int failures_before = fixture::failures;
+        const std::span<const uint8_t> xbox = XboxPromptsPatch(build);
+        const std::optional<BlockPatch> patch = ParseBlockPatch(xbox);
+        REQUIRE(patch.has_value());
+        std::string why;
+        std::vector<std::string> lines;
+        CHECK(PromptPatchFits(game.root(), build, *patch, &why, &lines) && why.empty() && lines.empty());
+        CHECK(InstalledPromptState(game.root(), build, xbox) == PromptState::kPlayStation);
+
+        CHECK(VoiceBankPresent(game.root(), JapaneseVoicesOf(build)));
+        CHECK(VoiceBankPresent(game.root(), EnglishVoicesOf(build)) == build.english_voices);
+        CHECK(EnglishVoicesAvailable(game.root(), &build) == build.english_voices);
+        const LanguageSupport support = LanguagesOf(game.root(), &build);
+        CHECK(support.english_voices == build.english_voices && support.text.size() == build.text_languages.size());
+        GameBuild without_english = build; // counterproof: the executable decides too, not the archive alone
+        without_english.english_voices = false;
+        CHECK(!EnglishVoicesAvailable(game.root(), &without_english));
+
+        // Counterproof: one entry of the last archive is another file, and the refusal names this build and archive.
+        BlockPatch wrong = *patch;
+        const char* const last[] = {build.prompt_archives.back()};
+        GameBuild one = build;
+        one.prompt_archives = last;
+        const auto changed = std::ranges::find(wrong.targets, std::string(last[0]), &BlockPatchTarget::archive);
+        REQUIRE(changed != wrong.targets.end());
+        const std::string name = changed->name;
+        for (BlockPatchTarget& target : wrong.targets) {
+            if (target.archive == last[0] && target.name == name) target.crc_before ^= 1, target.crc_after ^= 1;
+        }
+        CHECK(!PromptPatchFits(game.root(), one, wrong, &why, &lines));
+        CHECK(!lines.empty() && lines[0].starts_with(std::string("Controller prompts unsupported asset: build ") + build.label + ", archive " + last[0] + ", entry " + name));
+        whole += fixture::failures == failures_before;
+        std::printf("note: %s: %zu prompt archives, %s voices, read from %s\n", build.label, build.prompt_archives.size(),
+                    build.english_voices ? "Japanese and English" : "Japanese", game.Sources().c_str());
+    }
+    std::printf("note: prompts, voices and languages: %zu of %zu builds\n", whole, SupportedBuilds().size());
+}
+
+enum class Installed { kNone, kWhole, kPart, kBroken };
+struct Installation {
+    Installed state = Installed::kNone;
+    std::string absent; // the archives that are missing or empty
+};
+// A folder is a whole game only with every archive its version reads. One whose marker says so without having them is broken;
+// without that marker it is a part, like the files of an update alone.
+Installation InstallationAt(const fs::path& app0, const GameBuild& build) {
+    std::error_code ec;
+    if (app0.empty() || !fs::is_directory(app0, ec)) return {};
+    Installation found{Installed::kWhole, {}};
+    for (const std::string& name : ArchivesOfFeatures(build)) {
+        const uint64_t size = fs::is_regular_file(app0 / name, ec) ? fs::file_size(app0 / name, ec) : 0;
+        if (!size || ec) found.absent += (found.absent.empty() ? "" : ", ") + name;
+    }
+    if (!found.absent.empty()) found.state = PreparationScope(app0) == "full" ? Installed::kBroken : Installed::kPart;
+    return found;
+}
+
+// What of a game's icons and voices is not as its profile tells; empty when all of it is.
+std::string ProfileProblems(const fs::path& app0, const GameBuild& build) {
+    std::string problems, why;
+    const auto want = [&](bool holds, const std::string& what) { problems += holds ? "" : (problems.empty() ? "" : "; ") + what; };
+    const std::optional<BlockPatch> patch = ParseBlockPatch(XboxPromptsPatch(build));
+    want(patch && PromptPatchFits(app0, build, *patch, &why) && why.empty(), "the Xbox icons do not fit: " + why);
+    want(VoiceBankPresent(app0, JapaneseVoicesOf(build)), "no Japanese voices");
+    want(VoiceBankPresent(app0, EnglishVoicesOf(build)) == build.english_voices && EnglishVoicesAvailable(app0, &build) == build.english_voices,
+         build.english_voices ? "no English voices" : "English voices that this version has not");
+    return problems;
+}
+
+// Every build as it is here: a whole game in its folder, anything less with the archives its packages have.
+void InstalledGames() {
+    size_t in_place = 0, with_packages = 0;
+    std::string proved;
+    for (const GameBuild& build : SupportedBuilds()) {
+        const fs::path app0 = lab::RealGame(build);
+        const Installation installation = InstallationAt(app0, build);
+        const std::string folder = Utf8(app0.filename());
+        if (installation.state == Installed::kBroken) {
+            const fixture::About about(std::string(build.label) + ": " + folder + " is told as a whole game, without " + installation.absent);
+            CHECK(installation.absent.empty());
+            continue;
+        }
+        if (installation.state == Installed::kWhole) {
+            const std::string problems = ProfileProblems(app0, build);
+            const fixture::About about(std::string(build.label) + " in " + folder + ": " + problems);
+            CHECK(problems.empty());
+            const PromptState state = InstalledPromptState(app0, build, XboxPromptsPatch(build));
+            std::printf("note: the installed %s shows %s icons\n", build.label, state == PromptState::kPlayStation ? "PlayStation" : state == PromptState::kXbox ? "Xbox" : "another patch's");
+            in_place += problems.empty();
+            if (problems.empty()) proved += (proved.empty() ? "" : ", ") + BuildKey(build);
+            continue;
+        }
+        if (installation.state == Installed::kPart) {
+            std::printf("note: %s: %s is no whole game, without %s\n", build.label, folder.c_str(), installation.absent.c_str());
+        }
+        const GameView game(build, ArchivesOfFeatures(build));
+        if (!game.missing().empty()) {
+            Skip("icons and voices of " + game.missing());
+            continue;
+        }
+        const std::string problems = ProfileProblems(game.root(), build);
+        const fixture::About about(std::string(build.label) + " from " + game.Sources() + ": " + problems);
+        CHECK(problems.empty());
+        with_packages += problems.empty();
+        if (problems.empty()) proved += (proved.empty() ? "" : ", ") + BuildKey(build);
+    }
+    std::printf("note: Icons and voices %zu/%zu: %s\n", in_place + with_packages, SupportedBuilds().size(), proved.empty() ? "none" : proved.c_str());
+    std::printf("note: %zu whole games in place, %zu versions with the archives of their packages\n", in_place, with_packages);
+}
+
+// Counterproof: what is taken for a whole game, and that the checks see the archives a part of one lacks.
+void PartsOfGames() {
+    const GameBuild& build = Build("1.02");
+    const fs::path root = Scratch().path() / "installed";
+    const std::set<std::string> names = ArchivesOfFeatures(build);
+    const std::string english = build.english_voice_archive;
+    REQUIRE(build.english_voices && names.contains(english));
+    const auto made = [&](const char* folder, const char* marker, const std::set<std::string>& absent, const std::string& empty = {}) {
+        const fs::path app0 = root / folder;
+        fs::create_directories(app0);
+        fixture::Write(app0 / "eboot.bin", "a program");
+        if (*marker) fixture::Write(app0 / kPreparedMarker, std::string("{\"scope\": \"") + marker + "\"}");
+        for (const std::string& name : names) {
+            if (!absent.contains(name)) fixture::Write(app0 / name, name == empty ? "" : "an archive");
+        }
+        return InstallationAt(app0, build);
+    };
+    CHECK(InstallationAt({}, build).state == Installed::kNone && InstallationAt(root / "nowhere", build).state == Installed::kNone);
+    CHECK(made("whole", "full", {}).state == Installed::kWhole && made("whole-unmarked", "", {}).state == Installed::kWhole);
+    const Installation update = made("update-alone", "", names); // a folder with the program and no archive
+    CHECK(update.state == Installed::kPart && update.absent.find(english) != std::string::npos);
+    CHECK(made("core", "core", names).state == Installed::kPart);
+    const Installation lost = made("lost", "full", {english}), empty = made("empty", "full", {}, english);
+    CHECK(lost.state == Installed::kBroken && lost.absent == english);
+    CHECK(empty.state == Installed::kBroken && empty.absent == english);
+    const std::string problems = ProfileProblems(root / "update-alone", build);
+    CHECK(problems.find("the Xbox icons do not fit") != std::string::npos && problems.find("no Japanese voices") != std::string::npos &&
+          problems.find("no English voices") != std::string::npos);
+}
+
+// ------------------------------------------------------------------------------ writing ---
+
+// The archive with its own header and table of contents and, of its files, only those the patch changes, as they are stored.
+bool WriteCompact(const GameBuild& build, const std::string& name, const BlockPatch& patch, const fs::path& folder, std::string& why) {
+    std::string from;
+    const OpenArchive open = OfficialArchive(build, name, why, from);
+    if (!open) return false;
+    const std::unique_ptr<std::istream> in = open();
+    CpkArchive whole;
+    REQUIRE(whole.OpenStream(*in));
+    const auto read = [&](uint64_t offset, uint64_t size) {
+        std::string bytes(size_t(size), '\0');
+        in->clear();
+        in->seekg(std::streamoff(offset));
+        in->read(bytes.data(), std::streamsize(size));
+        fixture::Require(uint64_t(in->gcount()) == size, __LINE__, "the archive is whole");
+        return bytes;
+    };
+    uint64_t tables = whole.toc_offset() + 16 + whole.StoredToc().size();
+    tables = (tables + whole.align() - 1) / whole.align() * whole.align();
+    std::vector<EntryReplacement> entries;
+    std::vector<std::string> stored;
+    for (const BlockPatchTarget& target : PatchForArchive(patch, PathFromUtf8(name)).targets) {
+        if (std::ranges::any_of(entries, [&](const EntryReplacement& entry) { return entry.path == target.name; })) continue;
+        const CpkEntry* const entry = whole.Find(target.name);
+        REQUIRE(entry && entry->offset >= tables);
+        entries.push_back({target.name, entry->size});
+        stored.push_back(read(entry->offset, entry->size));
+    }
+    std::string bytes = read(0, tables);
+    std::istringstream head(bytes);
+    CpkArchive cut;
+    REQUIRE(cut.OpenStream(head) && cut.length() == tables);
+    const std::optional<ArchivePlacement> placed = PlaceEntries(cut, entries);
+    REQUIRE(placed.has_value());
+    bytes.resize(size_t(placed->length));
+    for (const auto& [at, table] : placed->tables) std::ranges::copy(table, bytes.begin() + std::ptrdiff_t(at));
+    for (size_t i = 0; i < stored.size(); ++i) bytes.replace(size_t(placed->offsets[i]), stored[i].size(), stored[i]);
+    fixture::Write(folder / PathFromUtf8(name), bytes);
     return true;
 }
 
@@ -324,25 +580,21 @@ void TestPartialPatchReport(const fs::path& app0, const GameBuild& build, const 
     CHECK(RevertBlockPatch(archive).ok && Read(archive) == original_bytes);
 }
 
-// Real archives of the installed USA 1.00, copied: the patch applied, switched and reverted on the copies.
-void TestRealArchives(const fs::path& scratch) {
-    const fs::path game = fs::path(TSR_SOURCE_DIR) / "game" / "prepared" / "CUSA19610-1.00";
+// Real entries of USA 1.00 in archives of its own tables: the patch applied, switched and reverted on them.
+void RealArchives() {
+    const fs::path scratch = Scratch().path();
     const GameBuild one = BuildWith(kOneArchive), two = BuildWith(kTwoArchives);
     const std::span<const uint8_t> xbox = XboxPromptsPatch(one);
     const std::optional<BlockPatch> patch = ParseBlockPatch(xbox);
+    REQUIRE(patch.has_value());
     const fs::path a = scratch / "a";
-    if (!patch || !CopyOriginal(game, "ROBO_FR.CPK", a) || !CopyOriginal(game, "ROBO_GE.CPK", a)) {
-        std::printf("skipped: no installed USA 1.00 (game\\prepared\\CUSA19610-1.00): real archive checks\n");
-        return;
+    for (const char* const name : kTwoArchives) {
+        if (std::string why; !WriteCompact(Build("1.00"), name, *patch, a, why)) return Skip("switching, refusals, rollback and shared links of the icons on real files: " + why);
     }
     const fs::path fr = a / "ROBO_FR.CPK", ge = a / "ROBO_GE.CPK";
-    if (!AllOriginal(fr, *patch) || !AllOriginal(ge, *patch)) {
-        std::printf("skipped: the installed ROBO_FR/GE.CPK are not the original files after reverting: real archive checks\n");
-        return;
-    }
+    REQUIRE(AllOriginal(fr, *patch) && AllOriginal(ge, *patch));
     const std::string original_fr = Read(fr), original_ge = Read(ge);
     std::error_code ec;
-    const int failures_before = failures;
 
     CHECK(XboxPromptsAvailable(a, two, xbox));
     CHECK(InstalledPromptState(a, two, xbox) == PromptState::kPlayStation);
@@ -419,9 +671,8 @@ void TestRealArchives(const fs::path& scratch) {
     CHECK(Read(fr) == original_fr);
 
     // The second archive cannot be written: the first one is put back and nothing is reported as done.
-    SetReadOnly(ge, true);
-    const PromptsResult failed = SetPromptStyle(a, two, PromptStyle::kXbox, xbox);
-    SetReadOnly(ge, false);
+    PromptsResult failed;
+    REQUIRE(WhileReadOnly(ge, [&] { failed = SetPromptStyle(a, two, PromptStyle::kXbox, xbox); }));
     CHECK(!failed.ok);
     CHECK(Read(fr) == original_fr && Read(ge) == original_ge);
     CHECK(!fs::exists(UndoPath(fr), ec) && !fs::exists(UndoPath(ge), ec));
@@ -440,9 +691,8 @@ void TestRealArchives(const fs::path& scratch) {
                 std::ofstream(UndoPath(fr), std::ios::binary | std::ios::trunc) << "damaged";
             }
         };
-        SetReadOnly(ge, true);
-        const PromptsResult stuck = SetPromptStyle(a, two, PromptStyle::kXbox, xbox, damage);
-        SetReadOnly(ge, false);
+        PromptsResult stuck;
+        REQUIRE(WhileReadOnly(ge, [&] { stuck = SetPromptStyle(a, two, PromptStyle::kXbox, xbox, damage); }));
         CHECK(!stuck.ok && stuck.rollback_incomplete && stuck.rolled_back == 1);
         CHECK(stuck.detail.find("not restored: ROBO_FR.CPK") != std::string::npos);
         CHECK(Read(ge) == original_ge && !fs::exists(UndoPath(ge), ec));
@@ -476,59 +726,45 @@ void TestRealArchives(const fs::path& scratch) {
         CHECK(SetPromptStyle(a, one, PromptStyle::kPlayStation, xbox).ok);
         CHECK(Read(fr) == original_fr);
     } else {
-        std::printf("skipped: hard links unavailable in %s\n", scratch.string().c_str());
-    }
-    if (failures == failures_before) {
-        std::printf("real archive: ROBO_FR/GE.CPK of USA 1.00 switched 3 times and restored byte for byte, refusals, "
-                    "earlier patch, rollback and shared links checked\n");
+        Skip("one archive shared by two installed builds: no hard links in the temporary folder");
     }
 }
 
-// The installed game's own archives, read only: whatever icon state they are in, the patch must fit them.
-void TestInstalledPrompts() {
-    const fs::path base = fs::path(TSR_SOURCE_DIR) / "game" / "prepared" / "CUSA19610-1.00";
-    std::error_code ec;
-    if (!fs::is_regular_file(base / "ROBO_US.CPK", ec)) {
-        std::printf("skipped: no installed USA 1.00: prompt fit and voice banks\n");
-    } else {
-        const GameBuild& build = Build("1.00");
-        const std::optional<BlockPatch> patch = ParseBlockPatch(XboxPromptsPatch(build));
+// Each edition's own patch on its own files: one archive of the base and one of the update, switched and taken back.
+void SwitchedInEveryEdition() {
+    std::set<std::string_view> done;
+    for (const GameBuild& build : SupportedBuilds()) {
+        if (!done.insert(build.prompt_patch).second) continue; // the builds that share a patch share these archives
+        const fixture::About about(build.label);
+        const std::span<const uint8_t> xbox = XboxPromptsPatch(build);
+        const std::optional<BlockPatch> patch = ParseBlockPatch(xbox);
+        REQUIRE(patch.has_value());
+        std::vector<const char*> names{build.prompt_archives.front()};
+        if (build.prompt_archives.size() > 1) names.push_back(build.prompt_archives.back());
+        const fs::path folder = Scratch().path() / "editions" / build.folder;
         std::string why;
-        CHECK(patch && PromptPatchFits(base, build, *patch, &why));
-        if (!why.empty()) {
-            std::printf("note: %s\n", why.c_str());
+        if (!std::ranges::all_of(names, [&](const char* name) { return WriteCompact(build, name, *patch, folder, why); })) {
+            Skip("switching the icons on the files of " + why);
+            continue;
         }
-        const PromptState state = InstalledPromptState(base, build, XboxPromptsPatch(build));
-        std::printf("note: the installed USA 1.00 shows %s icons\n", state == PromptState::kPlayStation ? "PlayStation"
-                    : state == PromptState::kXbox                                                      ? "Xbox"
-                                                                                                       : "another patch's");
-        CHECK(VoiceBankPresent(base, kJapaneseVoices));
-        CHECK(!VoiceBankPresent(base, kEnglishVoices));
-        CHECK(!EnglishVoicesAvailable(base, &build));
-        CHECK(!EnglishVoicesAvailable(base, &Build("1.02")));
-        const LanguageSupport support = LanguagesOf(base, &build);
-        CHECK(support.text.size() == 5 && !support.english_voices);
+        GameBuild own = build;
+        own.prompt_archives = names;
+        const auto contents = [&] {
+            std::vector<std::string> all;
+            for (const char* const name : names) all.push_back(fixture::Sha256(Read(folder / name)));
+            return all;
+        };
+        const std::vector<std::string> before = contents();
+        CHECK(InstalledPromptState(folder, own, xbox) == PromptState::kPlayStation);
+        const PromptsResult on = SetPromptStyle(folder, own, PromptStyle::kXbox, xbox);
+        CHECK(on.ok && on.unsupported.empty() && InstalledPromptState(folder, own, xbox) == PromptState::kXbox);
+        CHECK(contents() != before);
+        CHECK(SetPromptStyle(folder, own, PromptStyle::kPlayStation, xbox).ok && contents() == before);
+        std::error_code ec;
+        for (const char* const name : names) CHECK(!fs::exists(UndoPath(folder / name), ec));
+        CHECK(fixture::Remove(folder));
     }
-    const fs::path first = fs::path(TSR_SOURCE_DIR) / "game" / "prepared" / "CUSA19610-1.01";
-    if (fs::is_regular_file(first / "ROBO_PATCH_US.CPK", ec)) {
-        const GameBuild& build = Build("1.01");
-        const std::optional<BlockPatch> patch = ParseBlockPatch(XboxPromptsPatch(build));
-        std::string why;
-        std::vector<std::string> lines;
-        CHECK(patch && PromptPatchFits(first, build, *patch, &why, &lines) && why.empty() && lines.empty());
-    } else {
-        std::printf("skipped: no installed USA 1.01 (game\\prepared\\CUSA19610-1.01): its prompt fit\n");
-    }
-    const fs::path update = fs::path(TSR_SOURCE_DIR) / "game" / "prepared" / "CUSA19610-1.02";
-    if (!fs::is_regular_file(update / "ROBO_PATCH_US.CPK", ec)) {
-        std::printf("skipped: no installed USA 1.02 (game\\prepared\\CUSA19610-1.02): its prompt fit and English voices\n");
-        return;
-    }
-    const GameBuild& build = Build("1.02");
-    const std::optional<BlockPatch> patch = ParseBlockPatch(XboxPromptsPatch(build));
-    CHECK(patch && PromptPatchFits(update, build, *patch));
-    CHECK(VoiceBankPresent(update, kEnglishVoices));
-    CHECK(EnglishVoicesAvailable(update, &build));
+    CHECK(done.size() == 7);
 }
 
 LanguageSupport Support(bool english_voices) {
@@ -542,7 +778,8 @@ std::string ReadSource(const char* relative) {
     return Read(fs::path(TSR_SOURCE_DIR) / relative);
 }
 
-void TestLanguageModel(const fs::path& scratch) {
+void TestLanguageModel() {
+    const fs::path scratch = Scratch().path();
     // Synthetic: an empty folder offers the build's text languages and no English voices.
     const fs::path empty = scratch / "no-game";
     for (const char* version : {"1.00", "1.01", "1.02"}) {
@@ -592,7 +829,8 @@ void TestNoVoiceOverride() {
     }
 }
 
-void TestSettings(const fs::path& scratch) {
+void TestSettings() {
+    const fs::path scratch = Scratch().path();
     CHECK(IsValidSetting(kSkipIntroKey, "1") && !IsValidSetting(kSkipIntroKey, "yes"));
     CHECK(IsValidSetting(kControllerIconsKey, "xbox") && !IsValidSetting(kControllerIconsKey, "nintendo"));
 
@@ -637,6 +875,9 @@ void TestSettings(const fs::path& scratch) {
     english_only.text.resize(1);
     CHECK(SettingsSummary(reloaded, &Build("1.01"), english_only, nullptr).find("Text Language English (preferred french)") !=
           std::string::npos);
+    reloaded.Set(kTextLanguageKey, "portuguese_brazil");
+    CHECK(SettingsSummary(reloaded, &Build("1.01"), english_only, nullptr).find("Text Language Portuguese (Brazil) requested in place of English,") !=
+          std::string::npos);
 }
 
 // A build in the profile table is supported: the Play page shows no per-build verification warning.
@@ -649,21 +890,21 @@ void TestBuildStatus() {
     }
 }
 
+constexpr fixture::Scenario kScenarios[] = {
+    {1, "the Xbox patches in the program: archives, entries, blocks, damaged ones refused", TestEmbeddedPatches},
+    {2, "the prompt archives, voices and languages each of the nine builds reads, with a changed file refused", PromptsAndVoicesOfEveryBuild},
+    {3, "the icons and voices of every build as it is here: whole games in place, the others with their packages", InstalledGames},
+    {10, "counterproof: a part of a game or a damaged one taken for a whole game", PartsOfGames},
+    {4, "the icons switched three times on real files: refusals, an earlier patch, rollback, shared links", RealArchives},
+    {5, "the icons switched and taken back on the files of every edition", SwitchedInEveryEdition},
+    {6, "text languages and voices of every build", TestLanguageModel},
+    {7, "no voice override", TestNoVoiceOverride},
+    {8, "no build is told as unverified", TestBuildStatus},
+    {9, "the settings", TestSettings},
+};
+
 } // namespace
 
-int main() {
-    const fs::path scratch = fs::temp_directory_path() / "tsr-game-feature-tests";
-    std::error_code ec;
-    fs::remove_all(scratch, ec);
-    fs::create_directories(scratch);
-    TestEmbeddedPatches();
-    TestRealArchives(scratch);
-    TestInstalledPrompts();
-    TestLanguageModel(scratch);
-    TestNoVoiceOverride();
-    TestBuildStatus();
-    TestSettings(scratch);
-    fs::remove_all(scratch, ec);
-    std::printf("game features: %d checks, %d failed\n", checks, failures);
-    return failures ? 1 : 0;
+int main(int argc, char** argv) {
+    return fixture::RunAnnounced<kScenarios>("game features", argc, argv);
 }

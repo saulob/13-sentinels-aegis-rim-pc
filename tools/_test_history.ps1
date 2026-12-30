@@ -70,7 +70,7 @@ function New-TestHistory([string]$Path) {
 # Only a suite that ran to its end and passed is a duration worth remembering.
 function Add-TimingSample($History, [string]$Key, [string]$State, $Seconds, [datetime]$At = [datetime]::Now) {
     $value = ConvertTo-Seconds $Seconds
-    if ($State -ne 'PASS' -or $null -eq $value) { return }
+    if ($State -notin 'PASS', 'PARTIAL' -or $null -eq $value) { return }
     $sample = [pscustomobject][ordered]@{ seconds = [Math]::Round($value, 2); at = $At.ToString('s', [cultureinfo]::InvariantCulture) }
     $History.New.Add([pscustomobject]@{ Key = $Key; Sample = $sample })
 }

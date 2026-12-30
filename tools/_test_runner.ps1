@@ -137,18 +137,23 @@ function Get-CheckCount([string[]]$Lines) {
     foreach ($line in $Lines) { if ($line -match '\b(\d+) checks\b') { $count = [long]$Matches[1] } }
     return $count
 }
+# "skipped:" and "not covered:" name a check this run owed and did not make. "optional:" is something nothing depends on,
+# "not applicable:" belongs to the other platform and "filtered:" was left out on purpose; none of these three costs a PASS.
 function Get-TestNotes([string[]]$Lines) {
-    @($Lines | Where-Object { $_ -match '^(skipped|not covered|note|real boot images):' -or
+    @($Lines | Where-Object { $_ -match '^(skipped|not covered|optional|not applicable|filtered|note|real boot images):' -or
         $_ -match '^(user save copy|local install|real archive|real install|removal|packages:|package |prompt art|voice table|CUSA19610 1\.0[12] USA boot image)' })
 }
 function Get-FailureReason([string[]]$Lines, [string]$Otherwise) {
     $fails = @($Lines | Where-Object { $_ -match '^FAIL' } | Select-Object -First 3)
     if ($fails.Count) { "$Otherwise; $($fails -join '; ')" } else { $Otherwise }
 }
-# A program that ran and checked nothing, because everything it needs is missing here, did not pass.
+function Get-MissedChecks([string[]]$Notes) { @($Notes | Where-Object { $_ -match '^(skipped|not covered): ' } | ForEach-Object { $_ -replace '^(skipped|not covered): ', '' } | Select-Object -Unique) }
+# A program that ran and checked nothing, because everything it needs is missing here, did not pass; one that missed a part
+# of its checks passed in part.
 function Get-PassResult([string[]]$Notes, $Checks) {
-    $skipped = @($Notes | Where-Object { $_ -match '^skipped: ' } | Select-Object -Unique)
-    if ($Checks -eq 0 -and $skipped.Count) { return Result 'SKIPPED' ($skipped[0] -replace '^skipped: ', '') $Notes 0 0 }
+    $missed = @(Get-MissedChecks $Notes)
+    if ($Checks -eq 0 -and $missed.Count) { return Result 'SKIPPED' $missed[0] $Notes 0 0 }
+    if ($missed.Count) { return Result 'PARTIAL' "$($missed.Count) not checked: $(@($missed | Select-Object -First 3) -join '; ')$(if ($missed.Count -gt 3) { '; ...' })" $Notes $Checks 0 }
     return Result 'PASS' '' $Notes $Checks 0
 }
 function Get-RunResult($Run, [double]$Seconds) {

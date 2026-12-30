@@ -6,14 +6,16 @@ exactly three rows at the menu's own pitch with Exit Game third, that the select
 row, that nothing the two-row menu draws changes, that each language's data fits its own files only (and of an atlas
 with several layouts, each layout gets its own edits only), and that a changed byte stops the patch. Every keyframe of
 the three-row parts is checked: text draws sample only the language's own rows or the new label, and the third row's
-write-on frames light only the label's letters under its plate.
+write-on frames light only the label's letters under its plate. The Portuguese entries are checked on the title.ftx that
+the port's own pack of pictures redraws; there the write-on strokes of the first two rows may only grow.
 
     exit_game_layout_tests.py <USA 1.00 folder> [<USA 1.02 folder>]
                               [--japan <folder with ROBO.CPK>] [--japan-update <folder with ROBO_PATCH.CPK>]...
                               [--asia <folder with ROBO_CN.CPK and ROBO_TW.CPK>]
 
 The regional folders may also come from TSR_EXIT_GAME_JAPAN, TSR_EXIT_GAME_JAPAN_UPDATES (folders separated by the path
-separator) and TSR_EXIT_GAME_ASIA; regions without their archives are skipped. Exit code 2 when the USA folder lacks
+separator) and TSR_EXIT_GAME_ASIA; what is not there is named as optional: tsr-exit-game-editions-tests
+reads every edition and update inside its package. Exit code 2 when the USA folder lacks
 the archives.
 """
 import argparse
@@ -22,6 +24,7 @@ import os
 import struct
 import sys
 import zlib
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -31,12 +34,15 @@ from scipy import ndimage
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts' / 'prompts'))
 sys.path.insert(0, str(ROOT / 'scripts' / 'exit_game'))
+sys.path.insert(0, str(ROOT / 'tools' / 'localization'))
 import ftex  # noqa: E402
 from cpk import Cpk  # noqa: E402
+import picture_pack  # noqa: E402
 import title_layout as tl  # noqa: E402
 
 SUFFIX = {'english': 'US', 'french': 'FR', 'german': 'GE', 'italian': 'IT', 'spanish': 'SP'}
-KEYS = list(SUFFIX) + ['japanese', 'schinese', 'tchinese']
+PORTUGUESE = {'ptbr-us': 'english', 'ptbr-jp': 'japanese', 'ptbr-cn': 'schinese', 'ptbr-tw': 'tchinese'}
+KEYS = list(PORTUGUESE) + list(SUFFIX) + ['japanese', 'schinese', 'tchinese']  # Portuguese first: an atlas gets the first entry that fits
 THREE_ROW = ['NEW_GAME_P00', 'LOAD_GAME_P00', 'EXTRA_GAME_P00', 'NEW_GAME_P01', 'LOAD_GAME_P01', 'EXTRA_GAME_P01']
 checks = failures = 0
 
@@ -162,9 +168,18 @@ def two_row_draws(lay):
     return out
 
 
+def same_draws(key, a, b):
+    """Whether two lists of (sprite, position quad, uv quad) draw the same; Portuguese strokes may cover more."""
+    if key not in PORTUGUESE or len(a) != len(b):
+        return a == b
+    box = lambda quad: (min(p[0] for p in quad), min(p[1] for p in quad), max(p[0] for p in quad), max(p[1] for p in quad))
+    return all(x == y or (x[0] == y[0] and x[2] == y[2] and x[0]['kind'] != tl.TEXTURED and inside(box(x[1]), box(y[1]))) for x, y in zip(a, b))
+
+
 def check_layout(key, original, patched, label_uv_rects):
     a, b = tl.Layout(original), tl.Layout(patched)
-    check(two_row_draws(a) == two_row_draws(b), f'{key}: the two-row menu and the rest of the title are unchanged')
+    before, after = two_row_draws(a), two_row_draws(b)
+    check(list(before) == list(after) and same_draws(key, list(before.values()), list(after.values())), f'{key}: the two-row menu and the rest of the title are unchanged')
     new00 = a.part_index('NEW_GAME_00')
     ys = sorted({round((p[1] + p[3]) / 2, 1) for frame in drawn(a, new00, 0) for _, p, _ in frame})
     pitch = ys[-1] - ys[0]
@@ -266,9 +281,9 @@ def check_animation(key, original, patched, lang, layout, tex):
     check(changed == 0, f'{key}: the three-row parts\' other artwork is drawn as before ({changed} changed)')
     for name in ('NEW_GAME_P00', 'LOAD_GAME_P00', 'NEW_GAME_P01', 'LOAD_GAME_P01'):
         pa, pb = a.part_index(name), b.part_index(name)
-        frames = lambda lay, p: [[(s, lay.quad(tl.POSITIONS, s['pos']), lay.quad(tl.UVS, s['uv'])) for s in lay.element_sprites(e)]
-                                 for e in lay.layer_elements(lay.part_layers(p)[1])]
-        check(frames(a, pa) == frames(b, pb), f'{key} {name}: the first two rows keep their write-on frames')
+        frames = lambda lay, p: [(s, lay.quad(tl.POSITIONS, s['pos']), lay.quad(tl.UVS, s['uv']) if s['kind'] == tl.TEXTURED else None)
+                                 for e in lay.layer_elements(lay.part_layers(p)[1]) for s in lay.element_sprites(e)]
+        check(same_draws(key, frames(a, pa), frames(b, pb)), f'{key} {name}: the first two rows keep their write-on frames')
 
     art = region_rgba(lang['regions'][0])
     lab, _ = ndimage.label(art[:, :, 3] < 250)
@@ -302,33 +317,63 @@ def entry(cpk, name):
     return cpk.read(next(e for e in cpk.entries if e['path'].lower() == name))
 
 
+def title_textures(archives):
+    """{language: title.ftx}, unpacked side by side: each one takes half a minute."""
+    with ProcessPoolExecutor(min(len(archives), 4, os.cpu_count() or 1)) as pool:
+        return dict(zip(archives, pool.map(texture_of, archives.values())))
+
+
+def texture_of(archive):
+    return entry(Cpk(archive), 'gui/title.ftx')
+
+
+def not_here(what):
+    print(f'optional: {what} is not installed; tsr-exit-game-editions-tests checks it inside its package')
+
+
 def titles(args):
     """{key: (title.ftx, [(title.mbs, what it is, the tag of the asset layout it must get)])} of every language whose
     archives were given."""
-    out = {}
+    out, archives = {}, {}
     for key, suffix in SUFFIX.items():
+        archives[key] = args.usa / f'ROBO_{suffix}.CPK'
         cpk = Cpk(args.usa / f'ROBO_{suffix}.CPK')
         mbs = [(entry(cpk, 'gui/title.mbs'), 'USA 1.00/1.01', '')]
         if args.usa_update and (args.usa_update / f'ROBO_PATCH2_{suffix}.CPK').exists():
             mbs.append((entry(Cpk(args.usa_update / f'ROBO_PATCH2_{suffix}.CPK'), 'gui/title.mbs'), 'USA 1.02', ''))
-        out[key] = (entry(cpk, 'gui/title.ftx'), mbs)
+        else:
+            not_here(f'the {key} title of USA 1.02')
+        out[key] = mbs
     if args.japan and (args.japan / 'ROBO.CPK').exists():
-        cpk = Cpk(args.japan / 'ROBO.CPK')
+        archives['japanese'] = args.japan / 'ROBO.CPK'
+        cpk = Cpk(archives['japanese'])
         mbs = [(entry(cpk, 'gui/title.mbs'), 'Japanese base game', 'base')]
         for u in args.japan_update:
             if (u / 'ROBO_PATCH.CPK').exists():
                 mbs.append((entry(Cpk(u / 'ROBO_PATCH.CPK'), 'gui/title.mbs'), f'Japanese update {len(mbs)}', 'update'))
             else:
-                print(f'exit game japanese: no ROBO_PATCH.CPK in {u}, that update skipped')
-        out['japanese'] = (entry(cpk, 'gui/title.ftx'), mbs)
+                not_here(f'the title of the Japanese update {u.name}')
+        if not args.japan_update:
+            not_here('the titles of the Japanese updates')
+        out['japanese'] = mbs
     else:
-        print('exit game japanese: skipped (no Japanese ROBO.CPK given)')
+        not_here('the Japanese title')
     for key, suffix in (('schinese', 'CN'), ('tchinese', 'TW')):
         if args.asia and (args.asia / f'ROBO_{suffix}.CPK').exists():
-            cpk = Cpk(args.asia / f'ROBO_{suffix}.CPK')
-            out[key] = (entry(cpk, 'gui/title.ftx'), [(entry(cpk, 'gui/title.mbs'), f'Asian ROBO_{suffix}', '')])
+            archives[key] = args.asia / f'ROBO_{suffix}.CPK'
+            out[key] = [(entry(Cpk(archives[key]), 'gui/title.mbs'), f'Asian ROBO_{suffix}', '')]
         else:
-            print(f'exit game {key}: skipped (no ROBO_{suffix}.CPK given)')
+            not_here(f'the {key} title')
+    textures = title_textures(archives)
+    out = {key: (textures[key], mbs) for key, mbs in out.items()}
+    pack = picture_pack.read((ROOT / 'localization' / 'pt-BR' / 'visual' / 'gui-title.pic').read_bytes())[1]
+    for key, native in PORTUGUESE.items():
+        if native in out:
+            ftx, mbs = out[native]
+            mine = [target for target in pack if (target['size'], target['before']) == (len(ftx), zlib.crc32(ftx))]
+            check(len(mine) == 1, f'{key}: the pack redraws the title of this version')
+            if mine:
+                out[key] = (picture_pack.apply(mine[0], ftx), mbs)
     return out
 
 
@@ -379,7 +424,10 @@ def check_language(lang, ftx, mbs, asset):
     for other in asset:
         if other is lang:
             continue
-        check(patch_texture(other, tex, pixels) == 'other', f'{other["key"]} data does not fit the {key} atlas')
+        if key not in PORTUGUESE or other['key'] in PORTUGUESE:  # a redrawn atlas gets the Portuguese entry before the original's is tried
+            check(patch_texture(other, tex, pixels) == 'other', f'{other["key"]} data does not fit the {key} atlas')
+        if key in PORTUGUESE or other['key'] in PORTUGUESE:
+            continue
         for m, what, _ in mbs:
             out = patch_language(other, m)[0]
             if key in SUFFIX and other['key'] in SUFFIX:

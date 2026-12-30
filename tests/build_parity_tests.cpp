@@ -26,6 +26,7 @@
 #include "language_support.h"
 #include "lzcnt_compat.h"
 #include "skip_intro.h"
+#include "text_watch.h"
 #include "tsr_resolution.h"
 #include "tsr_title.h"
 #include "tsrgpu.h"
@@ -301,8 +302,10 @@ bool LoadImage(const GameBuild& build, Image& image) {
     const char* extra = std::getenv("TSR_TEST_IMAGES");
     const fs::path folder = extra && *extra ? fs::path(extra) / build.folder
                                             : fs::path(TSR_SOURCE_DIR) / "build" / "image" / build.folder;
-    std::ifstream in(folder / "boot.bin", std::ios::binary);
-    std::vector<uint8_t> file((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::ifstream in(folder / "boot.bin", std::ios::binary | std::ios::ate);
+    std::vector<uint8_t> file(in ? size_t(in.tellg()) : 0);
+    in.seekg(0);
+    in.read(reinterpret_cast<char*>(file.data()), std::streamsize(file.size()));
     if (file.size() < 8 * 16 || std::memcmp(file.data(), "TSRBOOT1", 8)) {
         return false;
     }
@@ -352,6 +355,10 @@ void TestRealImages() {
                 ranges.push_back({"True Ultrawide", {site.offset, site.offset + site.length}});
             }
         }
+        uint32_t texts[TEXT_WATCH_SITES];
+        const bool watched = text_watch_locate(image.bytes.data(), image.size, code.c_str(), texts);
+        CHECK(watched);
+        for (int i = 0; watched && i < TEXT_WATCH_SITES; ++i) ranges.push_back({"Text requests", {texts[i], texts[i] + TEXT_WATCH_LENGTH}});
         for (const TsrResolutionSite& site : build.resolution_sites) {
             ranges.push_back({"Render resolution", {site.offset, site.offset + site.opcode_length + 4}});
         }
@@ -388,7 +395,7 @@ void TestRealImages() {
     }
     current = "";
     if (verified == SupportedBuilds().size()) {
-        std::printf("real boot images: every build's Skip Intro, Exit Game, capture readback, True Ultrawide, render size and LZCNT sites located, no overlap\n");
+        std::printf("real boot images: every build's Skip Intro, Exit Game, capture readback, True Ultrawide, text request, render size and LZCNT sites located, no overlap\n");
     }
 }
 

@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <iterator>
 #include <optional>
+#include <set>
 
 #include "controller_prompts.h"
 #include "crypto.h"
@@ -159,25 +161,45 @@ std::string SourceProblem(const InstalledMod& mod, const GameBuild& build, const
 }
 
 bool ComposeOverlay(std::span<const InstalledMod* const> mods, const GameBuild& build, const LanguageArchives& game, ModOverlay& out,
-                    std::string* error) {
+                    std::string* error, MadeFiles made) {
     struct Replacement {
-        const InstalledMod* mod;
-        const ModResource* resource;
+        std::string path;
+        uint32_t size;
+        std::string holder;               // the mod's name
+        fs::path file;                    // of a mod
+        const std::vector<uint8_t>* data; // made in memory
+        const GeneratedFile* generated = nullptr;
     };
     const std::optional<BlockPatch> build_patch = ParseBlockPatch(XboxPromptsPatch(build));
     const std::optional<BlockPatch> translated_patch = ParseBlockPatch(TranslatedPromptsPatch());
     std::vector<Replacement> replacements;
+    std::set<std::string> taken(made.left_out.begin(), made.left_out.end());
+    for (const MemoryEntry& entry : made.entries) taken.insert(entry.path);
     for (const InstalledMod* mod : mods) {
-        for (const ModResource* resource : mod->manifest.ResourcesFor(build)) replacements.push_back({mod, resource});
-        out.glyphs.insert(out.glyphs.end(), mod->manifest.glyphs.begin(), mod->manifest.glyphs.end());
+        for (const ModResource* resource : mod->manifest.ResourcesFor(build)) {
+            if (taken.contains(resource->path)) continue;
+            replacements.push_back({resource->path, resource->size, mod->manifest.name, mod->FileOf(*resource), nullptr});
+        }
+        std::copy_if(mod->manifest.glyphs.begin(), mod->manifest.glyphs.end(), std::back_inserter(out.glyphs), [&](const GlyphRecord& glyph) {
+            return std::find(made.left_out.begin(), made.left_out.end(), GlyphFonts()[glyph.font].texture) == made.left_out.end();
+        });
+    }
+    for (MemoryEntry& entry : made.entries) {
+        if (entry.generated) {
+            replacements.push_back({entry.path, uint32_t(entry.generated->size()), "the translation", {}, nullptr, entry.generated.get()});
+            out.generated.push_back(std::move(entry.generated));
+            continue;
+        }
+        out.memory.push_back(std::move(entry.data));
+        replacements.push_back({entry.path, uint32_t(out.memory.back().size()), "the translation", {}, &out.memory.back()});
     }
     for (const LanguageArchive& archive : game.archives()) {
         std::vector<Replacement> here;
         std::vector<EntryReplacement> entries;
         for (const Replacement& replacement : replacements) {
-            if (!archive.installed.Find(replacement.resource->path)) continue;
+            if (!archive.installed.Find(replacement.path)) continue;
             here.push_back(replacement);
-            entries.push_back({replacement.resource->path, replacement.resource->size});
+            entries.push_back({replacement.path, replacement.size});
         }
         if (entries.empty()) continue;
         const std::optional<ArchivePlacement> placement = PlaceEntries(archive.installed, entries, error);
@@ -186,13 +208,13 @@ bool ComposeOverlay(std::span<const InstalledMod* const> mods, const GameBuild& 
         result.archive = archive.name;
         result.length = placement->length;
         for (size_t i = 0; i < here.size(); ++i) {
-            const std::string& path = here[i].resource->path;
-            OverlayPiece piece{placement->offsets[i], entries[i].size, nullptr, here[i].mod->FileOf(*here[i].resource)};
+            const std::string& path = here[i].path;
+            OverlayPiece piece{placement->offsets[i], entries[i].size, here[i].data, here[i].file, path, here[i].generated};
             const bool has_icons = std::any_of(archive.patched.begin(), archive.patched.end(), [&](const std::string& name) { return SameName(name, path); });
-            if (has_icons && build_patch && translated_patch) {
-                std::vector<uint8_t> texture = ReadStart(piece.file, size_t(piece.size));
+            if (has_icons && !piece.generated && build_patch && translated_patch) {
+                std::vector<uint8_t> texture = piece.data ? *piece.data : ReadStart(piece.file, size_t(piece.size));
                 if (texture.size() != piece.size) {
-                    if (error) *error = here[i].resource->file + " cannot be read";
+                    if (error) *error = path + " of " + here[i].holder + " cannot be read";
                     return false;
                 }
                 const PaintResult painted = PaintPrompts(archive.name, path, *build_patch, *translated_patch, [&] {
@@ -203,7 +225,7 @@ bool ComposeOverlay(std::span<const InstalledMod* const> mods, const GameBuild& 
                     ++out.painted;
                     piece.data = &out.memory.emplace_back(std::move(texture));
                 } else {
-                    out.notes.push_back(path + " in " + archive.name + " keeps the controller icons of " + here[i].mod->manifest.name +
+                    out.notes.push_back(path + " in " + archive.name + " keeps the controller icons of " + here[i].holder +
                                         ": the Xbox icons do not fit its picture");
                 }
             }
@@ -211,7 +233,7 @@ bool ComposeOverlay(std::span<const InstalledMod* const> mods, const GameBuild& 
         }
         for (const auto& [offset, bytes] : placement->tables) {
             out.memory.push_back(bytes);
-            result.pieces.push_back({offset, bytes.size(), &out.memory.back(), {}});
+            result.pieces.push_back({offset, bytes.size(), &out.memory.back(), {}, {}, nullptr});
         }
     }
     return true;

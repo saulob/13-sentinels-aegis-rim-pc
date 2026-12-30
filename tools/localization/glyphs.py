@@ -91,11 +91,26 @@ def read_pages(boot_image, build, language='english'):
     return _pages(boot_image, addresses, [font.sha256 for font in edition.fonts])
 
 
-def punctuation(boot_image, build, language='english'):
-    """{character: how far it moves the next one} of U+2000 to U+20FF, as far as both text fonts draw them."""
+LENT_DASHES = {'\u2013': '-', '\u2014': '\u2015'}  # what the port draws a dash as, where the fonts lack it
+
+
+def punctuation(boot_image, build, language='english', lent=False):
+    """{character: how far it moves the next one} of U+2000 to U+20FF, as far as both text fonts draw them; with `lent`, also
+    the dashes that only the port's own translation can use."""
     edition, addresses = tables(build, language)
     hashes = [font.punctuation for font in edition.fonts if font.punctuation]
     pages = _pages(boot_image, [at + edition.punctuation_offset for at in addresses[:len(hashes)]], hashes)
+    found = _in_every(pages)
+    if lent:
+        letters = [widths(page) for page in read_pages(boot_image, build, language)[:len(pages)]]
+        for dash, other in LENT_DASHES.items():
+            held = [page[other] for page in letters if other in page] if other < '\u0100' else [found[other]] if other in found else []
+            if dash not in found and held:
+                found[dash] = max(held)
+    return found
+
+
+def _in_every(pages):
     return {chr(0x2000 + code): max(page[code * RECORD_SIZE + 2] for page in pages) for code in range(256)
             if all(struct.unpack_from('<H', page, code * RECORD_SIZE)[0] for page in pages)}
 
@@ -177,6 +192,12 @@ class Atlas:
         texture, x, y = self._place(cell)
         pixels = self._read_blocks(texture, *self._area(x, y))
         return {(px - x, py - y): value for (px, py), value in pixels.items() if x <= px < x + CELL_WIDTH and y <= py < y + self.cell_height}
+
+    def blocks(self, cell):
+        """Where in the file the blocks of a cell are."""
+        texture, x, y = self._place(cell)
+        columns, rows = self._area(x, y)
+        return [self._block(texture, bx, by) for by in rows for bx in columns]
 
     def is_blank(self, cell):
         texture, x, y = self._place(cell)
@@ -276,28 +297,35 @@ def _dotless(pixels):
 
 
 def _with_drawn_mark(atlas, page, letter, base, mark):
+    """(the letter with a mark, how many rows lower the game has to draw it because it moved in its cell to make room)."""
     body = atlas.read(base[0])
     capital = atlas.read(record(page, 'H')[0])
-    size = (lambda rows: rows[1] - rows[0] + 1)(_rows(capital)) * 0.17
-    stem = sum(value for (_, y), value in capital.items() if y == _rows(capital)[0] + 4) / 255 / 2
+    first, last = _rows(capital)
+    size = (last - first + 1) * 0.17
+    stem = sum(value for (_, y), value in capital.items() if y == first + 4) / 255 / 2
     pixels, width, height = _draw(mark, size, max(2.0, min(stem * 0.8, size * 0.7)))
     if mark == '\u0327':
         top, bottom = _rows(body)
-        end = min(bottom, atlas.cell_height - height)
-        body = _squeeze(body, top, end) if end < bottom else body
-        down = end
+        room = atlas.cell_height - 1 - height
+        moved = max(0, min(bottom - room, top - 1))
+        body = {(x, y - moved): value for (x, y), value in body.items()}
+        low = min(bottom - moved, room + height // 2)  # the mark may start over the letter
+        body = _squeeze(body, top - moved, low) if low < bottom - moved else body
+        down = min(low, room)
     else:
         if letter[0] in 'ij':
             body = _dotless(body)
         top, bottom = _rows(body)
-        start = max(top, height + 1)
-        body = _squeeze(body, start, bottom) if start > top else body
+        start = max(top, height + 2)
+        moved = -max(0, min(start - top, atlas.cell_height - 2 - bottom))
+        body = {(x, y - moved): value for (x, y), value in body.items()}
+        body = _squeeze(body, start, bottom - moved) if start > top - moved else body
         down = start - 1 - height
     shift = max(0, min(CELL_WIDTH - width, round(_middle(body) + 0.5 - width / 2)))
     drawn = dict(body)
     for (x, y), value in pixels.items():
         drawn[x + shift, y + down] = max(value, drawn.get((x + shift, y + down), 0))
-    return drawn
+    return drawn, moved
 
 
 def _with_own_mark(atlas, base, mark):
@@ -311,6 +339,26 @@ def _with_own_mark(atlas, base, mark):
     return drawn
 
 
+# The letter each ordinal is a small raised copy of, and the copy's share of the letter's size.
+ORDINALS, ORDINAL_SCALE = {'\u00aa': 'a', '\u00ba': 'o'}, 0.6
+
+
+def _ordinal(atlas, page, base):
+    """The letter made smaller, its top where the capital H has its own."""
+    turned = {(y, x): value for (x, y), value in atlas.read(base[0]).items()}
+    left, right = _rows(turned)
+    turned = _squeeze(turned, left, left + max(1, round((right - left + 1) * ORDINAL_SCALE)) - 1)
+    body = {(y, x): value for (x, y), value in turned.items()}
+    first, last = _rows(body)
+    top = _rows(atlas.read(record(page, 'H')[0]))[0]
+    return _squeeze(body, top, top + max(1, round((last - first + 1) * ORDINAL_SCALE)) - 1)
+
+
+def lowered(page, letter):
+    """How many rows below the place of its cell the game draws a letter; letters with a tail sit higher in the cell."""
+    return struct.unpack_from('<b', page, ord(letter) * RECORD_SIZE + 4)[0]
+
+
 def compose(blob, page, letters, cell_height=56, free_row=WESTERN.free_row):
     """(the texture with the letters the font lacks, {letter: its new record}). Letters it has are left alone."""
     atlas, records = Atlas(blob, cell_height), {}
@@ -318,25 +366,28 @@ def compose(blob, page, letters, cell_height=56, free_row=WESTERN.free_row):
     for letter in sorted(set(letters)):
         if has(page, letter):
             continue
-        parts = unicodedata.normalize('NFD', letter)
-        if len(parts) != 2 or parts[1] not in STROKES or ord(letter) > 0xFF:
+        parts = ORDINALS.get(letter) or unicodedata.normalize('NFD', letter)
+        if letter not in ORDINALS and (len(parts) != 2 or parts[1] not in STROKES or ord(letter) > 0xFF):
             raise GlyphError('%s cannot be composed' % letter)
         base = record(page, parts[0])
         if not base:
             raise GlyphError('%s cannot be composed: the font lacks its parts' % letter)
-        _, width, offset, first, height = base
-        mark = _mark(atlas, page, parts[1], parts[0].isupper()) if parts[1] in DONORS else None
-        if mark:
+        (_, width, offset, first, height), moved = base, 0
+        mark = _mark(atlas, page, parts[1], parts[0].isupper()) if parts[1:] in DONORS else None
+        if letter in ORDINALS:
+            drawn, width = _ordinal(atlas, page, base), max(1, round(width * ORDINAL_SCALE))
+            top, bottom = _rows(drawn)[0], _rows(drawn)[1] + 1
+        elif mark:
             drawn, top, bottom = _with_own_mark(atlas, base, mark), mark[2], first + height
         else:
-            drawn = _with_drawn_mark(atlas, page, parts[0], base, parts[1])
-            top, bottom = _rows(drawn)[0], _rows(drawn)[1] + 1
+            drawn, moved = _with_drawn_mark(atlas, page, parts[0], base, parts[1])
+            top, bottom = _rows(drawn)[0] + moved, _rows(drawn)[1] + 1 + moved
         while not atlas.is_blank(cell):
             cell += 1
         atlas.write(cell, drawn)
         own = page[ord(parts[0]) * RECORD_SIZE:][:RECORD_SIZE]
-        rows = (top, bottom - top) if height else (0, 0)
-        records[letter] = struct.pack('<HBbBBBB', cell, width, offset, own[4], *rows, own[7])
+        rows = (max(0, top), bottom - max(0, top)) if height else (0, 0)
+        records[letter] = struct.pack('<HBbbBBB', cell, width, offset, lowered(page, parts[0]) + moved, *rows, own[7])
         cell += 2  # neighbours share blocks
     return bytes(atlas.blob), records
 

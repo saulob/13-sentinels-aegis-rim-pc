@@ -132,14 +132,17 @@ public:
         }
         return *found;
     }
-    // The mod's file for a path in a build.
-    std::string FileFor(const std::string& path, const GameBuild& build) const {
+    // The mod's file for a path in a build, read once; the port reads the one on the disk every time.
+    const std::string& FileFor(const std::string& path, const GameBuild& build) const {
+        static const std::string kNone;
         for (const ModResource* resource : mod().manifest.ResourcesFor(build)) {
             if (resource->path == path) {
-                return Read(mod().FileOf(*resource));
+                const auto [file, unread] = files_.try_emplace(resource->file);
+                if (unread) file->second = Read(mod().FileOf(*resource));
+                return file->second;
             }
         }
-        return {};
+        return kNone;
     }
     std::set<std::string> Paths(const GameBuild& build) const {
         std::set<std::string> paths;
@@ -170,6 +173,9 @@ public:
     ImportResult result;
     std::vector<std::string> phases;
     std::vector<InstalledMod> installed;
+
+private:
+    mutable std::map<std::string, std::string> files_;
 };
 std::unique_ptr<Installed> the_installation;
 
@@ -312,17 +318,17 @@ void RenamedAndInstalledAgain() {
     const Stamps installed = StampsOf(real->mods() / kModId);
     CHECK(again(real->package_file).status == ImportStatus::kAlreadyInstalled);
     const TempFolder temp;
-    const fs::path renamed = temp.path() / PathFromUtf8("São João – обновление v9.99.pkg");
+    fs::path renamed = temp.path() / PathFromUtf8("São João – обновление v9.99.pkg");
     std::error_code ec;
     fs::create_symlink(fs::absolute(real->package_file), Long(renamed), ec);
-    if (ec && fs::space(temp.path()).available > 4 * kPackageSize) {
-        fs::copy_file(Long(real->package_file), Long(renamed), ec); // Windows, without the right to make symbolic links
-    }
     if (ec) {
-        Skip("the renamed package: no link and no space for a copy");
-    } else {
-        CHECK(again(renamed).status == ImportStatus::kAlreadyInstalled);
+        // Windows, without the right to make symbolic links: the same file under another spelling of its name. The package is
+        // never copied for this.
+        std::string name = Utf8(real->package_file.filename());
+        for (char& c : name) c = c >= 'a' && c <= 'z' ? char(c - 'a' + 'A') : c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c;
+        renamed = real->package_file.parent_path() / PathFromUtf8(name);
     }
+    CHECK(again(renamed).status == ImportStatus::kAlreadyInstalled);
     CHECK(StampsOf(real->mods() / kModId) == installed);
     CHECK(ListMods(real->mods()).size() == 1 && real->Now() == real->before);
 }
@@ -437,12 +443,20 @@ public:
         }
         return paths;
     }
-    std::string Of(const std::string& path, const std::string& original, bool russian, bool xbox) const {
-        const std::string translated = russian ? real_.FileFor(path, build_) : std::string();
+    // `original` is the same for a path at every call.
+    const std::string& Of(const std::string& path, const std::string& original, bool russian, bool xbox) const {
+        const std::string& translated = russian ? real_.FileFor(path, build_) : kNone;
         const std::string& shown = translated.empty() ? original : translated;
         if (!xbox || !Painted(path)) {
             return shown;
         }
+        const auto [found, unknown] = painted_.try_emplace({path, russian});
+        if (unknown) found->second = WithBoth(path, original, translated);
+        return found->second;
+    }
+
+private:
+    std::string WithBoth(const std::string& path, const std::string& original, const std::string& translated) const {
         const std::optional<std::string> game = WithIcons(path, original, xbox_);
         if (!game) {
             throw std::runtime_error("no icons for the game's own " + path);
@@ -464,7 +478,8 @@ public:
         return painted;
     }
 
-private:
+    static inline const std::string kNone;
+    mutable std::map<std::pair<std::string, bool>, std::string> painted_;
     const Installed& real_;
     const GameBuild& build_;
     BlockPatch xbox_, translated_;

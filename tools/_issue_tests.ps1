@@ -1,4 +1,4 @@
-# tools\test.ps1 -Issue, -Group BugReportAdmin, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03, BugReports04, BugReports05, BugReports06, PR09, CheatsWindowUltrawide, LauncherNoVulkan and UltrawideTitle: the chosen tests, each once per platform, on Windows and in UbuntuBuild.
+# tools\test.ps1 -Issue and the groups it runs on both platforms: the chosen tests, each once per platform, on Windows and in UbuntuBuild.
 # Dot-sourced by tools\test.ps1, whose build and result functions it uses.
 
 function Select-Issues([object[]]$Known, [string[]]$Numbers) {
@@ -17,8 +17,10 @@ function Get-IssuePlan([object[]]$Issues, [object[]]$Steps, [string[]]$Platforms
         if (-not $step.Count) { Stop-Tool "$target is named by an issue but is not a step of this script." }
         $step[0]
     })
+    # A group with LinuxTests runs only those in UbuntuBuild.
+    $linux = @($Issues | ForEach-Object { if ($_.PSObject.Properties['LinuxTests']) { $_.LinuxTests } })
     foreach ($row in @($Platforms) + 'Shared') {
-        foreach ($step in $chosen | Where-Object { [bool]$_.Block -eq ($row -eq 'Shared') }) {
+        foreach ($step in $chosen | Where-Object { [bool]$_.Block -eq ($row -eq 'Shared') -and ($row -ne 'Linux' -or -not $linux.Count -or $linux -contains $_.Name) }) {
             [pscustomobject]@{
                 Row = $row; Platform = $(if ($row -eq 'Shared') { 'Windows' } else { $row }); Target = $step.Name; Title = $step.Title; Block = $step.Block; State = ''
                 Issues = @($Issues | Where-Object { $_.Tests -contains $step.Name } | ForEach-Object { $_.Number })
@@ -44,8 +46,8 @@ function Complete-Entry($Entry, $Result, [double]$Seconds = 0) {
 
 function Skip-Platform([object[]]$Entries, [string]$Reason) {
     Show-Line "$($Entries[0].Platform) is unavailable: $Reason"
-    Send-End $Entries[0].Platform 'build' (Result 'SKIPPED' $Reason) 0
-    foreach ($entry in $Entries) { Complete-Entry $entry (Result 'SKIPPED' $Reason) }
+    Send-End $Entries[0].Platform 'build' (Result 'BLOCKED' $Reason) 0
+    foreach ($entry in $Entries) { Complete-Entry $entry (Result 'BLOCKED' $Reason) }
 }
 
 function Invoke-SharedTests([object[]]$Entries) {
@@ -92,12 +94,39 @@ function Get-LinuxProblem([string]$Wsl) {
 
 function ConvertTo-LinuxPath([string]$Wsl, [string]$Path) { ((Invoke-Native { & $Wsl -d UbuntuBuild --exec /usr/bin/wslpath -a -u $Path }).Lines -join '').Trim() }
 
-# The real files some tests need and the folder one of them writes to, as arguments of env.
+# "SIZE TIME PATH" of each file that tools/_linux_env.sh mirrors, which says what stays out. Windows lists its own drive in
+# less than a second and UbuntuBuild in up to half a minute.
+function Get-MirroredFiles([string]$Repo) {
+    $rules = @([regex]::Matches(([IO.File]::ReadAllText((Join-Path $Repo 'tools\_linux_env.sh'))), "--exclude '([^']+)'") | ForEach-Object { $_.Groups[1].Value })
+    $start = $Repo.TrimEnd('\').Length + 1
+    $waiting = New-Object System.Collections.Generic.Stack[IO.DirectoryInfo]
+    $waiting.Push((New-Object IO.DirectoryInfo $Repo))
+    while ($waiting.Count) {
+        foreach ($item in $waiting.Pop().EnumerateFileSystemInfos()) {
+            $path = $item.FullName.Substring($start).Replace('\', '/')
+            if ($rules -ccontains "/$path" -or $rules -ccontains $item.Name) { continue }
+            if ($item -is [IO.DirectoryInfo]) { $waiting.Push($item) } else { "$($item.Length) $($item.LastWriteTimeUtc.Ticks) $path" }
+        }
+    }
+}
+function Write-MirroredFiles([string]$Repo) {
+    try {
+        $file = Join-Path $Repo 'cache\linux-sources.txt'
+        [void][IO.Directory]::CreateDirectory((Split-Path $file -Parent))
+        [IO.File]::WriteAllText($file, (@(Get-MirroredFiles $Repo) -join "`n") + "`n", (New-Object Text.UTF8Encoding($false)))
+        return $file
+    } catch { Show-Line "UbuntuBuild lists the sources itself: $($_.Exception.Message)" }
+}
+
+# The real files some tests need and the two folders they write to, as arguments of env.
 function Get-LinuxTestPaths([string]$Wsl) {
-    foreach ($name in 'TSR_TEST_IMAGES', 'TSR_TEST_MOD_PACKAGE', 'TSR_TEST_GAMES', 'TSR_TEST_PACKAGES', 'TSR_TEST_SAVEDATA', 'TSR_TITLE_PROOF') {
+    $sources = Write-MirroredFiles $root
+    "`"TSR_SOURCE_LIST=$(if ($sources) { ConvertTo-LinuxPath $Wsl $sources })`""
+    foreach ($name in 'TSR_TEST_IMAGES', 'TSR_TEST_MOD_PACKAGE', 'TSR_TEST_GAMES', 'TSR_TEST_PACKAGES', 'TSR_TEST_SAVEDATA', 'TSR_TEST_LOCALIZATION', 'TSR_TITLE_PROOF') {
         $path = [Environment]::GetEnvironmentVariable($name)
         "`"$name=$(if ($path) { ConvertTo-LinuxPath $Wsl $path })`""
     }
+    "`"TSR_TEST_ONLY=$env:TSR_TEST_ONLY`""
 }
 
 function ConvertFrom-LinuxResult([string]$State, [string]$Why, [string[]]$Lines) {
@@ -155,10 +184,10 @@ function Invoke-LinuxIssueTests([object[]]$Entries, [int]$Seconds) {
     foreach ($entry in $lost) { Complete-Entry $entry (Result $(if ($run.TimedOut) { 'TIMEOUT' } else { 'FAIL' }) $reason @() $null $run.Code) }
 }
 
-# 0: everything passed on every requested platform. 1: a test failed. 3: a platform or a test could not run.
+# 0: everything passed on every requested platform. 1: a test failed. 3: a platform, a test or a part of one could not run.
 function Get-IssueExitCode([object[]]$Plan) {
-    if (@($Plan | Where-Object { $_.State -notin 'PASS', 'SKIPPED' }).Count) { return 1 }
-    if (@($Plan | Where-Object { $_.State -eq 'SKIPPED' }).Count) { return 3 }
+    if (@($Plan | Where-Object { $_.State -notin 'PASS', 'PARTIAL', 'SKIPPED', 'BLOCKED' }).Count) { return 1 }
+    if (@($Plan | Where-Object { $_.State -ne 'PASS' }).Count) { return 3 }
     return 0
 }
 
@@ -172,12 +201,16 @@ function Invoke-IssueTests([object[]]$Plan, [int]$Seconds, $Group = $null) {
     }
     $prepared = Join-Path $root 'game\prepared'
     if (-not $env:TSR_TEST_GAMES -and (Test-Path -LiteralPath $prepared)) { $env:TSR_TEST_GAMES = $prepared }
+    # One cache for both platforms: UbuntuBuild would keep a second one in its mirror.
+    if (-not $env:TSR_TEST_LOCALIZATION) { $env:TSR_TEST_LOCALIZATION = Join-Path $root 'cache\localization' }
     # Neither platform is given the player's save itself: both read a copy made for this run and removed with it.
     $named = $env:TSR_TEST_SAVEDATA
     $snapshot = $null
     $code = 1
     $proof = $env:TSR_TITLE_PROOF
+    $only = $env:TSR_TEST_ONLY
     try {
+        $env:TSR_TEST_ONLY = if ($Group -and $Group.PSObject.Properties['Only']) { $Group.Only }
         $env:TSR_TITLE_PROOF = $null
         if (@($Plan | Where-Object { $_.Target -eq 'ultrawide-title-proof' }).Count) {
             $env:TSR_TITLE_PROOF = Join-Path $root 'build\ultrawide-title'
@@ -200,6 +233,7 @@ function Invoke-IssueTests([object[]]$Plan, [int]$Seconds, $Group = $null) {
         $code = Invoke-PlannedTests $Plan $Seconds $Group
     } finally {
         $env:TSR_TITLE_PROOF = $proof
+        $env:TSR_TEST_ONLY = $only
         $env:TSR_TEST_SAVEDATA = $named
         if ($snapshot -and -not (Complete-SaveSnapshot $snapshot)) {
             Write-Host "Save copy: the original changed while the tests ran: $($snapshot.Source)"

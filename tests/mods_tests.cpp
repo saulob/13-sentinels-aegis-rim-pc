@@ -66,6 +66,8 @@ void ArchiveCompression() {
     std::string wrong = whole;
     wrong[8] = char(wrong[8] + 1); // more bytes than the stream holds
     CHECK(CrilaylaDecompress(Bytes(wrong)).empty());
+    wrong.replace(8, 4, "\xFF\xFF\xFF\xFF"); // gigabytes, for which no memory is asked
+    CHECK(CrilaylaDecompress(Bytes(wrong), &why).empty() && why == "CRILAYLA corrupt");
 }
 
 void ArchiveDamage() {

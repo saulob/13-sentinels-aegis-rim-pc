@@ -616,7 +616,7 @@ part_mirror() {
     before=$(logged build)
     check '--skip-build packages the existing build' env UB_RUN_ID=1 UB_WORK="$ub" bash "$tree/tools/package-release-linux.sh" --skip-build
     check 'without building' test "$(logged build)" = "$before"
-    for folder in .git game user cache logs build dist out .venv .ub-lastuse; do
+    for folder in .git game user cache logs build dist out .venv .ub-lastuse .tsr-mirrored; do
         check "/$folder is neither copied nor deleted" eval 'grep -A1 -xF -e --exclude "$FAKE_LOG.rsync" | grep -xF "/$folder"'
     done
 
@@ -689,6 +689,52 @@ part_rsync() {
     check 'the build tree stays' test -e "$ub/build/cmake/linux/object"
     check 'and so does the mark ub-gc reads' test -e "$ub/.ub-lastuse"
     check 'the checkout keeps its files' eval 'for folder in game user cache logs out .venv .git; do grep -qx private "$tree/$folder/file" || exit 1; done'
+
+    # The tests' mirror reads only what changed; everything a whole comparison would find has to reach it all the same.
+    local dev="$work/ub/13s/dev" file='launcher/Seção 日本.cpp' before said
+    mkdir -p "$tree/launcher"
+    echo first >"$tree/$file"; echo same >"$tree/launcher/same.cpp"; echo gone >"$tree/launcher/gone.cpp"
+    update() { : >"$FAKE_LOG"; said=$(UB_RUN_ID=1 UB_WORK="$dev" bash "$tree/tools/test-linux.sh" tsr-a-tests 2>&1); }
+    whole() { grep -qx -e --delete "$FAKE_LOG.rsync"; }
+    same() { diff -r -x build -x cache -x .tsr-mirrored -x tools -x game -x user -x logs -x out -x .venv -x .git -x dist "$tree" "$dev"; }
+    update
+    check 'the first time everything is compared' whole
+    check 'and is there' same
+    before=$(stat -c %Y.%i "$dev/launcher/same.cpp")
+    update
+    check 'nothing changed: nothing is copied' test "$(logged rsync)" = 0
+    check 'and the tests run' test "$(logged build)" = 1
+    check 'as the output says' grep -qx '0 changed files' <<<"$said"
+    echo other >"$tree/$file"
+    touch -d '2001-01-01' "$tree/$file"
+    update
+    check 'an older file of the same size is copied' grep -qx other "$dev/$file"
+    check_not 'without reading the others' whole
+    check 'its new time makes it build again' test "$(stat -c %Y "$dev/$file")" -gt 1000000000
+    check 'and the others are as they were' test "$(stat -c %Y.%i "$dev/launcher/same.cpp")" = "$before"
+    echo new >"$tree/launcher/new.cpp"
+    echo touched in the mirror >"$dev/launcher/same.cpp"
+    update
+    check 'a new file and one that changed in the mirror' same
+    rm "$dev/$file"
+    update
+    check 'a file that is gone from the mirror comes back' same
+    rm "$tree/launcher/gone.cpp"
+    echo stale >"$dev/launcher/stale.cpp"
+    update
+    check 'a file that is gone from the checkout goes' same
+    check 'after a whole comparison' whole
+    echo listed >"$tree/$file"
+    (cd "$tree" && find . \( -name build -o -name cache -o -path ./game -o -path ./user -o -path ./logs -o -path ./out -o -path ./.venv -o -path ./.git -o -path ./dist \) -prune -o -type f -printf '%s %Ts %P\n') >"$work/list"
+    TSR_SOURCE_LIST="$work/list" update
+    check 'the list that Windows made serves as well' same
+    TSR_SOURCE_LIST="$work/list" update
+    check 'and the next one like it' grep -qx '0 changed files' <<<"$said"
+    echo third >"$tree/$file"
+    printf '#!/usr/bin/env bash\nexit 23\n' | stub rsync
+    update
+    check_not 'a copy that failed is no update' test "$(logged build)" = 1
+    check_not 'and leaves no list to trust' test -e "$dev/.tsr-mirrored"
 }
 
 if (($# != 1)); then

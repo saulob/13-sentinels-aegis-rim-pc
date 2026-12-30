@@ -49,7 +49,7 @@
 static inline int compat_mkdir(const char *path, int mode) { (void)mode; return _mkdir(path); }
 #define mkdir(path, mode) compat_mkdir(path, mode)
 
-/* pread/pwrite on CRT descriptors: positioned I/O that leaves the file offset unchanged. */
+/* pread/pwrite on CRT descriptors. Unlike POSIX's they move the descriptor's own position: nothing may rely on it. */
 ssize_t compat_pread(int fd, void *buffer, size_t size, int64_t offset);
 ssize_t compat_pwrite(int fd, const void *buffer, size_t size, int64_t offset);
 #define pread compat_pread

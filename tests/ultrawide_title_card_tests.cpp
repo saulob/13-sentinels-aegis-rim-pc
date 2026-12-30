@@ -2,7 +2,7 @@
 // card reads: here the game's own code makes the vertex buffers, and only what the runtime lets the renderers read is drawn.
 #include "title_lab.h"
 
-#include "announced.h"
+#include "supervised.h"
 #include "title_streams.h"
 #include "tsr_picture.h"
 #include "video_core/renderer_opengl/gl_post_plan.h"
@@ -797,4 +797,4 @@ static_assert(std::size(kScenarios) == 70);
 
 } // namespace
 
-int main(int argc, char** argv) { return fixture::RunAnnounced<kScenarios>("ultrawide title, what a card is given", argc, argv); }
+int main(int argc, char** argv) { return fixture::RunIsolated<kScenarios>("ultrawide title, what a card is given", argc, argv); }

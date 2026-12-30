@@ -1,0 +1,14 @@
+{
+ "format": 1,
+ "table": "fms/battlebonuslabel.fms",
+ "entries": {
+  "battlebonuslabel-1cbd7fbe62-0": {"text":"BÔNUS TOTAL","state":"reviewed"},
+  "battlebonuslabel-27bb76d897-0": {"text":"PONTOS BASE","state":"reviewed"},
+  "battlebonuslabel-2c56c0961c-0": {"text":"SEQUÊNCIA","state":"reviewed"},
+  "battlebonuslabel-5b82588703-0": {"text":"1ª VITÓRIA","state":"reviewed"},
+  "battlebonuslabel-6eb58898a8-0": {"text":"INIMIGOS ABATIDOS","state":"reviewed"},
+  "battlebonuslabel-7d5d0ac243-0": {"text":"ATAQUE COMBO★★","state":"reviewed"},
+  "battlebonuslabel-bbf6e4f325-0": {"text":"ATAQUE COMBO★","state":"reviewed"},
+  "battlebonuslabel-f546c6b9cd-0": {"text":"ATAQUE COMBO★★★","state":"reviewed"}
+ }
+}

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "install_source.h"
+#include "localization/font_choice.h"
 #include "mods/mod_import.h"
 #include "mods/mod_runtime.h"
 #include "settings.h"
@@ -58,10 +59,12 @@ public:
     std::vector<Translation> Translations() const; // those the installed game can use
     // The enabled translation, empty when there is none; `problem` says why the game does not use it.
     std::string EnabledTranslation(std::string* problem = nullptr) const;
+    // The mod whose font Portuguese (Brazil) does not use, null when there is none.
+    const localization::FontLeftOut* FontOfModLeftOut() const;
     // Enables a translation in place of the one in use.
     void UseTranslation(const std::string& id);
-    // Turns the translation off and stores the game language chosen instead.
-    void UseGameLanguage(const std::string& text_language);
+    // Turns the translation off and stores the language chosen instead, with the game's own one it takes the place of.
+    void UseGameLanguage(const std::string& text_language, const std::string& replaced = {});
 
 private:
     struct Change;

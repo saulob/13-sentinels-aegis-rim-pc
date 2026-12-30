@@ -37,7 +37,9 @@ add_library(tsr_launcher_core STATIC aspect.c boot_image.cpp build_diagnostics.c
     executable_identity.cpp file_browser.cpp folder_dialog.cpp game_files.cpp game_install.cpp
     game_process.cpp game_profile.cpp gpu_probe_process.cpp graphics_probe.cpp header_art.cpp http_post.cpp incident_client.cpp incident_report.cpp install_fs.cpp
     install_lock.cpp install_report.cpp install_source.cpp installed_files.cpp instance_marker.cpp json_lite.cpp
-    log_scrubber.cpp mods/glyph_tables.cpp mods/mod_game.cpp mods/mod_import.cpp mods/mod_manifest.cpp mods/mod_plan.cpp
+    localization/font_choice.cpp localization/game_translation.cpp localization/latin_letters.cpp localization/picture_pack.cpp localization/text_corpus.cpp localization/text_requests.cpp localization/text_rules.cpp
+    localization/translation_log.cpp localization/translation_session.cpp
+    log_scrubber.cpp mods/generated_file.cpp mods/glyph_tables.cpp mods/mod_game.cpp mods/mod_import.cpp mods/mod_manifest.cpp mods/mod_plan.cpp
     mods/mod_prompts.cpp mods/mod_runtime.cpp mods/mod_store.cpp mods/text_table.cpp
     options.cpp page_icons.cpp paths.cpp pkg_extract.cpp report_history.cpp report_log.cpp resolution.c segment_references.cpp settings.cpp title_facts.cpp
     trophy_content.cpp
@@ -47,7 +49,7 @@ add_library(tsr_launcher_core STATIC aspect.c boot_image.cpp build_diagnostics.c
     ${PROJECT_SOURCE_DIR}/src/trophies/trophy_view.cpp ${PROJECT_SOURCE_DIR}/src/trophies/trp_archive.cpp)
 target_include_directories(tsr_launcher_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(tsr_launcher_core PRIVATE TSR_PORT_VERSION="${PROJECT_VERSION}")
-target_link_libraries(tsr_launcher_core PUBLIC trg_core SDL3::SDL3 tsr_keys tsr_startup_phase tsr_cheats PRIVATE tsr_hooks ZLIB::ZLIB)
+target_link_libraries(tsr_launcher_core PUBLIC trg_core SDL3::SDL3 tsr_keys tsr_startup_phase tsr_cheats tsr_ui_text PRIVATE tsr_hooks ZLIB::ZLIB)
 # Hashes and ciphers, and the Bug Report's HTTPS: CNG and WinHTTP on Windows, OpenSSL elsewhere.
 if (WIN32)
     target_sources(tsr_launcher_core PRIVATE crypto_win.cpp)
@@ -70,6 +72,31 @@ add_custom_command(OUTPUT ${TSR_PAGE_ICON_SOURCE}
     DEPENDS ${TSR_PAGE_ICON_LIST} ${TSR_PAGE_ICONS} ${CMAKE_CURRENT_SOURCE_DIR}/embed_files.cmake
     COMMENT "Embedding the page icons")
 target_sources(tsr_launcher_core PRIVATE ${TSR_PAGE_ICON_SOURCE})
+
+# The Portuguese (Brazil) corpus, localization/pt-BR: its texts and hashes, and its pictures (localization/text_corpus.h).
+file(GLOB TSR_PTBR_TEXTS CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/localization/pt-BR/texts/*.json
+    ${PROJECT_SOURCE_DIR}/localization/pt-BR/sources/*.json)
+list(SORT TSR_PTBR_TEXTS)
+list(PREPEND TSR_PTBR_TEXTS ${PROJECT_SOURCE_DIR}/localization/pt-BR/language.json)
+file(GLOB TSR_PTBR_VISUALS CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/localization/pt-BR/visual/*.pic)
+list(SORT TSR_PTBR_VISUALS)
+foreach(entry texts=kPortugueseCorpusFiles=ON visuals=kPortugueseVisualFiles=OFF) # a picture pack is compressed already
+    string(REPLACE "=" ";" parts ${entry})
+    list(GET parts 0 key)
+    list(GET parts 1 symbol)
+    list(GET parts 2 compress)
+    string(TOUPPER ${key} files)
+    set(files ${TSR_PTBR_${files}})
+    set(list_file ${CMAKE_BINARY_DIR}/generated/pt_br_${key}.txt)
+    file(CONFIGURE OUTPUT ${list_file} CONTENT "${files}")
+    set(list_source ${CMAKE_BINARY_DIR}/generated/pt_br_${key}.cpp)
+    add_custom_command(OUTPUT ${list_source}
+        COMMAND ${CMAKE_COMMAND} -DINPUT_LIST=${list_file} -DOUTPUT=${list_source} -DSYMBOL=${symbol}
+                -DCOMPRESS=${compress} -P ${CMAKE_CURRENT_SOURCE_DIR}/embed_files.cmake
+        DEPENDS ${list_file} ${files} ${CMAKE_CURRENT_SOURCE_DIR}/embed_files.cmake
+        COMMENT "Embedding the Portuguese (Brazil) ${key}")
+    target_sources(tsr_launcher_core PRIVATE ${list_source})
+endforeach()
 
 # The Xbox controller icon patches (prompts/xbox-prompts-<key>.dcpx) as byte arrays, prompts_patch.h: key=symbol.
 foreach(entry 1.00=100 1.02=102 eu-1.00=Europe100 jp-1.00=Japan100 jp-1.03=Japan103 jp-1.04=Japan104 asia-1.00=Asia100 russian=Russian)
@@ -304,12 +331,24 @@ add_executable(tsr-mods-tests EXCLUDE_FROM_ALL ../tests/mods_tests.cpp)
 add_executable(tsr-mod-install-tests EXCLUDE_FROM_ALL ../tests/mod_install_tests.cpp)
 add_executable(tsr-russian-translation-tests EXCLUDE_FROM_ALL ../tests/russian_translation_tests.cpp)
 add_executable(tsr-localization-tests EXCLUDE_FROM_ALL ../tests/localization_tests.cpp)
-foreach(test tsr-mods-tests tsr-mod-install-tests tsr-russian-translation-tests tsr-localization-tests)
+add_executable(tsr-ptbr-tools-tests EXCLUDE_FROM_ALL ../tests/ptbr_tools_tests.cpp)
+foreach(test tsr-mods-tests tsr-mod-install-tests tsr-russian-translation-tests tsr-localization-tests tsr-ptbr-tools-tests)
     target_link_libraries(${test} PRIVATE tsr_launcher_core)
 endforeach()
-add_executable(tsr-mods-ui-tests EXCLUDE_FROM_ALL ../tests/mods_ui_tests.cpp mods_page.cpp text_language_row.cpp game_install_ui.cpp
+# Its Mods page is a copy with defects behind a switch, off unless a counterproof turns one on.
+set(TSR_MODS_PAGE "${CMAKE_BINARY_DIR}/ptbr-defects/launcher/mods_page.cpp")
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/ptbr-defects/launcher")
+add_custom_command(OUTPUT "${TSR_MODS_PAGE}"
+    COMMAND ${CMAKE_COMMAND} -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/mods_page.cpp -DNAME=launcher/mods_page.cpp -DOUTPUT=${TSR_MODS_PAGE}
+        -P ${PROJECT_SOURCE_DIR}/tests/ptbr_defects/inject.cmake
+    DEPENDS mods_page.cpp ../tests/ptbr_defects/inject.cmake ../tests/ptbr_defects/defects.cmake ../tests/ptbr_defects/defects.h VERBATIM)
+add_executable(tsr-mods-ui-tests EXCLUDE_FROM_ALL ../tests/mods_ui_tests.cpp ${TSR_MODS_PAGE} text_language_row.cpp game_install_ui.cpp
     package_browser.cpp)
+target_include_directories(tsr-mods-ui-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/tests/ptbr_defects)
 target_link_libraries(tsr-mods-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
+# The pages in Portuguese (Brazil), at the resolutions players have.
+add_executable(tsr-ptbr-ui-tests EXCLUDE_FROM_ALL ../tests/ptbr_ui_tests.cpp cheats_page.cpp)
+target_link_libraries(tsr-ptbr-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
 foreach(test tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnosis-tests tsr-bugreports03-tests tsr-bugreports03-counterproofs
         tsr-bugreports04-install-tests tsr-bugreports04-package-tests tsr-bugreports04-counterproofs
         tsr-pr09-metadata-tests tsr-pr09-install-tests tsr-pr09-trophy-tests tsr-pr09-counterproofs
@@ -319,16 +358,17 @@ foreach(test tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnos
         tsr-bug-report-feedback-tests tsr-bug-report-ui-tests
         tsr-menu-buttons-ui-tests tsr-launcher-no-vulkan-ui-tests
         tsr-cheats-ui-tests tsr-cheats-hotkey-tests tsr-cheats-hotkey-counterproofs
-        tsr-ultrawide-ui-tests tsr-mods-tests tsr-mod-install-tests tsr-russian-translation-tests tsr-localization-tests tsr-mods-ui-tests)
+        tsr-ultrawide-ui-tests tsr-mods-tests tsr-mod-install-tests tsr-russian-translation-tests tsr-localization-tests tsr-ptbr-tools-tests tsr-mods-ui-tests
+        tsr-ptbr-ui-tests)
     target_compile_definitions(${test} PRIVATE TSR_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     set_target_properties(${test} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     target_compile_options(${test} PRIVATE -Wall -Wextra)
 endforeach()
 
-# The installed game's archives are only read: the patch is applied to a copy in the temporary folder.
+# The game's archives are only read: the patch is applied to small archives of the entries it changes, in the temporary folder.
 add_executable(tsr-game-feature-tests EXCLUDE_FROM_ALL ../tests/game_feature_tests.cpp)
 target_compile_definitions(tsr-game-feature-tests PRIVATE TSR_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
-target_link_libraries(tsr-game-feature-tests PRIVATE tsr_launcher_core)
+target_link_libraries(tsr-game-feature-tests PRIVATE tsr_launcher_core tsr_hooks)
 set_target_properties(tsr-game-feature-tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 target_compile_options(tsr-game-feature-tests PRIVATE -Wall -Wextra)
 

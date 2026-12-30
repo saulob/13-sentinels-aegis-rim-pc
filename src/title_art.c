@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { kHeader = 0x100, kVersion = 0x12, kName = 0x80, kPointers = 0xb0 };
+enum { kVersion = 0x12, kName = 0x80, kPointers = 0xb0, kHeader = kPointers + 8 * 11 };
 enum { kColourSection, kUvSection, kPositionSection, kSpriteSection = 4, kElementSection = 6, kTransformSection, kKeySection,
        kLayerSection = 10 };
 enum { kColourBytes = 24, kQuadBytes = 48, kSpriteBytes = 20, kElementBytes = 28, kPoints = 6 };

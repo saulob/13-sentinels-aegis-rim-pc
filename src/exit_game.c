@@ -30,7 +30,8 @@ static const struct {
     const char *key, *name;
 } kLanguageNames[] = {{"english", "English"}, {"french", "French"}, {"german", "German"}, {"italian", "Italian"},
                       {"spanish", "Spanish"}, {"japanese", "Japanese"}, {"schinese", "Simplified Chinese"},
-                      {"tchinese", "Traditional Chinese"}};
+                      {"tchinese", "Traditional Chinese"}, {"ptbr-us", "Brazilian Portuguese"},
+                      {"ptbr-jp", "Brazilian Portuguese"}, {"ptbr-cn", "Brazilian Portuguese"}, {"ptbr-tw", "Brazilian Portuguese"}};
 
 static ExitGameAsset asset;
 static ExitGameSites sites;

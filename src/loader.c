@@ -13,6 +13,8 @@
 #include "tsrgpu.h"
 #include "tsr_launcher.h"
 #include "tsr_mods.h"
+#include "tsr_ptbr.h"
+#include "text_watch.h"
 #include "startup_phase.h"
 #include "fault_origin.h"
 #include "tsr_resolution.h"
@@ -714,6 +716,7 @@ int main(int argc, char **argv) {
     }
     render_resolution=&tsr_resolutions[tsr_render_resolution(settings_file,paths.image_dir)];
     runtime_set_language(tsr_text_language(settings_file,paths.image_dir,app0));
+    tsr_ui_language_start(settings_file);
     TsrViewChoice view_choice;
     tsr_view_choice(settings_file,&view_choice);
     const int skip_intro_wanted=tsr_skip_intro(settings_file);
@@ -859,7 +862,7 @@ int main(int argc, char **argv) {
     const int lzcnt_rewrite = lzcnt_compat_needed(isa_host_features()) || getenv("TSR_EMULATE_LZCNT");
     const size_t lzcnt_stub_bytes = lzcnt_rewrite ? lzcnt_compat_stub_bytes() : 0;
     const size_t hook_bytes = round_page(skip_intro_stub_bytes() + exit_game_stub_bytes() + lzcnt_stub_bytes +
-                                         capture_readback_stub_bytes() + cheat_sites_stub_bytes() + wide_view_stub_bytes());
+                                         capture_readback_stub_bytes() + cheat_sites_stub_bytes() + wide_view_stub_bytes() + text_watch_stub_bytes());
     image = allocate(round_page(size) + hook_bytes);
     uint8_t *const hook_stubs = image + round_page(size);
     if (fread(image, 1, size, f) != size || fgetc(f) != EOF) fail("incorrect memory image size");
@@ -871,6 +874,8 @@ int main(int argc, char **argv) {
         const TsrModsStart mods={settings_file,app0,paths.image_dir,image,size,runtime_file_overlay,runtime_file_clear_overlays};
         const int translated=tsr_mods_start(&mods);
         if (translated>=0) runtime_set_language(translated);
+        tsr_ptbr_watch(runtime_file_set_read_observer);
+        runtime_file_set_report_hook(tsr_ptbr_report);
     }
     if (runtime_memory_prepare()) {
 #ifdef _WIN32
@@ -1003,6 +1008,10 @@ int main(int argc, char **argv) {
     cheat_sites_install(image,size,entry,verified_build,
         hook_stubs+skip_intro_stub_bytes()+exit_game_stub_bytes()+lzcnt_stub_bytes+capture_readback_stub_bytes(),
         cheat_sites_stub_bytes());
+    const TextWatchList *watched_texts=tsr_ptbr_texts();
+    if (watched_texts)
+        tsr_ptbr_texts_watched(text_watch_install(image,size,entry,verified_build,
+            hook_stubs+hook_bytes-text_watch_stub_bytes(),text_watch_stub_bytes(),watched_texts));
     for (int id=0;id<CHEAT_COUNT;++id) cheats[id]=cheat_value((CheatId)id);
     const TsrRunSettings run_settings={known_build ? game_build.label : NULL,render_resolution->width,render_resolution->height,
                                        render_resolution->key,circle_confirms,cheats,&picture};

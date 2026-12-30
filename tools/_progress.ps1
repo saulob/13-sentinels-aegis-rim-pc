@@ -19,6 +19,8 @@ function New-ProgressUnit([string]$Row, [string]$Platform, [string]$Kind, [strin
 
 function Test-UnitEnded($Unit) { $Unit.State -notin 'WAITING', 'RUNNING' }
 function Test-UnitFailed($Unit) { $Unit.State -in 'FAIL', 'TIMEOUT', 'CRASH' }
+# It did not fail, and something it should have checked was not: part of it, all of it, or what it needs to run is absent.
+function Test-UnitIncomplete($Unit) { $Unit.State -in 'PARTIAL', 'SKIPPED', 'BLOCKED' }
 
 function Get-ProgressPercent($Units, [bool]$Closed) {
     $units = @($Units)
@@ -78,12 +80,13 @@ function Get-ProgressLines($Units, [double]$Now, [int]$Percent, [string]$Platfor
     $eta = Get-ProgressEta $Units $Now $Lanes
     $passed = @($done | Where-Object { $_.State -eq 'PASS' }).Count
     $failed = @($done | Where-Object { Test-UnitFailed $_ }).Count
+    $incomplete = @($done | Where-Object { Test-UnitIncomplete $_ }).Count
     $tail = ' ({0}) {1}' -f (Format-RunTime ($Now - $StageStart)), (Get-ProgressSpinner $Tick)
     $where = if ($Platform) { "$Platform | $Stage" } else { $Stage }
     $lines = @(
         (Format-ProgressBar $Percent $Width)
         ((Limit-Text $where ([Math]::Max(8, $Width - $tail.Length))) + $tail)
-        ('Completed {0}/{1} | PASS {2} | FAIL {3}' -f $done.Count, $tests.Count, $passed, $failed)
+        ('Completed {0}/{1} | PASS {2} | FAIL {3}{4}' -f $done.Count, $tests.Count, $passed, $failed, $(if ($incomplete) { " | INCOMPLETE $incomplete" }))
         ('Elapsed {0} | ETA {1}' -f (Format-RunTime $Now), $(if ($null -eq $eta) { 'unavailable' } else { Format-RunTime $eta })))
     return , @($lines | ForEach-Object { Limit-Text $_ $Width })
 }

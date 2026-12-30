@@ -19,6 +19,7 @@
 #include "game_process.h"
 #include "utf8.h"
 #include "language_support.h"
+#include "localization/ui_text.h"
 #include "mods/mod_manifest.h"
 #include "options.h"
 
@@ -45,6 +46,7 @@ constexpr ManagedSetting kBaseSettings[] = {
     {kAntiAliasingKey, "0"},
     {kAnisotropyKey, "0"},
     {kTextLanguageKey, "english"},
+    {kReplacedLanguageKey, ""},
     {kSkipIntroKey, "0"},
     {kJapaneseMenuButtonsKey, "0"},
     {kControllerIconsKey, "playstation"},
@@ -119,10 +121,13 @@ bool IsValidSetting(std::string_view key, std::string_view value) {
     }
     if (key == kTextLanguageKey) {
         const std::span<const GameBuild> builds = SupportedBuilds();
-        return std::any_of(builds.begin(), builds.end(), [&](const GameBuild& build) {
+        return value == localization::kPortugueseBrazilKey || std::any_of(builds.begin(), builds.end(), [&](const GameBuild& build) {
             return std::any_of(build.text_languages.begin(), build.text_languages.end(),
                                [&](const TextLanguage& language) { return value == language.key; });
         });
+    }
+    if (key == kReplacedLanguageKey) {
+        return value.empty() || std::ranges::find(kReplaceableLanguages, value) != std::end(kReplaceableLanguages);
     }
     if (key == kSkipIntroKey || key == kJapaneseMenuButtonsKey || key == kTrueUltrawideKey || key == kTrueAspectRatioKey) {
         return one_of({"0", "1"});
@@ -253,6 +258,11 @@ bool LauncherSettings::WriteFile(const Values& changes) {
     return file.Save();
 }
 
+std::string GameLanguagePreference(const LauncherSettings& settings) {
+    const std::string preference = settings.Get(kTextLanguageKey), replaced = settings.Get(kReplacedLanguageKey);
+    return preference == localization::kPortugueseBrazilKey && !replaced.empty() ? replaced : preference;
+}
+
 bool LauncherWanted(bool game_ready, bool show_setting, bool shift_held, bool skip_once) {
     if (!game_ready) {
         return true;
@@ -299,7 +309,10 @@ std::string Preferred(std::string_view effective, std::string_view preference) {
 
 std::string TextSummary(const LauncherSettings& settings, const LanguageSupport& support) {
     const std::string preference = settings.Get(kTextLanguageKey);
-    const TextLanguage& effective = EffectiveTextLanguage(support, preference);
+    const TextLanguage& effective = EffectiveTextLanguage(support, GameLanguagePreference(settings));
+    if (preference == localization::kPortugueseBrazilKey) {
+        return "Portuguese (Brazil) requested in place of " + std::string(effective.name);
+    }
     return std::string(effective.name) + Preferred(effective.key, preference);
 }
 
@@ -412,5 +425,5 @@ extern "C" int tsr_text_language(const char* settings_file, const char* image_di
     const GameBuild* build = BuildOfImageDir(image_dir);
     const LauncherSettings settings(PathFromUtf8(settings_file ? settings_file : ""));
     const LanguageSupport support = LanguagesOf(PathFromUtf8(app0 ? app0 : ""), build);
-    return EffectiveTextLanguage(support, settings.Get(kTextLanguageKey)).ps4_id;
+    return EffectiveTextLanguage(support, GameLanguagePreference(settings)).ps4_id;
 }

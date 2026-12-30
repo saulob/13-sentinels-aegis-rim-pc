@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -120,8 +121,8 @@ OUT_OF_PLACE = 'ÿ'  # drawn among the cells that new letters are given
 FREE_ROW = glyphs.WESTERN.free_row
 
 
-def font(absent):
-    """(texture, first page) of a font that draws every Latin-1 letter except these."""
+def font(absent, bottom=40, capital=12):
+    """(texture, first page) of a font that draws every Latin-1 letter except these, down to the row `bottom`."""
     width, height = glyphs.TEXTURE_SIDE, 640
     entry = b'made-up.gnf'.ljust(32, b'\0') + bytes(16)
     descriptor = [0, glyphs.BC4 << 20, (width - 1) | (height - 1) << 14, 13 << 20, (width - 1) << 13, 0, 0, 0]
@@ -136,10 +137,10 @@ def font(absent):
         if letter in absent:
             continue
         parts = unicodedata.normalize('NFD', letter)
-        top = 12 if parts[0].isupper() else 20
-        drawn = box(8 + ord(parts[0]) % 3, 26 - ord(parts[0]) % 4, top, 40)
+        top = capital if parts[0].isupper() else 20
+        drawn = box(8 + ord(parts[0]) % 3, 26 - ord(parts[0]) % 4, top, bottom)
         if len(parts) == 2 and parts[1] in MARKS:
-            shift = 0 if top == 12 else 8
+            shift = 0 if parts[0].isupper() else 8
             drawn.update({(x, y + (shift if y < 20 else 0) - (2 if shift == 0 and y < 20 else 0)): v for (x, y), v in MARKS[parts[1]].items()})
         at = FREE_ROW * glyphs.COLUMNS + 2 if letter == OUT_OF_PLACE else cell
         atlas.write(at, drawn)
@@ -498,11 +499,12 @@ def equal_texts():
 
 def broken_encodings():
     work = Work(language())
-    good = work.path().read_bytes()
-    work.path().write_bytes(good.decode('utf-8').replace('"translation": ""', '"translation": "Coração"', 1).encode('latin-1'))
+    good, empty = work.path().read_bytes(), b'"translation":""'
+    check(empty in good, 'the sheet has texts to translate')
+    work.path().write_bytes(good.decode('utf-8').replace(empty.decode(), '"translation":"Coração"', 1).encode('latin-1'))
     code, printed = work.bring_in()
     check(code == 1 and 'not UTF-8' in printed, 'another encoding: ' + printed)
-    work.path().write_bytes(good.replace(b'"translation": ""', b'"translation": "half \\ud83d"', 1))
+    work.path().write_bytes(good.replace(empty, b'"translation":"half \\ud83d"', 1))
     code, printed = work.bring_in()
     check(code == 1 and '[encoding]' in printed, 'half of a character: ' + printed)
     work.path().write_bytes(b'\xef\xbb\xbf' + good)
@@ -594,6 +596,44 @@ def coverage():
     check(localize.words("It's a well-known @c(14)word@/c, 42 times") == 5, 'words')
 
 
+BUILDS = {'%s-%s' % (title, version) for title, held in PROFILES.items() for version in held['versions']}
+ASIAN = re.compile('[\u3040-\u30ff\u4e00-\u9fff]{8}')
+GAMES_WORDS = 7  # in a row, as many as tools/localization/ptbr.py takes for a text of the game
+
+
+def not_only_translation(name, entry):
+    """Why an entry of a language folder is not the project's own translation; '' for nothing."""
+    own = entry.get('builds', {})
+    if not set(entry) <= {'text', 'state', 'builds'}:
+        return 'a field of its own'
+    if not isinstance(own, dict) or not set(own) <= BUILDS or ('builds' in entry and not own):
+        return 'a text for no known version'
+    if entry.get('text') in own.values():
+        return 'the common text again for a version'
+    for text in [entry.get('text'), *own.values()]:
+        if not isinstance(text, str):
+            return 'a text that is none'
+        same = name.rsplit('-', 2)[1] == hashlib.sha256(text.encode('utf-8')).hexdigest()[:10]
+        if ASIAN.search(text) or (same and len(localize.WORD.findall(markup.visible(text))) >= GAMES_WORDS):
+            return 'a text of the game'
+    return ''
+
+
+def what_counts_as_translation():
+    source = 'One two three four five six seven eight.'
+    name = cat.ids('fms/sysmsg.fms', [source])[0]
+    own = {'text': 'Uma fala do projeto.', 'state': 'reviewed'}
+    short = cat.ids('fms/sysmsg.fms', ['APSOS EX ##(UNIT_LV)'])[0]
+    for place, entry in ((name, own), (name, dict(own, builds={'CUSA18093-1.00': 'Outra fala, para a versão asiática.'})), (short, dict(own, text='APSOS EX ##(UNIT_LV)'))):
+        check(not not_only_translation(place, entry), 'a translation is refused: %r' % entry)
+    for what, entry in (('the game\'s text', dict(own, text=source)), ('the game\'s text for a version', dict(own, builds={'CUSA18093-1.00': source})),
+                        ('a page of the game\'s Japanese', dict(own, text='\u58ca\u6ec5' * 4)), ('the original beside it', dict(own, source=source)),
+                        ('a version of no game', dict(own, builds={'CUSA00000-1.00': 'Outra.'})), ('no text for any version', dict(own, builds={})),
+                        ('versions that are a list', dict(own, builds=['Outra.'])), ('the same text twice', dict(own, builds={'CUSA18093-1.00': own['text']})),
+                        ('a text that is a number', dict(own, builds={'CUSA18093-1.00': 7}))):
+        check(not_only_translation(name, entry), what + ' is taken for a translation')
+
+
 def the_players_texts_stay_private():
     lang = language()
     for place in (ROOT / 'localization' / NOWHERE, ROOT / 'build' / 'cmake' / 'linux' / NOWHERE):
@@ -604,14 +644,17 @@ def the_players_texts_stay_private():
     work = Work(lang)
     work.translate({0: 'Continuar'})
     check(work.bring_in()[0] == 0, 'imported')
-    committed = ''.join(p.read_text(encoding='utf-8') for p in lang.rglob('*.json'))
-    check('English' not in committed and 'source"' not in committed.replace('"terms": [\n  {\n   "source"', ''), 'a language folder has no text of the game')
+    committed = {p.name: p.read_text(encoding='utf-8') for p in lang.rglob('*.json')}
+    check('sysmsg.json' in committed and not any('English' in text or '"source"' in text and name != 'glossary.json' for name, text in committed.items()),
+          'a language folder has no text of the game: %s' % sorted(committed))
     for folder in sorted((ROOT / 'localization').iterdir()):
         if folder.is_dir():
             settings = cat.read_language(folder)
             check(settings['language'] == folder.name, folder.name + ' is a language')
             for table, entries in cat.read_translations(folder).items():
-                check(all(set(entry) == {'text', 'state'} for entry in entries.values()), '%s of %s holds translations only' % (table, folder.name))
+                wrong = ['%s: %s' % (name, why) for name, entry in entries.items() for why in [not_only_translation(name, entry)] if why]
+                check(not wrong, '%s of %s holds translations only: %s' % (table, folder.name, wrong[:3]))
+    what_counts_as_translation()
 
 
 def settings_of_a_language():
@@ -877,8 +920,11 @@ def every_edition():
                 base = atlas.read(glyphs.record(whole, unicodedata.normalize('NFD', letter)[0])[0])
                 drawn = atlas.read(cell)
                 check(drawn and drawn != base and (width, top, height) == (28, 0, 0), '%s of %s has its mark and its letter\'s record' % (letter, name))
-                if letter not in 'çÇ':
-                    check(max(y for _, y in drawn) == max(y for _, y in base), '%s of %s stands on the line' % (letter, name))
+                moved = glyphs.lowered(whole, letter) - 7  # the plain letters are drawn 7 rows lower
+                if letter in 'çÇ':
+                    check(moved > 0 and all(drawn.get((x, y - moved), 0) >= value for (x, y), value in base.items()), '%s of %s is its letter, whole and on the line' % (letter, name))
+                else:
+                    check(max(y for _, y in drawn) + moved == max(y for _, y in base), '%s of %s stands on the line' % (letter, name))
     wide = markup.width('ab\u3042', {'a': 10, 'b': 12})
     check(wide == 22 + markup.FULL_WIDTH, 'ideographs and kana are counted: %d' % wide)
 
@@ -968,7 +1014,8 @@ def main():
     parser.add_argument('folder', nargs='?')
     parser.add_argument('--only', default='')
     args = parser.parse_args()
-    wanted = {number for number in args.only.split(',') if number}
+    parts = (part.partition('=') for part in os.environ.get('TSR_TEST_ONLY', '').split(';'))
+    wanted = {number for number in (args.only or ','.join(value for name, _, value in parts if name == 'localization_tests')).split(',') if number}
     scenarios = [scenario for scenario in SCENARIOS if not wanted or str(scenario[0]) in wanted]
     if wanted - {str(number) for number, _, _ in scenarios}:
         parser.error('no such scenario')

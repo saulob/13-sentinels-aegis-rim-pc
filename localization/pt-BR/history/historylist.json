@@ -1,0 +1,11 @@
+{
+ "format": 1,
+ "table": "fms/historylist.fms",
+ "entries": {
+  "historylist-57c54c5a43-0": [{"text":"Juro Kurabe vê Megumi Yakushiji e Renya Gouto numa conversa particular. Ele ouve o nome \"Izumi\" e se lembra do prontuário da enfermaria.","state":"reviewed","why_changed":"releitura global: serviço de recados e registro de medicação com um só nome em todo o jogo"}],
+  "historylist-6663da56f9-0": [{"text":"Juro Kurabe leva a pilha de papéis à professora Morimura na enfermaria. Lá, encontra na mesa um misterioso prontuário em nome de \"Juro Izumi\".","state":"reviewed","why_changed":"releitura global: serviço de recados e registro de medicação com um só nome em todo o jogo"}],
+  "historylist-bade7e797a-0": [{"text":"O Sentinela apreendido","state":"reviewed","why_changed":"O japones e os idiomas oficiais do mesmo registro resolvem a duvida"}],
+  "historylist-ed5d9dbc86-0": [{"text":"Renya Gouto e Ryoko Shinonome conversam com\nChihiro no Parque Ayame. Os dois a consultam\nsobre a pesquisa que usa as cápsulas para recriar\nos civis de IA como humanos de verdade e dar a\ntodos a chance de viver na segunda Terra.","state":"reviewed","why_changed":"mais largo que qualquer texto do jogo naquele lugar"}],
+  "historylist-f8cc414fe8-0": [{"text":"Takemi Wajima, o mesmo de sempre, espera Nenji\nOgata diante do Colégio Sakura. Muito tempo\npassou para Ogata, e essa lealdade o comove. No\nportão, Keitaro Miura e Natsuno Minami festejam\na volta de BJ, e chegam Yuki Takamiya e Shu\nAmiguchi. Mesmo brigando, têm uma filha, Konatsu.","state":"reviewed","why_changed":"mais largo que qualquer texto do jogo naquele lugar"}]
+ }
+}

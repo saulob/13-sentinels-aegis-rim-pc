@@ -378,6 +378,18 @@ step "13 Sentinels: Aegis Rim PC Port $version - Linux AppImage (local only)"
 [[ -x $loader ]] || die "Missing $loader (run without --skip-build)"
 grep -a -q -F "13-Sentinels-Aegis-Rim-PC/$version bug-report" "$loader" ||
     die "$loader was not built from version $version (run without --skip-build)"
+# The same as launcher/embed_files.cmake puts into the program.
+stamp_of() {
+    local file
+    for file; do
+        printf '%s %s\n' "$(sha256sum <"$file" | cut -d' ' -f1)" "${file##*/}"
+    done | LC_ALL=C sort | sha256sum | cut -d' ' -f1
+}
+language=$root/localization/pt-BR
+for stamp in "kPortugueseCorpusFiles $(stamp_of "$language"/language.json "$language"/texts/*.json "$language"/sources/*.json)" "kPortugueseVisualFiles $(stamp_of "$language"/visual/*.pic)"; do
+    grep -a -q -F "$stamp" "$loader" || die "$loader has another Portuguese (Brazil) translation than localization/pt-BR (run without --skip-build)"
+done
+grep -a -q -F '"released": true,' "$loader" || die "$loader does not offer the Portuguese (Brazil) translation (localization/pt-BR/language.json)"
 
 rm -rf "$appdir"
 mkdir -p "$dist" "$symbols" "$appdir/usr/bin" "$appdir/usr/lib/compat" "$appdir/usr/share/licenses/$doc_name" \

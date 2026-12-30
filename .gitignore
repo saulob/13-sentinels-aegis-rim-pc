@@ -2,6 +2,7 @@
 /game/
 /user/
 /cache/
+/localization/*/context/.last/
 /logs/
 
 # Build output, boot images (build/image) and packaged builds

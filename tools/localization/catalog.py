@@ -12,9 +12,14 @@ from collections import Counter
 from pathlib import Path
 
 import markup
+import storage
 
 FORMAT = 1
-STATES = ('translated', 'reviewed')
+STATES = ('pending', 'translated', 'needs_review', 'reviewed', 'validated', 'approved', 'stale', 'rejected', 'blocked', 'ignored', 'unsupported')
+# The ones the game shows; launcher/localization/text_corpus.cpp has both lists.
+SHOWN = ('translated', 'needs_review', 'reviewed', 'validated', 'approved')
+REVIEWED, CHECKED = ('reviewed', 'validated', 'approved'), ('validated', 'approved')
+OPEN = ('pending', 'needs_review', 'stale', 'rejected')  # there is work to do; a blocked text waits for somebody's answer
 # As launcher/mods/mod_manifest.cpp has them.
 MOST_NAME = 60  # characters
 MOD_ID = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?\Z')
@@ -68,10 +73,25 @@ def read_json(path):
         raise CatalogError('%s: %s' % (Path(path).name, error)) from error
 
 
-def write_json(path, value):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes((json.dumps(value, ensure_ascii=False, indent=1) + '\n').encode('utf-8'))
+def as_bytes(value):
+    """JSON with a table's records one to a line, without the spaces that were a fifth of the files."""
+    def text(held, level):
+        inside = isinstance(held, dict) or isinstance(held, list) and any(isinstance(one, (dict, list)) for one in held)
+        if level == 2 or not held or not inside:
+            return json.dumps(held, ensure_ascii=False, separators=(',', ':'))
+        named = isinstance(held, dict)
+        lines = ['%s%s%s' % (' ' * (level + 1), json.dumps(one, ensure_ascii=False) + ': ' if named else '', text(held[one] if named else one, level + 1)) for one in held]
+        return '%s\n%s\n%s%s' % ('{' if named else '[', ',\n'.join(lines), ' ' * level, '}' if named else ']')
+    return (text(value, 0) + '\n').encode('utf-8')
+
+
+def write_json(path, value, durable=True):
+    write_bytes(path, as_bytes(value), durable)
+
+
+def write_bytes(path, data, durable=True):
+    """Not `durable` for what the tools can make again."""
+    storage.write(path, data, durable)
 
 
 def _header(value, path, what):
@@ -140,8 +160,9 @@ def read_language(folder):
     if not is_mod_id(mod.get('id')):
         raise CatalogError('language.json: the mod\'s id has 1 to 64 of a-z, 0-9 and "-", starts and ends with a letter or a digit, and is no '
                            'name Windows keeps for a device')
-    glossary = folder / 'glossary.json'
-    settings['glossary'] = _header(read_json(glossary), glossary, 'glossary')['terms'] if glossary.is_file() else []
+    glossary = next((path for path in (folder / 'context' / 'GLOSSARY.json', folder / 'glossary.json') if path.is_file()), None)
+    terms = _header(read_json(glossary), glossary, 'glossary')['terms'] if glossary else []
+    settings['glossary'] = [term for term in terms if term.get('translation') and term.get('state', 'approved') in ('approved', 'proposed')]
     return settings
 
 

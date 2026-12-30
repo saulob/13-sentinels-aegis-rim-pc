@@ -47,21 +47,29 @@ static int64_t seen_size(const char *guest) {
     return size;
 }
 
-/* The patches of a mod: one from memory, one from a file, two in a row from the same file, and one past the end. */
+/* A file made while it is read; nothing when `context` is NULL. */
+static int read_made(void *context, uint64_t offset, void *out, uint64_t size) {
+    if (context) memcpy(out, (const unsigned char *)context + offset, size);
+    return context != NULL;
+}
+
+/* The patches of a mod: one from memory, one from a file, two in a row from the same file, one made while it is read, and
+ * one past the end. */
 static void laid_over(RuntimeFilePatch *patches, size_t *count) {
     const RuntimeFilePatch all[] = {
-        {1000, 3000, in_memory, NULL, 0},
-        {50000, 7000, NULL, mod_file, 100},
-        {57000, 13, NULL, mod_file, 0},
-        {ORIGINAL - 500, 1500, NULL, mod_file, 9000},
-        {LENGTH - 10, 10, in_memory, NULL, 0},
+        {1000, 3000, in_memory, NULL, 0, NULL, NULL},
+        {50000, 7000, NULL, mod_file, 100, NULL, NULL},
+        {57000, 13, NULL, mod_file, 0, NULL, NULL},
+        {70000, 2500, NULL, NULL, 0, read_made, in_memory},
+        {ORIGINAL - 500, 1500, NULL, mod_file, 9000, NULL, NULL},
+        {LENGTH - 10, 10, in_memory, NULL, 0, NULL, NULL},
     };
     *count = sizeof(all) / sizeof(all[0]);
     memcpy(patches, all, sizeof(all));
     memset(expected, 0, sizeof(expected));
     memcpy(expected, original, ORIGINAL);
     for (size_t i = 0; i < *count; ++i)
-        memcpy(expected + all[i].offset, all[i].data ? (const unsigned char *)all[i].data : in_file + all[i].file_offset, all[i].size);
+        memcpy(expected + all[i].offset, all[i].read ? all[i].context : all[i].data ? (const unsigned char *)all[i].data : in_file + all[i].file_offset, all[i].size);
 }
 
 static void test_reads(void) {
@@ -118,21 +126,33 @@ static void test_reads(void) {
     CHECK(!runtime_file_close(again));
 }
 
+/* A file that cannot be made fails the reads that need it and no other. */
+static void test_failed_makes(void) {
+    const RuntimeFilePatch failing = {1000, 100, NULL, NULL, 0, read_made, NULL};
+    CHECK(!runtime_file_overlay("/app0/ROBO_US.CPK", LENGTH, &failing, 1));
+    const int fd = (int)runtime_file_open("/app0/ROBO_US.CPK", 0, 0);
+    CHECK(runtime_file_pread(fd, buffer, 64, 1090) < 0 && runtime_file_pread(fd, buffer, 1000, 500) < 0);
+    CHECK(runtime_file_pread(fd, buffer, 1000, 0) == 1000 && runtime_file_pread(fd, buffer, 64, 1100) == 64 && !memcmp(buffer, original + 1100, 64));
+    CHECK(!runtime_file_close(fd));
+    runtime_file_clear_overlays();
+}
+
 static void test_refusals(void) {
     char absent[800], folder[800];
     snprintf(absent, sizeof(absent), "%s/absent.ftx", root);
     snprintf(folder, sizeof(folder), "%s/app0", root);
-    const RuntimeFilePatch good = {0, 10, in_memory, NULL, 0};
+    const RuntimeFilePatch good = {0, 10, in_memory, NULL, 0, NULL, NULL};
     const RuntimeFilePatch bad[] = {
-        {LENGTH - 9, 10, in_memory, NULL, 0},
-        {LENGTH + 1, 0, in_memory, NULL, 0},
-        {UINT64_MAX - 4, 10, in_memory, NULL, 0},
-        {0, 10, NULL, NULL, 0},
-        {0, 10, NULL, absent, 0},
-        {0, 10, NULL, folder, 0},
-        {0, sizeof(in_file) + 1, NULL, mod_file, 0},
-        {0, 10, NULL, mod_file, sizeof(in_file) - 9},
-        {0, 10, NULL, mod_file, UINT64_MAX - 4},
+        {LENGTH - 9, 10, in_memory, NULL, 0, NULL, NULL},
+        {LENGTH + 1, 0, in_memory, NULL, 0, NULL, NULL},
+        {UINT64_MAX - 4, 10, in_memory, NULL, 0, NULL, NULL},
+        {0, 10, NULL, NULL, 0, NULL, NULL},
+        {0, 10, NULL, absent, 0, NULL, NULL},
+        {0, 10, NULL, folder, 0, NULL, NULL},
+        {0, sizeof(in_file) + 1, NULL, mod_file, 0, NULL, NULL},
+        {0, 10, NULL, mod_file, sizeof(in_file) - 9, NULL, NULL},
+        {0, 10, NULL, mod_file, UINT64_MAX - 4, NULL, NULL},
+        {LENGTH - 9, 10, NULL, NULL, 0, read_made, in_memory},
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
         const RuntimeFilePatch both[] = {good, bad[i]};
@@ -146,7 +166,7 @@ static void test_refusals(void) {
 
     /* More than fit are refused one by one, and clearing makes room again. */
     for (int round = 0; round < 3; ++round) {
-        const RuntimeFilePatch from_file = {0, 10, NULL, mod_file, 0};
+        const RuntimeFilePatch from_file = {0, 10, NULL, mod_file, 0, NULL, NULL};
         int registered = 0;
         for (int i = 0; i < 40; ++i) {
             char name[64];
@@ -180,6 +200,7 @@ int main(void) {
     runtime_file_configure(app0, user);
 
     test_reads();
+    test_failed_makes();
     test_refusals();
     CHECK(host_holds(archive, original, ORIGINAL) && host_holds(other, original, ORIGINAL) && host_holds(mod_file, in_file, sizeof(in_file)));
 

@@ -126,10 +126,35 @@ results of the port's own checks, but no game contents, user name or personal
 folders. Please never upload the package, eboot.bin or other game files.
 
 
+EXCLUSIVE BRAZILIAN PORTUGUESE TRANSLATION
+------------------------------------------
+This port includes an exclusive Brazilian Portuguese translation developed
+specifically for the project. It is part of the program: there is nothing else
+to download, and no mod to install.
+
+- To use it, open the launcher's Gameplay page, set "Text Language" to
+  "Português (Brasil)" and press PLAY. It is there in every supported version
+  of the game.
+- It covers the stories of all 13 protagonists, dialogue, menus, combat,
+  tutorials, Mystery Files, Event Archive and the game's ending, and the words
+  drawn into the title menu, the interface and the built-in manual. The
+  launcher and the port's own menus are in Portuguese too.
+- It follows the scope of the official Western releases: signs, packages and
+  other labels that are part of the scenery keep the original artwork, and the
+  description of each object is in Portuguese.
+- The voices are the game's own and are chosen apart from the text.
+- Your game files are not changed. Choose another Text Language to go back.
+
+It is an original translation made for this port, not an official one, and it is
+not a dub. It has not been played through from start to finish in every version
+yet: please report what reads or looks wrong.
+
+
 MODS AND TRANSLATIONS
 ---------------------
 The Mods page installs translations and other mods that change the game's
-texts, pictures or fonts. No mod is included. The installed game is never
+texts, pictures or fonts. No mod is included, and Brazilian Portuguese needs
+none. The installed game is never
 changed: mods are kept apart, in the "mods" folder inside "user".
 
 The Russian translation works with the European game (CUSA19620):
@@ -150,8 +175,8 @@ played through with it yet. Please report what looks wrong.
 - The Mods page says which versions of the game a mod is for, and why one cannot
   be used. The Russian translation is for Europe 1.00 and 1.01 only.
 - PlayStation and Xbox controller icons both work with the translation.
-- Only one translation can be on at a time, and two mods that change the same
-  file cannot be on together.
+- Only one translation can be on at a time, the built-in Brazilian Portuguese
+  one included, and two mods that change the same file cannot be on together.
 - If a mod stops fitting the game, the game starts without it and the Mods page
   says why.
 - Mods stay on when the launcher is turned off.
@@ -174,8 +199,7 @@ The game shows its original 16:9 picture until you choose otherwise.
 
 - Aspect Ratio alone shows no more of the game: the scenes stay 16:9 with black
   bars until True Ultrawide or True Aspect Ratio is on.
-- Nothing is stretched, zoomed or cropped to fill the sides. The title screen is
-  one painted 16:9 picture, so it keeps its size with black sides. "Stretch"
+- Nothing is stretched, zoomed or cropped to fill the sides. "Stretch"
   (Presentation) is something else: it pulls the picture over the window and
   shows nothing more.
 - Render resolution is the size the game draws at, the window or display size is

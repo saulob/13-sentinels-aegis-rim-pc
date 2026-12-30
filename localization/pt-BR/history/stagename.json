@@ -1,0 +1,18 @@
+{
+ "format": 1,
+ "table": "fms/stagename.fms",
+ "entries": {
+  "stagename-7b39b74c95-0": [{"text":"Corredor do Nacional Sakura","state":"translated"},{"text":"Corredor da Escola Nacional Sakura","state":"translated"}],
+  "stagename-d69fc0777e-0": [{"text":"Sala de interrogatório policial","state":"translated"}],
+  "stagename-ff7fb3c3b8-0": [{"text":"Lab. Técnico nº 6 da Shikishima","state":"translated"},{"text":"Lab. nº 6 da Shikishima","state":"translated"}],
+  "stagename-ff7fb3c3b8-1": [{"text":"Lab. Técnico nº 6 da Shikishima","state":"translated"},{"text":"Lab. nº 6 da Shikishima","state":"translated"}],
+  "stagename-ebc544541a-0": [{"text":"Colégio Sakura, atletismo","state":"translated"}],
+  "stagename-eb4091d6dd-0": [{"text":"Colégio Sakura, ginásio","state":"translated"}],
+  "stagename-f69165aab4-0": [{"text":"Colégio Sakura, descanso","state":"translated"}],
+  "stagename-fb6b57e894-0": [{"text":"Colégio Sakura, ciências","state":"translated"}],
+  "stagename-75c2ab3e18-0": [{"text":"Colégio Sakura, refeitório","state":"translated"}],
+  "stagename-75c2ab3e18-1": [{"text":"Colégio Sakura, refeitório","state":"translated"}],
+  "stagename-f1bef35adf-0": [{"text":"Colégio Sakura, banheiro fem.","state":"translated"}],
+  "stagename-f1bef35adf-1": [{"text":"Colégio Sakura, banheiro fem.","state":"translated"}]
+ }
+}

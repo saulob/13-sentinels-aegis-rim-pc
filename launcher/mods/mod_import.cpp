@@ -13,6 +13,7 @@
 
 #include "boot_image.h"
 #include "install_lock.h"
+#include "localization/ui_text.h"
 #include "mods/mod_game.h"
 #include "mods/official_archives.h"
 #include "mods/text_table.h"
@@ -52,7 +53,7 @@ std::span<const uint8_t> BytesOf(const std::string& text) {
 
 std::string JoinLabels(const std::vector<std::string>& labels) {
     std::string text;
-    for (size_t i = 0; i < labels.size(); ++i) text += (i == 0 ? "" : i + 1 < labels.size() ? ", " : " and ") + labels[i];
+    for (size_t i = 0; i < labels.size(); ++i) text += (i == 0 ? "" : i + 1 < labels.size() ? ", " : Tr(" and ")) + labels[i];
     return text;
 }
 
@@ -707,7 +708,7 @@ private:
 
 } // namespace
 
-std::vector<Bytes> ReadGlyphPages(const fs::path& image_dir, const GameBuild& build, std::string_view language) {
+Bytes ReadBootImage(const fs::path& image_dir, uint64_t address, size_t size) {
     std::ifstream in(installfs::Extended(image_dir / "boot.bin"), std::ios::binary | std::ios::ate);
     const std::streamoff file_size = in ? std::streamoff(in.tellg()) : 0;
     uint8_t head[16];
@@ -718,15 +719,20 @@ std::vector<Bytes> ReadGlyphPages(const fs::path& image_dir, const GameBuild& bu
     }
     uint64_t image_size = 0;
     for (int i = 7; i >= 0; --i) image_size = image_size << 8 | head[8 + i];
-    if (image_size > uint64_t(file_size) - sizeof(head)) return {};
+    if (image_size > uint64_t(file_size) - sizeof(head) || address > image_size || image_size - address < size) return {};
+    Bytes bytes(size);
+    in.seekg(file_size - std::streamoff(image_size) + std::streamoff(address));
+    if (!in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(size))) return {};
+    return bytes;
+}
+
+std::vector<Bytes> ReadGlyphPages(const fs::path& image_dir, const GameBuild& build, std::string_view language) {
     std::vector<Bytes> pages;
     for (size_t font = 0; font < GlyphFonts().size(); ++font) {
         const std::optional<uint64_t> address = GlyphPageAddress(build, font, language);
         if (!address) continue;
-        if (*address + kGlyphPageSize > image_size) return {};
-        Bytes page(kGlyphPageSize);
-        in.seekg(file_size - std::streamoff(image_size) + std::streamoff(*address));
-        if (!in.read(reinterpret_cast<char*>(page.data()), std::streamsize(page.size())) || !IsOriginalGlyphPage(page, build, font, language)) return {};
+        Bytes page = ReadBootImage(image_dir, *address, kGlyphPageSize);
+        if (!IsOriginalGlyphPage(page, build, font, language)) return {};
         pages.push_back(std::move(page));
     }
     return pages;

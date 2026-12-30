@@ -69,6 +69,8 @@ ImportResult ImportMod(InstallSource source, const std::filesystem::path& path, 
 
 InstallMessage DescribeImport(const ImportResult& result);
 
+// Bytes of the installed game's boot image, empty when they cannot be read.
+std::vector<uint8_t> ReadBootImage(const std::filesystem::path& image_dir, uint64_t address, size_t size);
 // The first pages of the texture fonts the build has in a language, from its installed boot image; empty when they are
 // not the original.
 std::vector<std::vector<uint8_t>> ReadGlyphPages(const std::filesystem::path& image_dir, const GameBuild& build,

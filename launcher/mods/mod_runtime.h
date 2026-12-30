@@ -18,7 +18,7 @@ struct ModSession {
     std::vector<InstalledMod> installed;
     ModPlan plan;                           // points into `installed`
     const TextLanguage* language = nullptr; // the game language the mods are laid over
-    LanguageArchives game;                  // of that language; empty when no mod is enabled
+    LanguageArchives game;                  // of that language; empty when no mod is enabled, unless `always_open`
     size_t read_again = 0;                  // enabled mods whose files had not been verified as they are now
     bool cancelled = false;
 };
@@ -30,6 +30,7 @@ struct SessionOptions {
     std::span<const uint8_t> image;
     std::filesystem::path image_dir;
     ModProgress progress;           // of the files read for the first time or changed since
+    bool always_open = false;       // also with no mod in use, for the translation
 };
 
 // Checks the enabled mods: files, archives and each other. Files verified before are not read again.

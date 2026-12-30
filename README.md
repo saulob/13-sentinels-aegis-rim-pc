@@ -26,6 +26,36 @@
 > or as the folder extracted from one. This project is not affiliated with Vanillaware, Atlus or Sony Interactive
 > Entertainment.
 
+## Exclusive Brazilian Portuguese Translation
+
+This PC port includes an exclusive Brazilian Portuguese translation developed specifically for the project.
+
+The localization is integrated directly into the port and can be selected from the launcher through **Gameplay → Text
+Language → Português (Brasil)**.
+
+It covers the complete story, dialogue, menus, combat, tutorials, Mystery Files, Event Archive and the game's ending. The
+localization follows the scope of the official Western
+releases, preserving the original artwork and environmental details while translating gameplay and interface elements.
+
+| | |
+| --- | --- |
+| **Story and battles** | The routes of all 13 protagonists, choices, the Thought Cloud, tutorials, objectives and battle dialogue |
+| **Archives and ending** | Event Archive, Mystery Files, the final events and what follows them |
+| **Pictures with words** | The title menu, interface and battle graphics, character cards and all 25 pages of the built-in manual that have text to translate, with PlayStation or Xbox icons |
+| **Original artwork** | Signs, packages, posters and the labels of scenery and objects stay as they were drawn, as in the official Spanish version; the description of each object is in Portuguese |
+| **The port itself** | The launcher, the in-game Options menu, the Cheats page, Exit Game and the names of the trophies |
+| **Supported versions** | All nine: USA, Europe, Japan and Asia, on Windows and Linux |
+
+The original voice tracks remain available independently of the selected text language.
+
+No separate translation download or manual mod installation is required. Your game files are not changed: choose another
+Text Language to go back to the original.
+
+This is an original text and graphics localization made for this port. It is not an official Atlus, SEGA or Vanillaware
+translation, and it is not a dub. It has not been played through from start to finish in every version yet: please report
+what reads or looks wrong with the launcher's **Bug Report** page. How it works:
+[docs/LOCALIZATION-PTBR.md](docs/LOCALIZATION-PTBR.md).
+
 ## Supported versions
 
 | Build | Package | Role | eboot.bin SHA-256 |
@@ -148,12 +178,15 @@ is enough. A report makes support possible to look into; it does not promise it.
 
 ## Mods and translations
 
+**Brazilian Portuguese is not a mod.** It is [built into the port](#exclusive-brazilian-portuguese-translation): choose it in
+**Gameplay → Text Language**. This page is for translations and mods made by others.
+
 The **Mods** page installs translations and other mods that change the game's texts, pictures or fonts. The installed game
 is never changed: a mod is kept apart, in `user\mods`, and can be turned off at any time.
 
 **The Russian translation** ([#10](https://github.com/saulob/13-sentinels-aegis-rim-pc/issues/10)) works with the European
 game, CUSA19620. It comes as a PS4 update package, which is not an official update, so **Install update...** refuses it. The
-port does not include it.
+port does not include it: you need its package.
 
 1. Install the European base game, 1.00, on the Play page. The official 1.01 update is optional.
 2. **Mods → Install mod... → From PKG file...** and select the translation's `.pkg`, or **From extracted folder...** and
@@ -174,7 +207,7 @@ what looks wrong.
   is not among them. The Russian translation is for Europe 1.00 and 1.01 only.
 - **Controller icons:** PlayStation and Xbox icons work with the translation, in any order. The Xbox icons are painted on its
   manual pages too.
-- **Conflicts:** only one translation can be on at a time, and two mods that change the same file cannot be on together. The
+- **Conflicts:** only one translation can be on at a time, the built-in Brazilian Portuguese one included, and two mods that change the same file cannot be on together. The
   page says which mod is in the way; nothing is dropped silently.
 - **A mod that stops fitting**, because the game or the mod's files changed, is left out and the game starts without it. The
   Mods page says why.
@@ -308,7 +341,9 @@ again from the same path, or put back if it cannot start. Game files, the `user`
 
 **Languages.** Text Language (menus and subtitles) is a launcher choice among the languages the installed region
 has: English, French, German, Italian and Spanish (USA, Europe), Japanese (Japan), Traditional and Simplified Chinese
-(Asia), and the translations installed as mods. It is kept as chosen: a language a region lacks shows that region's
+(Asia), **Português (Brasil)** in every region (the port's
+[exclusive translation](#exclusive-brazilian-portuguese-translation)), and the translations installed as mods. With
+Portuguese chosen, the launcher and the port's in-game menus are in Portuguese too. It is kept as chosen: a language a region lacks shows that region's
 default and the choice stays. Voice Language
 is shown for information only: every build has the Japanese voices; USA and Europe 1.01 and 1.02 and Japan 1.04 ship the
 English ones too, and the game's own Audio Language option picks between them. Saves are kept per region (title ID);
@@ -358,6 +393,11 @@ Windows 10 1903+ with [MSYS2](https://www.msys2.org/) CLANG64:
 .\tools\test.ps1 -Group PR09          # metadata entries of a package, and trophies
 .\tools\test.ps1 -Group CheatsWindowUltrawide  # Cheats key, the game's window, wider picture
 .\tools\test.ps1 -Group LauncherNoVulkan       # the launcher without usable Vulkan
+.\tools\test.ps1 -Group PtBrFinal              # the whole Brazilian Portuguese translation
+.\tools\test.ps1 -Group PtBrRun087Fixes        # its short form after run_087
+.\tools\test.ps1 -Group PtBrRun088Fixes        # only what failed in run_088
+.\tools\test.ps1 -Group PtBrFinalReview        # the built programs and what run_090 left open
+.\tools\test.ps1 -Group PtBrRun091Fixes        # only what failed in run_091
 ```
 
 The output is `build\cmake\clang64\bin\13_sentinels_aegis_rim.exe` (launcher and game in one program) and the update
@@ -381,7 +421,8 @@ also after a crash. That log is kept even with Detailed logging off.
 | `launcher/` | Installer, game checks, boot image builder, TRG Launcher pages, bug reports |
 | `server/` | The bug report service: a Cloudflare Worker and its private dashboard (deployed by hand) |
 | `scripts/` | Read-only developer tools: package and module inspection, boot image preparation, import coverage |
-| `tools/localization/`, `localization/` | Tools to translate the game's texts, and what each language needs for it |
+| `localization/` | The built-in Brazilian Portuguese translation: texts, glossary, redrawn pictures |
+| `tools/localization/` | Tools to translate the game's texts and to check the translation |
 | `docs/` | Technical notes, starting with [FIRST_BOOT.md](docs/FIRST_BOOT.md) |
 
 ## Sponsoring

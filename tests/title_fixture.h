@@ -17,6 +17,7 @@ using namespace scene;
 inline constexpr size_t kSpriteBytes = 20, kQuadBytes = 48, kColourBytes = 24, kElementBytes = 28;
 enum Element : size_t { kVeil, kPainting, kLeftRubble, kRightRubble, kClouds, kLettering, kParticles, kSlope, kPole, kGlow, kElements };
 inline constexpr uint8_t kTextured = 1, kPlain = 4, kBlended = 0, kAdditive = 1, kSolid = 3;
+inline constexpr size_t kTablesAt = 0xb0;
 inline constexpr size_t kTransformBytes = 36, kKeyBytes = 32, kLayerBytes = 24;
 
 struct Sprite {
@@ -110,7 +111,7 @@ public:
                                   16, elements.size() * kElementBytes, (keys + 1) * kTransformBytes, (keys + 1) * kKeyBytes, 48,
                                   (paths.size() + 1) * kLayerBytes};
         std::array<size_t, 11> offsets{};
-        size_t size = 0x100;
+        size_t size = (kTablesAt + sizeof(offsets) + 15) & ~size_t(15); // past the last table's address, at 0x100
         for (size_t k = 0; k < 11; ++k) {
             offsets[k] = size;
             size += (sizes[k] + 15) & ~size_t(15);

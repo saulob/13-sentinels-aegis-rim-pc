@@ -24,6 +24,20 @@ function Get-LaneEvents([string[]]$Lines, [string[]]$Names, [int]$Code = 0) {
     return $events.ToArray()
 }
 
+# The sources Windows lists for the mirror of a made-up checkout with the rules of tools/_linux_env.sh, as $Rules changes them.
+function Get-MadeUpSources([scriptblock]$Rules = { param($text) $text }) {
+    $tree = Join-Path $root ('build\test-linux-lane\list ' + [char]0xE9 + [char]0x65E5 + ' ' + [guid]::NewGuid().ToString('n'))
+    try {
+        foreach ($name in 'CMakeLists.txt', 'src\a b.c', ('src\' + [char]0x65E5 + '.c'), 'src\cache\kept.c', '.git\x', 'game\x', 'user\x', 'cache\x', 'logs\x', 'build\x', 'dist\x', 'out\x', '.venv\x', 'tools\__pycache__\x', '.ub-lastuse') {
+            [void][IO.Directory]::CreateDirectory((Split-Path (Join-Path $tree $name) -Parent))
+            [IO.File]::WriteAllText((Join-Path $tree $name), 'made up')
+        }
+        [void][IO.Directory]::CreateDirectory((Join-Path $tree 'tools'))
+        [IO.File]::WriteAllText((Join-Path $tree 'tools\_linux_env.sh'), (& $Rules ([IO.File]::ReadAllText((Join-Path $root 'tools\_linux_env.sh')))))
+        return @(Get-MirroredFiles $tree)
+    } finally { if (Test-Path -LiteralPath $tree) { Remove-Tree $tree } }
+}
+
 function Invoke-LinuxLaneTests {
     $failed = New-Object Collections.Generic.List[string]
     $count = @{ Checks = 0 }
@@ -46,10 +60,16 @@ function Invoke-LinuxLaneTests {
     $order = @(Get-LongestFirst @('x', 'y', 'z' | ForEach-Object { [pscustomobject]@{ Target = $_ } }) @('z', 'gone') | ForEach-Object { $_.Target }) -join ''
     & $check ($order -eq 'zxy') "the longest first and none lost: $order"
 
+    $wanted = 'CMakeLists.txt', 'src/a b.c', ('src/' + [char]0x65E5 + '.c'), 'src/cache/kept.c', 'tools/_linux_env.sh'
+    $sources = @(Get-MadeUpSources)
+    & $check (-not @(Compare-Object $wanted @($sources -replace '^\d+ \d+ ', '')).Count -and @($sources -match '^7 \d{15,} ').Count -eq 4) "the sources Windows lists: $($sources -join '; ')"
+    $sources = @(Get-MadeUpSources { param($text) $text.Replace("--exclude '/game'", '') })
+    & $check (@($sources -match ' game/x$').Count -eq 1) 'counterproof: a folder without its rule is listed'
+
     $notes = @()
     $wsl = Get-WslProgram
     $problem = Get-LinuxProblem $wsl
-    if ($problem) { $notes += "not covered: several programs at once and the save's path in UbuntuBuild: $problem" }
+    if ($problem) { $notes += "not covered: several programs at once, the save's path and the mirror of the changed sources in UbuntuBuild: $problem" }
     else {
         $work = Join-Path $root ("build\test-linux-lane\it's a sav" + [char]0xE9 + ' ' + [char]0x30BB + ' (1) & ' + [guid]::NewGuid().ToString('n'))
         $before = $env:TSR_TEST_SAVEDATA
@@ -68,6 +88,11 @@ function Invoke-LinuxLaneTests {
             $inside = Get-CheckCount $lines
             & $check ($ended -and $process.ExitCode -eq 0 -and $inside -gt 0) "in UbuntuBuild: $(if (-not $ended) { 'timed out' } else { Get-FailureReason $lines "exit code $($process.ExitCode)" })"
             $count.Checks += $inside
+            # The mirror with the real rsync, which this computer's own bash may not have.
+            $mirror = Invoke-Program $wsl "-d UbuntuBuild --exec /bin/bash `"$(ConvertTo-LinuxPath $wsl $root)/tests/ubuntubuild_tests.sh`" mirror rsync" 120
+            $inside = Get-CheckCount $mirror.Lines
+            & $check ($mirror.Code -eq 0 -and @($mirror.Lines -match '^PASS (mirror|rsync): ').Count -eq 2 -and $inside -ge 25) "the mirror: $(Get-FailureReason $mirror.Lines "exit code $($mirror.Code)")"
+            $count.Checks += $inside
         } finally {
             $env:TSR_TEST_SAVEDATA = $before
             if (Test-Path -LiteralPath $work) { Remove-Tree $work }
@@ -75,5 +100,5 @@ function Invoke-LinuxLaneTests {
     }
     $notes = @("note: linux lane: $($count.Checks) checks, $($failed.Count) failed") + $notes
     if ($failed.Count) { return Result 'FAIL' ($failed -join '; ') $notes $count.Checks }
-    return Result 'PASS' '' $notes $count.Checks
+    return Get-PassResult $notes $count.Checks
 }

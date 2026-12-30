@@ -52,6 +52,14 @@ inline std::vector<std::string> Archives(const GameBuild& build, std::string_vie
     return names;
 }
 
+class ArchiveStream final : public std::istream {
+public:
+    ArchiveStream(const GameSource& source, std::string path, uint64_t size) : std::istream(nullptr), buffer_(source, std::move(path), size) { rdbuf(&buffer_); }
+
+private:
+    SourceStreamBuffer buffer_;
+};
+
 class Package {
 public:
     explicit Package(const fs::path& path) {
@@ -65,6 +73,8 @@ public:
     bool Is(const GameBuild& build, const PackageLayer& layer) const {
         return title_ == build.title_id && app_ == layer.app_ver && version_ == layer.sfo_version && update_ == layer.update;
     }
+    bool Readable() const { return !title_.empty(); }
+    std::string Version() const { return version_; }
     std::string Name() const { return title_ + " APP_VER " + app_ + (update_ ? " (update)" : " (base)"); }
     bool Update() const { return update_; }
     bool Official(const std::string& name) {
@@ -91,6 +101,18 @@ public:
             }
         }
         return entry->second.get();
+    }
+    // Bytes of an archive as they are stored; `Archive` has found it before.
+    bool ReadStored(const std::string& name, uint64_t offset, uint64_t size, std::vector<uint8_t>& bytes) {
+        return source_->ReadRange(paths_[Upper(name)], offset, size, bytes);
+    }
+    // The archive as a stream over the package, for as long as the package lives; `Archive` has found it before.
+    std::unique_ptr<std::istream> Stream(const std::string& name) {
+        const std::string& path = paths_[Upper(name)];
+        for (const SourceEntry& file : source_->Files()) {
+            if (file.path == path) return std::make_unique<ArchiveStream>(*source_, path, file.size);
+        }
+        return nullptr;
     }
     std::vector<uint8_t> Read(const std::string& name, const CpkEntry& entry) {
         std::vector<uint8_t> stored;

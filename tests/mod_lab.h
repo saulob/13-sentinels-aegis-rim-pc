@@ -406,6 +406,10 @@ public:
                 std::copy_n(piece.data->begin() + std::ptrdiff_t(from - piece.offset), to - from, out.begin() + std::ptrdiff_t(from - offset));
                 continue;
             }
+            if (piece.generated) {
+                if (!piece.generated->Read(from - piece.offset, out.data() + (from - offset), to - from)) throw std::runtime_error("a file cannot be made");
+                continue;
+            }
             std::ifstream in(Long(piece.file), std::ios::binary);
             in.seekg(std::streamoff(from - piece.offset));
             if (!in.read(out.data() + (from - offset), std::streamsize(to - from))) {

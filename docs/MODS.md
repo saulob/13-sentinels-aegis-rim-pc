@@ -7,6 +7,10 @@ it, is enough to have the original game back.
 For players the short version is in the [README](../README.md#mods-and-translations). This page is for whoever makes a
 mod or works on the port. How a translation is made is in [LOCALIZATION.md](LOCALIZATION.md).
 
+The port's [Exclusive Brazilian Portuguese Translation](../README.md#exclusive-brazilian-portuguese-translation) is not a
+mod and is not in `user/mods`: it is in the program ([LOCALIZATION-PTBR.md](LOCALIZATION-PTBR.md)). What follows is about
+translations and mods made by others.
+
 ## What can be installed
 
 **Mods → Install mod...** takes, from a PKG file or an extracted folder:
@@ -119,6 +123,10 @@ The launcher refuses to enable a mod that conflicts with one that is on, or that
 why. What is left out at start is named in the log and on the Mods page. Choosing a translation in **Gameplay → Text
 Language** turns the other translation off, because that is what choosing means there.
 
+The built-in Brazilian Portuguese translation follows the same rule: with a translation mod on, it is off. Any other mod
+goes with it; a file both change is the mod's. A mod's font without the letters of Portuguese gets them, and only one
+that cannot take them is left out ([With mods](LOCALIZATION-PTBR.md#with-mods)).
+
 ## While the game runs
 
 [mod_runtime.cpp](../launcher/mods/mod_runtime.cpp) runs once, before the game's code:
@@ -149,7 +157,8 @@ keeps the mod's art and the Mods page says which one.
 
 **Exit Game** is a third row the port draws into the title menu's picture, `gui/title.ftx`, in the language of the game
 that is running. With the Russian translation, which does not change that picture, it is in English like the rest of the
-title. A mod that redraws the picture gets the original menu of two rows.
+title; with the built-in Brazilian Portuguese it is SAIR DO JOGO. A mod that redraws the picture gets the original menu of
+two rows.
 
 **Saves and trophies** are not touched by installing, enabling or removing a mod.
 

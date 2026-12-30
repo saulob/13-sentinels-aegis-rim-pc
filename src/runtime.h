@@ -80,6 +80,8 @@ uintptr_t runtime_kernel_resolve(const char *name);
 uintptr_t runtime_file_resolve(const char *name);
 uintptr_t runtime_services_resolve(const char *name);
 void runtime_file_report(void);
+/* Called at the end of runtime_file_report; set before the guest starts. */
+void runtime_file_set_report_hook(void (*report)(void));
 void runtime_file_configure(const char *app0, const char *user);
 int runtime_file_mount(const char *guest, const char *host);
 int runtime_file_mount_read_only(const char *guest, const char *host);

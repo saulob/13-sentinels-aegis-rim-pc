@@ -1,0 +1,21 @@
+{
+ "format": 1,
+ "table": "fms/metaskillhelp.fms",
+ "entries": {
+  "metaskillhelp-3168d5ae59-0": [{"text":"Dispara um potente míssil antissolo de longo alcance que ignora blindagem.","state":"translated"}],
+  "metaskillhelp-3168d5ae59-1": [{"text":"Dispara um potente míssil antissolo de longo alcance que ignora blindagem.","state":"translated"}],
+  "metaskillhelp-3168d5ae59-2": [{"text":"Dispara um potente míssil antissolo de longo alcance que ignora blindagem.","state":"translated"}],
+  "metaskillhelp-19338b83d6-0": [{"text":"[Meta-Habilidade] O terminal solta um pulso PEM que paralisa e derruba kaiju aéreos.","state":"translated"}],
+  "metaskillhelp-d60ebe50c2-0": [{"text":"O ataque aumenta quando o total de combos passa de 100.","state":"translated"}],
+  "metaskillhelp-1d9e68b5f7-0": [{"text":"Após certo dano, ataque, WT e movimento aceleram por um tempo.","state":"translated"}],
+  "metaskillhelp-8ec683379f-0": [{"text":"Um campo eletromagnético no Sentinela paralisa e derruba kaiju aéreos.","state":"translated"}],
+  "metaskillhelp-f3e203d805-0": [{"text":"Armamento ainda não usado fica mais forte.","state":"translated"}],
+  "metaskillhelp-8ec683379f-1": [{"text":"Um campo eletromagnético no Sentinela paralisa e derruba kaiju aéreos.","state":"translated"}],
+  "metaskillhelp-8ec683379f-2": [{"text":"Um campo eletromagnético no Sentinela paralisa e derruba kaiju aéreos.","state":"translated"}],
+  "metaskillhelp-d60ebe50c2-1": [{"text":"O ataque aumenta quando o total de combos passa de 100.","state":"translated"}],
+  "metaskillhelp-69a902bac9-0": [{"text":"O ataque aumenta quando o total de combos passa de 100.\n","state":"translated"}],
+  "metaskillhelp-0fbf65d887-0": [{"text":"O condensador modificado permite instalar 2 torretas automáticas. [+150 EP]","state":"reviewed","why_changed":"releitura global dos cinco lotes: nomes de telas e armas iguais em todo o jogo, portal, comprimidos, apóstrofo de Yuki e Ogata, ajuda na terceira pessoa"}],
+  "metaskillhelp-998da5d5b4-0": [{"text":"Ao defender, sobe todos os atributos da equipe de ataque.","state":"reviewed","why_changed":"releitura global dos cinco lotes: nomes de telas e armas iguais em todo o jogo, portal, comprimidos, apóstrofo de Yuki e Ogata, ajuda na terceira pessoa"}],
+  "metaskillhelp-d1e997862f-0": [{"text":"Ao derrotar muitos kaiju de uma vez, sobem ataque, WT, movimento e dano sofrido.","state":"reviewed","why_changed":"releitura global dos cinco lotes: nomes de telas e armas iguais em todo o jogo, portal, comprimidos, apóstrofo de Yuki e Ogata, ajuda na terceira pessoa"}]
+ }
+}

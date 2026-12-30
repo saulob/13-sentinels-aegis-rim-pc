@@ -121,6 +121,7 @@ function Test-Format {
     Check ($null -eq (Get-ProgressEta $units 50) -and (Get-ProgressLines $units 50 60 '' 'x' 0 0 80)[3] -ceq 'Elapsed 00:50 | ETA unavailable') 'without enough history the ETA is unavailable'
     $units[2].State = 'FAIL'; $units[3].State = 'SKIPPED'
     Check ((Get-ProgressPercent $units $false) -eq 99 -and (Get-ProgressPercent $units $true) -eq 100) 'never 100% before the run is closed'
+    foreach ($state in 'PARTIAL', 'BLOCKED') { $units[3].State = $state; Check ((Get-ProgressLines $units 50 60 '' 'x' 0 0 80)[2] -ceq 'Completed 2/2 | PASS 1 | FAIL 0 | INCOMPLETE 1') "$state is told apart from PASS while the run lasts" }
     $units[3].State = 'NOT RUN'
     Check ((Get-ProgressPercent $units $true) -eq 75) 'and never for a run that left tests out'
     Check ((Format-RunTime 102) -ceq '01:42' -and (Format-RunTime 3725) -ceq '1:02:05' -and (Format-RunTime -5) -ceq '00:00') 'times'
@@ -134,7 +135,7 @@ function Test-History {
     $history = New-TestHistory $path
     Check ((Get-DurationEstimate $history $key) -eq 20) 'the estimate is the median'
     Check ($null -eq (Get-DurationEstimate $history (Get-TimingKey 'Windows' 'tsr-a'))) 'each platform has its own times'
-    foreach ($state in 'FAIL', 'TIMEOUT', 'SKIPPED', 'CRASH') { Add-TimingSample $history $key $state 999 }
+    foreach ($state in 'FAIL', 'TIMEOUT', 'SKIPPED', 'BLOCKED', 'CRASH') { Add-TimingSample $history $key $state 999 }
     Check (-not (Save-TestHistory $history)) 'only successful runs count'
     foreach ($index in 1..12) { Add-TimingSample $history $key 'PASS' $index }
     $null = Save-TestHistory $history
@@ -304,7 +305,7 @@ $ps.Stop()
     Check ($flood.Contains('PASS line 3000') -and $flood.Contains('error stream 3000') -and $end.flood.Out.Length -lt 3000 -and -not $end.flood.Out.Contains('PASS line')) 'large output is logged whole and stays off the terminal'
     Check ($end.flood.Code -eq 0 -and $end.flood.Out -match 'PARTIAL 1/2 \| 0 failures \| 1 skipped' -and $end.flood.Out -match 'SKIPPED  Windows \| two: not here') 'a skipped suite is PARTIAL and says why'
     Check ((Test-Path -LiteralPath (Get-RunFile $cases.flood.Tree 'suites\windows_one.log'))) 'each suite has its own log too'
-    Check ($end.nothing.Out -match 'PARTIAL 1/2 \| 0 failures \| 1 skipped' -and $end.nothing.Out -match 'SKIPPED  Windows \| one: the package is not here') "a program that checked nothing did not pass: $($end.nothing.Out)"
+    Check ($end.nothing.Out -match 'PARTIAL 0/2 \| 0 failures \| 1 partial \| 1 skipped' -and $end.nothing.Out -match 'PARTIAL  Windows \| two: 1 not checked: a part of it' -and $end.nothing.Out -match 'SKIPPED  Windows \| one: the package is not here') "a program that checked nothing did not pass: $($end.nothing.Out)"
     Check ($end.verbose.Out.Contains('a detailed line') -and -not $end.verbose.Out.Contains([string][char]27) -and (Read-RunFile $cases.verbose.Tree 'validation.log').Contains('a detailed line')) '-Verbose shows every line and draws no bar'
     Check ($end.blocked.Code -eq 1 -and $end.blocked.Out -match '^error: validation\.log could not be created: ' -and $end.blocked.Out -notmatch 'Log: ') "without a log file the error is said and no path is shown: $($end.blocked.Code) $($end.blocked.Out) $($end.blocked.Err)"
     Check ($end.interrupted.Out -match 'INTERRUPTED 1/2' -and $end.interrupted.Out -notmatch '100%' -and (Read-RunFile $cases.interrupted.Tree 'summary.txt').Contains('Result: INTERRUPTED')) "an interruption keeps the partial results: $($end.interrupted.Out)"
@@ -324,7 +325,7 @@ if "%~4"=="/usr/bin/env" type "%FAKE_OUTPUT%"& exit /b %FAKE_LINUX_EXIT%
 exit /b 0
 '@ -replace "`r?`n", "`r`n") + "`r`n")
     $passed = "`n==> Mirroring the sources`n`n==> Toolchain clang version 20, RelWithDebInfo`n[1/2] a`n[2/2] b`n==> Test tsr-save-thumbnail-tests`nsave thumbnails: 566 checks, 0 failed`nTEST-RESULT tsr-save-thumbnail-tests PASS 2 `n" +
-        "==> Test tsr-save-image-tests`nskipped: a note`nsave pictures: 167 checks, 0 failed`nTEST-RESULT tsr-save-image-tests PASS 1 `n"
+        "==> Test tsr-save-image-tests`noptional: a note`nsave pictures: 167 checks, 0 failed`nTEST-RESULT tsr-save-image-tests PASS 1 `n"
     $node = Join-Path $work 'node'
     New-Item -ItemType Directory -Path $node | Out-Null
     [IO.File]::WriteAllText((Join-Path $node 'node.cmd'), "@echo off`r`nif not `"%FAKE_NODE%`"==`"`" echo not ok 4 - %FAKE_NODE%`r`necho # tests 131`r`nif not `"%FAKE_NODE%`"==`"`" exit /b 1`r`nexit /b 0`r`n")
@@ -343,6 +344,7 @@ exit /b 0
         partial = @{ Options = '-Group UbuntuBuild'; FAKE_PARTS = $every.Replace('rsync', 'rsync=SKIPPED') }
         failed = @{ Options = '-Group UbuntuBuild'; FAKE_PARTS = $every.Replace('cache', 'cache=FAIL') }
         verbose = @{ Options = '-Issue 7 -Platform Linux -Verbose' }
+        part = @{ Options = '-Issue 7 -Platform Linux'; Output = $passed.Replace('optional: a note', "skipped: a check it owed`nfiltered: 3 scenarios left out`nnot applicable: the other platform's") }
         list = @{ Options = '-Issue 7 -List' }
         reports = @{ Options = '-Group BugReportAdmin'; Output = $reports; Node = "$node;$env:PATH" }
         reportsFail = @{ Options = '-Group BugReportAdmin -Platform Windows'; FAKE_NODE = 'a migration that lost a report'; Node = "$node;$env:PATH" }
@@ -350,7 +352,7 @@ exit /b 0
         reportsList = @{ Options = '-Group BugReportAdmin -List' }
         noNode = @{ Options = '-Group BugReportAdmin -Platform Windows'; Node = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0" }
         reportsMixed = @{ Options = '-Group BugReportAdmin,SaveData -Platform Linux' }
-        paths = @{ Options = '-Issue 7 -Platform Linux'; Output = $passed.Replace('167 checks', '0 checks'); Paths = "# this computer`r`nTSR_TEST_MOD_PACKAGE = C:\some where\a b.pkg`r`n" }
+        paths = @{ Options = '-Issue 7 -Platform Linux'; Output = $passed.Replace('167 checks', '0 checks').Replace('optional: a note', 'skipped: a note'); Paths = "# this computer`r`nTSR_TEST_MOD_PACKAGE = C:\some where\a b.pkg`r`n" }
     }
     if (-not $newer) { $cases.Remove('newer'); [Console]::WriteLine('note: PowerShell 7 is not installed; only Windows PowerShell was tested') }
     $running = @{}
@@ -384,7 +386,7 @@ exit /b 0
             $out -match '(?m)^PASS 4/4 \| 0 failures \| \d\d:\d\d\r$') "$($name): the short result (exit $($end[$name].Code)): $out $($end[$name].Err)"
         Check (@($out -split "`n").Count -le 12 -and -not $out.Contains([string][char]27) -and $out -notmatch 'clang|ninja|Mirroring|checks') "$($name): redirected output is short plain text"
         foreach ($text in 'Project:  13 Sentinels: Aegis Rim PC Port 9.8.7', 'Run:      run_001', 'Command:  test.ps1 -Issue 7', 'Scope:    Issue #7', 'Platforms: Windows, Linux', 'Windows toolchain: clang version 99', 'Windows configuration: RelWithDebInfo',
-            'Linux toolchain: clang version 20', 'UbuntuBuild: Linux x86_64 20.04', '> & ninja', '[4/4] Linking', '===== Linux | tsr-save-image-tests', 'skipped: a note', '167 checks', 'Checks: 733', 'Exit code: 0', 'Result: PASS') {
+            'Linux toolchain: clang version 20', 'UbuntuBuild: Linux x86_64 20.04', '> & ninja', '[4/4] Linking', '===== Linux | tsr-save-image-tests', 'optional: a note', 'Not checked: 0', 'Optional and absent: 1', '167 checks', 'Checks: 733', 'Exit code: 0', 'Result: PASS') {
             Check ($log.Contains($text)) "$($name): validation.log has '$text'"
         }
         $everything = -join @(Get-ChildItem -LiteralPath (Join-Path $cases[$name].Tree 'build\logs') -Recurse -File | ForEach-Object { [IO.File]::ReadAllText($_.FullName) })
@@ -395,11 +397,14 @@ exit /b 0
         Check ([IO.File]::ReadAllText((Join-Path $cases[$name].Tree 'build\test-history\timings.json')) -match 'linux\|tsr-save-image-tests') "$($name): the times are kept"
     }
     Check ($end.crashed.Code -eq 1 -and $end.crashed.Out -match 'CRASH  Linux \| tsr-save-thumbnail-tests: exit code 139' -and $end.crashed.Out -match 'TIMEOUT  Linux \| tsr-save-image-tests: timed out after 9 s') "a Linux crash and timeout: $($end.crashed.Out)"
-    Check ($end.noDistro.Code -eq 3 -and $end.noDistro.Out -match '(?m)^Linux      SKIPPED 0/2' -and $end.noDistro.Out -match 'PARTIAL 2/4 \| 0 failures \| 2 skipped' -and $end.noDistro.Out -match 'UbuntuBuild is not a usable') "without UbuntuBuild the run is PARTIAL: $($end.noDistro.Out)"
-    foreach ($pair in @('noDistro', 'PARTIAL'), @('noLinux', 'SKIPPED'), @('broken', 'FAIL'), @('config', 'FAIL'), @('partial', 'PARTIAL')) {
+    Check ($end.noDistro.Code -eq 3 -and $end.noDistro.Out -match '(?m)^Linux      BLOCKED 0/2' -and $end.noDistro.Out -match 'PARTIAL 2/4 \| 0 failures \| 2 blocked' -and $end.noDistro.Out -match 'UbuntuBuild is not a usable') "without UbuntuBuild the run is PARTIAL: $($end.noDistro.Out)"
+    foreach ($pair in @('noDistro', 'PARTIAL'), @('noLinux', 'BLOCKED'), @('part', 'PARTIAL'), @('broken', 'FAIL'), @('config', 'FAIL'), @('partial', 'PARTIAL')) {
         foreach ($file in 'summary.txt', 'validation.log') { Check ((Read-RunFile $cases[$pair[0]].Tree $file).Contains("Result: $($pair[1])")) "$($pair[0]): $file says $($pair[1])" }
     }
-    Check ($end.noLinux.Code -eq 3 -and $end.noLinux.Out -match 'SKIPPED 0/2') 'and SKIPPED when only Linux was asked for'
+    Check ($end.noLinux.Code -eq 3 -and $end.noLinux.Out -match 'BLOCKED 0/2') 'and BLOCKED when only Linux was asked for'
+    $summary = Read-RunFile $cases.part.Tree 'summary.txt'
+    Check ($end.part.Code -eq 3 -and $end.part.Out -match '(?m)^Linux      PARTIAL 1/2' -and $end.part.Out -match 'PARTIAL 1/2 \| 0 failures \| 1 partial' -and $end.part.Out -match 'PARTIAL  Linux \| tsr-save-image-tests: 1 not checked: a check it owed') "a check left out inside a program that passed is told: $($end.part.Out)"
+    Check ($summary -match 'Not checked: 1\n  Linux \| tsr-save-image-tests: a check it owed\n' -and $summary -match 'Left out on purpose: 1\n  Linux \| tsr-save-image-tests: 3 scenarios' -and $summary -match '1 passed, 0 failed, 0 skipped, 1 partial, 0 blocked, 2 planned') "what was owed and what was filtered are apart: $summary"
     Check ($end.broken.Code -eq 1 -and $end.broken.Out -match 'FAIL  Windows \| tsr-save-image-tests: it did not build' -and $end.broken.Out -match "src\\a\.cpp:12:5: error: unknown type name 'x'" -and $end.broken.Out -match 'FAIL 1/2') "a compile error is named: $($end.broken.Out)"
     Check ((Read-RunFile $cases.broken.Tree 'validation.log').Contains('   12 | x y;')) 'and the log keeps its context'
     Check ($end.config.Code -eq 1 -and $end.config.Out -match 'ERROR  error: the toolchain is not here' -and $end.config.Out -notmatch '100%|PASS [1-9]') "a configuration error: $($end.config.Out)"
@@ -416,11 +421,11 @@ exit /b 0
     foreach ($script in @('worker-script', '21 checks'), @('bug-report-admin-service', '131 checks')) {
         Check ([regex]::Matches($log, "RESULT \w+ \| $($script[0]): ").Count -eq 1 -and $log -match "RESULT Windows \| $($script[0]): PASS .*$($script[1])" -and $end.reports.Out -notmatch 'SKIPPED') "$($script[0]) is shared: it ran once and nothing says it was skipped"
     }
-    Check ($end.reportsLinux.Code -eq 0 -and $end.reportsLinux.Out -match '(?m)^Linux      PASS    3/3\r$' -and $end.reportsLinux.Out -match '(?m)^Shared     PASS    2/2\r$' -and $end.reportsLinux.Out -notmatch '(?m)^Windows  ') "the shared tests also belong to the Linux half: $($end.reportsLinux.Out)"
+    Check ($end.reportsLinux.Code -eq 3 -and $end.reportsLinux.Out -match '(?m)^Linux      PASS    3/3\r$' -and $end.reportsLinux.Out -match '(?m)^Shared     PARTIAL 1/2\r$' -and $end.reportsLinux.Out -notmatch '(?m)^Windows  ') "the shared tests also belong to the Linux half: $($end.reportsLinux.Out)"
     Check ((Read-RunFile $cases.reportsLinux.Tree 'summary.txt').Contains('SKIPPED: a tool that is not here')) 'what a script left out is in the summary'
     Check ($end.reportsList.Code -eq 0 -and $end.reportsList.Out -match '1 group\(s\), 8 test\(s\)' -and [regex]::Matches($end.reportsList.Out, '\[worker-script\]').Count -eq 1) "-List names a shared test once: $($end.reportsList.Out)"
     Check ($end.reportsFail.Code -eq 1 -and $end.reportsFail.Out -match 'FAIL  Windows \| bug-report-admin-service: .*a migration that lost a report' -and $end.reportsFail.Out -match 'FAIL 4/5') "a failed service test is named and the others still run: $($end.reportsFail.Out)"
-    Check ($end.noNode.Code -eq 3 -and $end.noNode.Out -match 'SKIPPED  Windows \| bug-report-admin-service: Node\.js 22 or newer not found' -and $end.noNode.Out -match 'PARTIAL 4/5') "without Node.js the run is PARTIAL: $($end.noNode.Out)"
+    Check ($end.noNode.Code -eq 3 -and $end.noNode.Out -match 'BLOCKED  Windows \| bug-report-admin-service: Node\.js 22 or newer not found' -and $end.noNode.Out -match 'PARTIAL 4/5') "without Node.js the run is PARTIAL: $($end.noNode.Out)"
     Check ($end.reportsMixed.Code -eq 1 -and $end.reportsMixed.Out -match '-Platform needs') 'with other groups -Platform is refused'
 
     $log = Read-RunFile $cases.paths.Tree 'validation.log'

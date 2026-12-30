@@ -1,4 +1,5 @@
 """The player's own copy of the game, read only: an extracted or installed game folder, with its updates' folders laid over it."""
+import functools
 import hashlib
 import re
 import struct
@@ -7,10 +8,11 @@ from pathlib import Path
 
 import catalog
 import fmsb
+import storage
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'scripts'), str(ROOT / 'scripts' / 'prompts')]
-from cpk import Cpk, UtfTable  # noqa: E402
+from cpk import Cpk, UtfTable, crilayla_decompress  # noqa: E402
 from game_profiles import PROFILES  # noqa: E402
 
 # Archive suffix of each text language, as kLanguages, kJapaneseLanguages and kAsianLanguages of launcher/game_profile.cpp.
@@ -51,6 +53,22 @@ def archives_of(key, language):
     return [name for name in names if suffix(name) in (suffix(names[0]), LANGUAGES[language])]
 
 
+def stored(where):
+    """The bytes of (file, offset, size) as they are on the disk."""
+    path, offset, size = where
+    with open(path, 'rb') as file:
+        file.seek(offset)
+        data = file.read(size)
+    if len(data) != size:
+        raise GameError('%s is cut' % Path(path).name)
+    storage.counts['bytes read from the game'] += size
+    return data
+
+
+def unpacked(data, extract_size):
+    return crilayla_decompress(data) if len(data) < extract_size or data[:8] == b'CRILAYLA' else data
+
+
 class Archive(Cpk):
     """A CPK as the game shipped it: where the Xbox icons are installed, their undo record holds the original table."""
 
@@ -66,6 +84,77 @@ class Archive(Cpk):
                                  extract_size=row['ExtractSize'], offset=self.toc_base + row['FileOffset']) for row in table.rows]
         self.by_path = {entry['path'].lower(): entry for entry in self.entries}
 
+    def read(self, entry):
+        return unpacked(stored(self.where(entry)), entry['extract_size'])
+
+    def where(self, entry):
+        return str(self.path), entry['offset'], entry['size']
+
+
+class Pack:
+    """The parts of an update's archive that a tool reads, as tests/text_packs.cpp takes them out of a package. The place of the
+    archive has a reference to its pack, which every version with the same archive shares."""
+    FORMAT, MAGIC, FOLDER = 3, b'TSRPACK3', 'archives'
+
+    def __init__(self, place):
+        place = Path(place)
+        name = self.named(place)
+        if not name:
+            raise GameError('%s was taken out of its package by another version of the tests: run tsr-ptbr-real-tests 1 again' % place.name)
+        self.file, held = self._folder(place) / (name + '.bin'), catalog.read_json(self._folder(place) / (name + '.json'))
+        data = self.file.read_bytes()
+        if held.get('format') != self.FORMAT or held.get('archive') != place.name or data[:8] != self.MAGIC or len(data) != held.get('bytes') or sha256(data) != held.get('sha256'):
+            raise GameError('the pack of %s is not whole: run tsr-ptbr-real-tests 1 again' % place.name)
+        self.entries = [dict(path=path, offset=offset, size=size, extract_size=extract_size, at=at) for path, offset, size, extract_size, at in held['entries']]
+        self.by_path = {entry['path'].lower(): entry for entry in self.entries}
+
+    def read(self, entry):
+        where = self.where(entry)
+        if where is None:
+            raise GameError('%s was left in its package' % entry['path'])
+        return unpacked(stored(where), entry['extract_size'])
+
+    def where(self, entry):
+        """None for a file that was left in its package."""
+        return None if entry['at'] is None else (str(self.file), entry['at'], entry['size'])
+
+    @classmethod
+    def _folder(cls, place):
+        return Path(place).parent.parent / cls.FOLDER
+
+    @classmethod
+    def named(cls, place):
+        """The pack a version's folder names for an archive, '' for none."""
+        reference = Path(str(place) + '.json')
+        try:
+            held = catalog.read_json(reference)
+        except (catalog.CatalogError, OSError):
+            return ''
+        name = held.get('pack') if isinstance(held, dict) and held.get('format') == cls.FORMAT else None
+        return name if isinstance(name, str) and re.match(r'[A-Za-z0-9_-]+\Z', name) else ''
+
+    @classmethod
+    def is_here(cls, place):
+        name = cls.named(place)
+        return bool(name) and all((cls._folder(place) / (name + ending)).is_file() for ending in ('.bin', '.json'))
+
+
+def identity_of(place):
+    """Changes with an archive, whether it is installed or packed; '' where there is none."""
+    place = Path(place)
+    if place.is_file():
+        return ' '.join('%s %d %d' % (held.name, held.stat().st_size, held.stat().st_mtime_ns) for held in (place, Path(str(place) + '.undo')) if held.is_file())
+    if not Pack.is_here(place):
+        return ''
+    name = Pack.named(place)
+    return ' '.join([name] + [_digest(str(file), file.stat().st_size, file.stat().st_mtime_ns) for file in (Pack._folder(place) / (name + ending) for ending in ('.bin', '.json'))])
+
+
+@functools.lru_cache(maxsize=None)
+def _digest(path, size, modified):
+    """A pack that was damaged is another one, so that nothing kept of the whole one hides it."""
+    return sha256(Path(path).read_bytes())
+
 
 class Game:
     """One build's files in one text language: the last archive that holds an entry decides, as in the game."""
@@ -77,10 +166,11 @@ class Game:
             raise GameError('%s has no %s texts' % (key, language))
         self.archives = []
         for name in wanted:
-            found = [folder / name for folder in self.folders if (folder / name).is_file()]
+            found = [folder / name for folder in self.folders if (folder / name).is_file() or Pack.is_here(folder / name)]
             if not found:
                 raise GameError('%s is missing in %s' % (name, ', '.join(str(folder) for folder in self.folders)))
-            self.archives.append(Archive(found[-1]))
+            self.archives.append(Archive(found[-1]) if found[-1].is_file() else Pack(found[-1]))
+            self.archives[-1].identity = identity_of(found[-1])
         self._read = {}
 
     def paths(self, *suffixes):

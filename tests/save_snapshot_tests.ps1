@@ -82,7 +82,7 @@ function Invoke-SaveSnapshotTests {
                 & $check ($made.Status -eq 'copied' -and @(Get-SaveContent $made.Folder | Where-Object { $_ -match 'absent' }).Count -eq 0) "a save at $length characters"
                 & $check ((Complete-SaveSnapshot $made) -and (& $left) -eq 0 -and (@(Get-SaveState $long) -join "`n") -eq $long_before) "its copy is removed at $length characters"
             }
-        } else { $notes_long = 'not covered: paths past 259 characters need PowerShell 7 here; tsr-savedata-tests covers them' }
+        } else { $notes_long = 'note: paths past 259 characters need PowerShell 7 here; tsr-savedata-tests covers them' }
 
         $locked = @(Get-ChildItem -LiteralPath $other -Recurse -File)
         foreach ($file in $locked) { $file.IsReadOnly = $true }

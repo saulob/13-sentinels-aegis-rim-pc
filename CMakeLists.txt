@@ -58,9 +58,11 @@ if (NOT WIN32)
     target_link_libraries(tsr_cheats PUBLIC m)
 endif()
 
-# The launcher's and the in-game menus' text lookup (header only).
-add_library(tsr_ui_text INTERFACE)
-target_include_directories(tsr_ui_text INTERFACE launcher)
+# The launcher's and the in-game menus' text lookup.
+add_library(tsr_ui_text STATIC launcher/localization/pt_br_ui_text.cpp launcher/localization/ui_text.cpp)
+target_include_directories(tsr_ui_text PUBLIC launcher)
+set_target_properties(tsr_ui_text PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_compile_options(tsr_ui_text PRIVATE -Wall -Wextra)
 
 add_subdirectory(gpu)
 add_subdirectory(launcher)
@@ -121,9 +123,9 @@ endif()
 
 set(TSR_HOOK_SOURCES src/guest_hook.c src/code_signature.c src/code_shape.c src/skip_intro.c src/exit_game.c src/exit_game_assets.c
     src/exit_game_data.c src/capture_readback.c src/menu_buttons.c src/cheat_sites.c src/cheat_hooks.c src/host_memory.c src/wide_view.c
-    src/title_art.c)
-# The hook stubs save xmm0-7 only, and the cheats' sites lie inside functions that use the others.
-set_source_files_properties(src/cheat_hooks.c PROPERTIES COMPILE_OPTIONS -mgeneral-regs-only)
+    src/title_art.c src/text_watch.c)
+# The hook stubs save xmm0-7 only, and these sites lie inside functions that use the others.
+set_source_files_properties(src/cheat_hooks.c src/text_watch.c PROPERTIES COMPILE_OPTIONS -mgeneral-regs-only)
 # The Exit Game title labels are assembled into exit_game_data.c (.incbin): rebuild it when they change.
 set(TSR_EXIT_GAME_LABELS ${CMAKE_SOURCE_DIR}/assets/exit_game/title-labels.bin)
 set_source_files_properties(src/exit_game_data.c PROPERTIES
@@ -217,6 +219,9 @@ endif()
 set(TSR_TEST_STACK_SOURCES $<$<NOT:$<BOOL:${WIN32}>>:src/runtime_memory.c>)
 tsr_add_test(tsr-game-hook-tests tests/game_hook_tests.c ${TSR_HOOK_SOURCES})
 target_link_libraries(tsr-game-hook-tests PRIVATE tsr_cheats)
+# Which texts the game asks its tables for.
+tsr_add_test(tsr-text-watch-tests tests/text_watch_tests.c ${TSR_HOOK_SOURCES})
+target_link_libraries(tsr-text-watch-tests PRIVATE tsr_cheats ${TSR_TEST_SYSTEM_LIBS})
 tsr_add_test(tsr-exit-game-tests tests/exit_game_tests.c tests/exit_game_catalog.cpp ${TSR_HOOK_SOURCES})
 target_link_libraries(tsr-exit-game-tests PRIVATE tsr_cheats tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
 tsr_add_test(tsr-isa-tests tests/isa_tests.c src/isa_emulate.c src/lzcnt_compat.c)
@@ -234,6 +239,42 @@ target_link_libraries(tsr-savedata-tests PRIVATE ${TSR_TEST_SYSTEM_LIBS})
 tsr_add_test(tsr-mod-files-tests tests/file_overlay_tests.c src/runtime_file.c ${TSR_TEST_COMPAT_SOURCES} ${TSR_TEST_UTF8_PATHS})
 target_compile_definitions(tsr-mod-files-tests PRIVATE TSR_FILE_OVERLAY_TEST_ROOT="${CMAKE_BINARY_DIR}/file-overlay-tests")
 target_link_libraries(tsr-mod-files-tests PRIVATE ${TSR_TEST_SYSTEM_LIBS})
+# The same file layer over a host whose reads move the descriptor, with the threads' order chosen by the test.
+tsr_add_test(tsr-descriptor-reads-tests tests/descriptor_reads_tests.c ${TSR_TEST_COMPAT_SOURCES} ${TSR_TEST_UTF8_PATHS})
+target_compile_definitions(tsr-descriptor-reads-tests PRIVATE TSR_DESCRIPTOR_TEST_ROOT="${CMAKE_BINARY_DIR}/descriptor-reads-tests")
+target_link_libraries(tsr-descriptor-reads-tests PRIVATE ${TSR_TEST_SYSTEM_LIBS})
+# The Portuguese (Brazil) translation up to the game's own file calls, on made-up games; the same rules with defects put into
+# copies of the port's sources; and the player's own files, which are only read.
+tsr_add_test(tsr-ptbr-runtime-tests tests/ptbr_runtime_tests.cpp src/runtime_file.c ${TSR_TEST_COMPAT_SOURCES} ${TSR_TEST_UTF8_PATHS})
+tsr_add_test(tsr-ptbr-real-tests tests/ptbr_real_tests.cpp tests/ptbr_real_files.cpp tests/text_packs.cpp src/runtime_file.c
+    ${TSR_TEST_COMPAT_SOURCES} ${TSR_TEST_UTF8_PATHS})
+tsr_add_test(tsr-ptbr-t01-tests tests/ptbr_real_tests.cpp tests/ptbr_real_files.cpp tests/text_packs.cpp src/runtime_file.c
+    ${TSR_TEST_COMPAT_SOURCES} ${TSR_TEST_UTF8_PATHS})
+target_compile_definitions(tsr-ptbr-t01-tests PRIVATE TSR_PTBR_FIRST_BATCH)
+tsr_add_test(tsr-ptbr-storage-tests tests/ptbr_storage_tests.cpp tests/text_packs.cpp src/runtime_file.c ${TSR_TEST_COMPAT_SOURCES}
+    ${TSR_TEST_UTF8_PATHS})
+set(TSR_PTBR_INJECTED)
+foreach(source launcher/localization/game_translation.cpp launcher/localization/font_choice.cpp launcher/localization/text_corpus.cpp launcher/localization/text_rules.cpp
+        launcher/localization/latin_letters.cpp launcher/localization/picture_pack.cpp launcher/localization/text_requests.cpp launcher/localization/translation_log.cpp
+        launcher/localization/ui_text.cpp launcher/mods/generated_file.cpp launcher/mods/text_table.cpp launcher/mods/mod_game.cpp launcher/mods/mod_runtime.cpp src/runtime_file.c)
+    set(injected "${CMAKE_BINARY_DIR}/ptbr-defects/${source}")
+    get_filename_component(injected_folder "${injected}" DIRECTORY)
+    file(MAKE_DIRECTORY "${injected_folder}")
+    add_custom_command(OUTPUT "${injected}"
+        COMMAND ${CMAKE_COMMAND} -DSOURCE=${CMAKE_SOURCE_DIR}/${source} -DNAME=${source} -DOUTPUT=${injected}
+            -P ${CMAKE_SOURCE_DIR}/tests/ptbr_defects/inject.cmake
+        DEPENDS ${source} tests/ptbr_defects/inject.cmake tests/ptbr_defects/defects.cmake tests/ptbr_defects/defects.h VERBATIM)
+    list(APPEND TSR_PTBR_INJECTED "${injected}")
+endforeach()
+tsr_add_test(tsr-ptbr-counterproofs tests/ptbr_counterproofs.cpp ${TSR_PTBR_INJECTED} ${TSR_TEST_COMPAT_SOURCES} ${TSR_TEST_UTF8_PATHS})
+target_include_directories(tsr-ptbr-counterproofs PRIVATE tests launcher/localization launcher/mods)
+# Looks into the program itself, so this one builds it; nothing starts it.
+tsr_add_test(tsr-ptbr-product-tests tests/ptbr_product_tests.cpp ${TSR_TEST_UTF8_PATHS})
+target_compile_definitions(tsr-ptbr-product-tests PRIVATE TSR_PROGRAM="$<TARGET_FILE:tsr_game>")
+add_dependencies(tsr-ptbr-product-tests tsr_game)
+foreach(test tsr-ptbr-runtime-tests tsr-ptbr-real-tests tsr-ptbr-t01-tests tsr-ptbr-storage-tests tsr-ptbr-counterproofs tsr-ptbr-product-tests)
+    target_link_libraries(${test} PRIVATE tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
+endforeach()
 find_package(PNG REQUIRED)
 find_package(fmt REQUIRED)
 tsr_add_test(tsr-save-image-tests tests/save_image_tests.c tests/png_bridge.cpp gpu/shim/tsr_png.cpp src/runtime_file.c

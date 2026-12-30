@@ -18,10 +18,42 @@ is_in() { # path folder
     done
 }
 
+# What stays out of a mirror, and in it when files are deleted there.
+not_mirrored=(
+    --exclude '/.git' --exclude '/game' --exclude '/user' --exclude '/cache' --exclude '/logs' --exclude '/build'
+    --exclude '/dist' --exclude '/out' --exclude '/.venv' --exclude '__pycache__'
+    --exclude '/.ub-lastuse' --exclude '/.tsr-mirrored'
+)
+
+# "SIZE TIME PATH" of each file that is mirrored.
+list_mirrored() { # folder
+    local name skip=()
+    for name in "${not_mirrored[@]}"; do
+        case $name in
+            --exclude) ;;
+            /*) skip+=(-path "$1$name" -o) ;;
+            *) skip+=(-name "$name" -o) ;;
+        esac
+    done
+    find "$1" \( "${skip[@]}" -false \) -prune -o ! -type d -printf '%s %T@ %P\n' | LC_ALL=C sort
+}
+
+# The files whose size or time changed in either folder since .tsr-mirrored was written. Fails when only the whole
+# comparison can tell: no such list, another checkout, a file to delete.
+changed_files() { # source source-list
+    local state=$mirror/.tsr-mirrored paths='s/^[^ ]* [^ ]* //' now
+    [[ -f $state && $(head -n 1 -- "$state") == "$1" ]] || return
+    now=$(list_mirrored "$mirror") || return
+    [[ -z $(LC_ALL=C comm -13 <(sed "$paths" <<<"$2" | LC_ALL=C sort) <(sed "$paths" <<<"$now" | LC_ALL=C sort)) ]] || return
+    { LC_ALL=C comm -13 <(sed -n 's/^source //p' "$state") - <<<"$2"
+      LC_ALL=C comm -3 <(sed -n 's/^mirror //p' "$state") - <<<"$now" | sed 's/^\t//'; } | sed "$paths" | LC_ALL=C sort -u
+}
+
 # Brings a Linux folder up to date with a checkout on a Windows drive, which is slow to build on and has no Unix file
-# modes, and names it in $mirror: ${TSR_WSL_BUILD_DIR:-${UB_WORK:-~/.cache/13-sentinels-aegis-rim-pc-build}}.
-mirror_checkout() { # source
-    local home source=$1
+# modes, and names it in $mirror: ${TSR_WSL_BUILD_DIR:-${UB_WORK:-~/.cache/13-sentinels-aegis-rim-pc-build}}. With
+# "changes" only files whose size or time changed since the last time are read, which takes seconds; a release reads all.
+mirror_checkout() { # source [changes]
+    local home source=$1 list='' changed copy
     mirror=$(realpath -m -- "${TSR_WSL_BUILD_DIR:-${UB_WORK:-${XDG_CACHE_HOME:-$HOME/.cache}/13-sentinels-aegis-rim-pc-build}}") || return
     home=$(realpath -m -- "$HOME") || return
     if is_in "$mirror" "$source" || is_in "$source" "$mirror" || is_in "$home" "$mirror" ||
@@ -39,11 +71,23 @@ mirror_checkout() { # source
     mkdir -p -- "$mirror" || return
     echo "$mirror"
     # Content, not timestamps, decides what is copied: a restored older file must still rebuild.
-    rsync -rl --checksum --no-times --delete --chmod=D755,F644 \
-        --exclude '/.git' --exclude '/game' --exclude '/user' --exclude '/cache' --exclude '/logs' --exclude '/build' \
-        --exclude '/dist' --exclude '/out' --exclude '/.venv' --exclude '__pycache__' \
-        --exclude '/.ub-lastuse' "$source/" "$mirror/" || return
-    chmod +x -- "$mirror"/tools/*.sh "$mirror"/packaging/linux/*.sh "$mirror"/packaging/linux/AppRun
+    copy=(rsync -l --checksum --no-times --chmod=D755,F644)
+    if [[ ${2:-} == changes ]]; then
+        # tools/_issue_tests.ps1 has it from Windows, which is much faster.
+        if [[ -s ${TSR_SOURCE_LIST:-} ]]; then list=$(LC_ALL=C sort -- "$TSR_SOURCE_LIST"); else list=$(list_mirrored "$source"); fi || return
+    fi
+    if [[ -n $list ]] && changed=$(changed_files "$source" "$list"); then
+        if [[ -n $changed ]]; then
+            rm -f -- "$mirror/.tsr-mirrored"
+            "${copy[@]}" --files-from=- "$source/" "$mirror/" <<<"$changed" || return
+        fi
+        echo "$(grep -c . <<<"$changed") changed files"
+    else
+        rm -f -- "$mirror/.tsr-mirrored"
+        "${copy[@]}" -r --delete "${not_mirrored[@]}" "$source/" "$mirror/" || return
+    fi
+    chmod +x -- "$mirror"/tools/*.sh "$mirror"/packaging/linux/*.sh "$mirror"/packaging/linux/AppRun || return
+    [[ -z $list ]] || { echo "$source"; sed 's/^/source /' <<<"$list"; list_mirrored "$mirror" | sed 's/^/mirror /'; } >"$mirror/.tsr-mirrored"
 }
 
 has_sha256() { # file sha256

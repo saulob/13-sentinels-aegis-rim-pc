@@ -1,0 +1,11 @@
+{
+ "format": 1,
+ "table": "fms/staffroll.fms",
+ "entries": {
+  "staffroll-01aa4765e1-0": [{"text":"[Cenário e roteiro]\nGeorge Kamitani","state":"translated"}],
+  "staffroll-f5cc17fb5b-0": [{"text":"[Iori Fuyusaka/Chihiro Morimura]\n[Chihiro Morimura  (criança)/Chihiro Morimura  (adulto)]\n[Chihiro Morimura  (2188 d.C.)]\nAtsumi Tanezaki","state":"translated"}],
+  "staffroll-2b852f7406-0": [{"text":"[Violão e violão de cordas de tripa]\nRyo Yamashita","state":"reviewed","why_changed":"releitura global dos cinco lotes: nomes de telas e armas iguais em todo o jogo, portal, comprimidos, apóstrofo de Yuki e Ogata, ajuda na terceira pessoa"}],
+  "staffroll-a18bbae8a3-0": [{"text":"[Apoio de qualidade de localização por Keywords Studios]\n\n[Gerência de projeto de qualidade linguística]\nMarcos García Calderón\nAlex Karpouski","state":"reviewed","why_changed":"crédito mais natural em português"}],
+  "staffroll-a18bbae8a3-1": [{"text":"[Apoio de qualidade de localização por Keywords Studios]\n\n[Gerência de projeto de qualidade linguística]\nMarcos García Calderón\nAlex Karpouski","state":"reviewed","why_changed":"crédito mais natural em português"}]
+ }
+}

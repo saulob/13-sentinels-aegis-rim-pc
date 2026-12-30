@@ -1,5 +1,6 @@
 #include "title_facts.h"
 
+#include <algorithm>
 #include <cstring>
 #include <optional>
 #include <string_view>
@@ -116,6 +117,28 @@ std::vector<std::string> TitleTextureFacts(std::span<const uint8_t> file) {
                                                  : arranged     ? "an atlas is arranged as a known one, but its letters are no known language's: new art is needed"
                                                                 : "no texture is arranged as a known atlas: new art is needed"));
     return lines;
+}
+
+bool TitleTextureStaysComposable(std::span<const uint8_t> own, std::span<const uint8_t> redrawn) {
+    const std::optional<std::vector<Texture>> textures = ReadPack(own);
+    if (!textures || own.size() != redrawn.size()) return false;
+    const auto takes_label = [](const Texture& texture, std::span<const uint8_t> file) {
+        const std::span<const uint8_t> pixels = file.subspan(texture.pixels, texture.size);
+        std::vector<uint8_t> copy(pixels.begin(), pixels.end());
+        return std::any_of(Labels().languages, Labels().languages + Labels().count, [&](const ExitGameLabels& labels) {
+            return exit_game_texture_patch(&labels, texture.width, texture.height, texture.pitch, texture.size, copy.data()) == EXIT_GAME_PATCHED;
+        });
+    };
+    bool fits = false;
+    size_t same_to = 0; // everything before it is the same or in an atlas
+    for (const Texture& texture : *textures) {
+        if (!takes_label(texture, own)) continue;
+        if (!takes_label(texture, redrawn)) return false;
+        if (std::memcmp(own.data() + same_to, redrawn.data() + same_to, texture.pixels - same_to) != 0) return false;
+        same_to = texture.pixels + texture.size;
+        fits = true;
+    }
+    return fits && std::memcmp(own.data() + same_to, redrawn.data() + same_to, own.size() - same_to) == 0;
 }
 
 std::vector<std::string> TitleLayoutFacts(std::span<const uint8_t> file) {

@@ -1,0 +1,26 @@
+{
+ "format": 1,
+ "before_commit": "0fc7f03d22568777763883c656debfa0359766d7",
+ "before": {
+  "files": 1367,
+  "bytes": 36860586,
+  "categories": {"counterproofs":{"files":65,"bytes":274329},"tests":{"files":193,"bytes":4542655},"recipes":{"files":15,"bytes":134388},"python":{"files":21,"bytes":160590},"powershell":{"files":21,"bytes":235481},"linux":{"files":10,"bytes":76542},"texts":{"files":1,"bytes":367},"graphics":{"files":0,"bytes":0},"metadata":{"files":0,"bytes":0},"glossary":{"files":1,"bytes":317},"inventories":{"files":0,"bytes":0},"context":{"files":0,"bytes":0},"fonts":{"files":0,"bytes":0},"art":{"files":17,"bytes":3414865},"docs":{"files":54,"bytes":615255},"production":{"files":959,"bytes":21063025},"other":{"files":10,"bytes":6342772}}
+ },
+ "five_batches": {
+  "files": 1610,
+  "bytes": 65637729,
+  "categories": {"counterproofs":{"files":69,"bytes":301742},"tests":{"files":216,"bytes":5067930},"recipes":{"files":16,"bytes":151309},"python":{"files":44,"bytes":441139},"powershell":{"files":22,"bytes":269544},"linux":{"files":10,"bytes":77632},"texts":{"files":23,"bytes":3426326},"graphics":{"files":80,"bytes":11638015},"metadata":{"files":3,"bytes":4996606},"glossary":{"files":3,"bytes":55220},"inventories":{"files":9,"bytes":1810805},"context":{"files":48,"bytes":5263957},"fonts":{"files":0,"bytes":0},"art":{"files":17,"bytes":3822146},"docs":{"files":56,"bytes":648669},"production":{"files":984,"bytes":21323841},"other":{"files":10,"bytes":6342848}}
+ },
+ "embedded_five_batches": 20061840,
+ "program_before": {
+  "windows": {"bytes":209466880,"loaded":22567936,"sections":{".text":6024192,".rdata":16199680,".data":9216,".pdata":145408,".tls":44032,".rsrc":113152,".reloc":31744}}
+ },
+ "other_packages": {
+  "why": "os pacotes que existem são da versão 0.1.0, de antes de outras mudanças do port, e o executável deles não tem informações de depuração",
+  "bytes": {"ZIP do Windows 0.1.0":63614016,"Executável no ZIP 0.1.0":22322688,"AppImage 0.1.0":20748608}
+ },
+ "tested_memory": {
+  "run": "run_090",
+  "regions": {"EUA e Europa":{"bytes":5670656,"ms":637},"Japão":{"bytes":11908080,"ms":1188},"Ásia":{"bytes":9741584,"ms":507}}
+ }
+}

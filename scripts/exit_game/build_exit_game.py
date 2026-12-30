@@ -134,6 +134,7 @@ class Language:
         self.tex = next(t for t in ftex.textures(self.ftx) if t['name'] == TEXT_ATLAS)
         self.W, self.H = self.tex['width'], self.tex['height']
         self.segments = {}
+        self.rhythm_of = None  # the title whose write-on the label follows, when its letters were redrawn
 
     @property
     def name(self):
@@ -286,7 +287,7 @@ def used_texels(lang):
 
 
 def place(lang, used, images):
-    """Block-aligned top-left corners for the images, stacked in a rectangle no sprite samples."""
+    """Block-aligned top-left corners for the images, in space no sprite samples, stacked when it is large enough."""
     S = np.pad(used.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
     w = (max(i.shape[1] for i in images) + 3) // 4 * 4
     h = sum((i.shape[0] + 3) // 4 * 4 + 8 for i in images)
@@ -298,7 +299,12 @@ def place(lang, used, images):
                     out.append((x, y))
                     y += (i.shape[0] + 3) // 4 * 4 + 8
                 return out
-    raise SystemExit(f'{lang.key}: no free space for the labels')
+    if len(images) > 1:
+        (first,) = place(lang, used, images[:1])
+        taken = used.copy()
+        taken[first[1]:first[1] + images[0].shape[0] + 8, first[0]:first[0] + images[0].shape[1] + 8] = True
+        return [first] + place(lang, taken, images[1:])
+    raise SystemExit(f'{lang.key}: no free space for the labels, {[i.shape[:2] for i in images]}')
 
 
 def tiled_blocks(lang, rect):
@@ -410,7 +416,7 @@ def label_art(lang, pools, own):
     """The label of one layout of a language: its art and where the third row draws it."""
     lay = lang.layout
     geo = geometry(lay)
-    rhythm = native_rhythm(lang, lay)
+    rhythm = native_rhythm(lang.rhythm_of or lang, lay)
     bold, thin, word_uv, plate = compose(lang, pools, own, geo)
     row2 = geo['rows'][1][word_uv]
     main_r = lay.bounds(tl.POSITIONS, row2['main']['pos'])

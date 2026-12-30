@@ -1,0 +1,28 @@
+# The reports without a text of the game, a path of this computer or anything of a player. ptbr.py report looks through each
+# one before it is named in shared.json, and tools/_ptbr_reports.ps1 packs these names alone.
+report.md
+inventory.md
+inventory.json
+coverage.md
+coverage.json
+parity.md
+parity.json
+editions.json
+roundtrip.json
+validation.json
+growth.json
+fonts.json
+visual.json
+formats.json
+scripts.json
+characters.json
+conflicts.json
+progress.json
+quality.json
+readings.json
+telemetry.md
+telemetry.json
+times.json
+storage.json
+context/BATCHES.md
+context/BATCHES.json

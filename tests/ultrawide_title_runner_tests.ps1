@@ -9,8 +9,8 @@ function Invoke-UltrawideTitleRunnerTests {
         foreach ($case in @(
                 @{ Name = 'both platforms'; Wrote = 'windows', 'linux'; Asked = 'All'; Code = 0; State = 'PASS' }
                 @{ Name = 'Linux alone'; Wrote = @('linux'); Asked = 'Linux'; Code = 0; State = 'PASS' }
-                @{ Name = 'no frames from Linux'; Wrote = @('windows'); Asked = 'All'; Code = 0; State = 'SKIPPED'; Why = 'Linux wrote no frames' }
-                @{ Name = 'no frames from Windows'; Wrote = @('linux'); Asked = 'All'; Code = 0; State = 'SKIPPED'; Why = 'Windows wrote no frames' }
+                @{ Name = 'no frames from Linux'; Wrote = @('windows'); Asked = 'All'; Code = 0; State = 'PARTIAL'; Why = 'Linux wrote no frames' }
+                @{ Name = 'no frames from Windows'; Wrote = @('linux'); Asked = 'All'; Code = 0; State = 'PARTIAL'; Why = 'Windows wrote no frames' }
                 @{ Name = 'no frames at all'; Wrote = @(); Asked = 'All'; Code = 0; State = 'SKIPPED'; Why = 'no frames from' }
                 @{ Name = 'a frame that does not hold'; Wrote = 'windows', 'linux'; Asked = 'All'; Code = 1; State = 'FAIL'; Why = 'title proof FAIL' }
                 @{ Name = 'a frame that does not hold, one platform missing'; Wrote = @('windows'); Asked = 'All'; Code = 1; State = 'FAIL'; Why = 'title proof FAIL' })) {

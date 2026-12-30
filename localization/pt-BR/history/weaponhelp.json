@@ -1,0 +1,13 @@
+{
+ "format": 1,
+ "table": "fms/weaponhelp.fms",
+ "entries": {
+  "weaponhelp-fb07e17900-0": [{"text":"@c(6)POW@/c ##(POW)/ @c(5)WT@/c ##(WT)s/ @c(12)Perfurante@/c\nDispara um potente míssil antissolo de longo alcance que ignora blindagem.","state":"translated"}],
+  "weaponhelp-072367546d-0": [{"text":"@c(6)POW@/c ##(POW)×##(AMMO)/ @c(5)WT@/c ##(WT)s/ @c(12)Perfurante@/c\nDispara lasers numa área ampla à frente do Sentinela. Ignora blindagem.","state":"translated"}],
+  "weaponhelp-c770b58879-0": [{"text":"@c(6)POW@/c ##(POW)×##(AMMO)/ @c(5)WT@/c ##(WT)s/ @c(12)Perfurante@/c/ @c(8)Efeito@/c 6s\nPerfura em sequência com as estacas e solta uma descarga que superaquece.","state":"translated"}],
+  "weaponhelp-077655878f-0": [{"text":"@c(6)POW@/c ##(POW)/ @c(5)WT@/c ##(WT)s/ @c(8)Efeito@/c 6s\nUm campo eletromagnético no Sentinela paralisa e derruba kaiju aéreos.","state":"translated"}],
+  "weaponhelp-a9a184e551-0": [{"text":"@c(4)EP@/c 250→400\nO condensador modificado permite instalar 2 torretas automáticas. [+150 EP]","state":"reviewed","why_changed":"releitura global dos cinco lotes: nomes de telas e armas iguais em todo o jogo, portal, comprimidos, apóstrofo de Yuki e Ogata, ajuda na terceira pessoa"}],
+  "weaponhelp-7bc2387971-0": [{"text":"@c(6)POW@/c ##(POW)×##(AMMO)/ @c(5)WT@/c ##(WT)s/ @c(12)Perfurante@/c\nFoguetes ao acaso em volta do Sentinela. Ignora blindagem.","state":"reviewed","why_changed":"releitura global dos cinco lotes: nomes de telas e armas iguais em todo o jogo, portal, comprimidos, apóstrofo de Yuki e Ogata, ajuda na terceira pessoa"}],
+  "weaponhelp-a0aa4c3907-0": [{"text":"@c(6)POW@/c ##(POW)×##(AMMO)/ @c(5)WT@/c ##(WT)s/ @c(8)Efeito@/c 6s/ @c(12)Perfurante@/c\nMísseis ao acaso na área. Ignora blindagem e deixa os alvos lentos.","state":"reviewed","why_changed":"releitura global dos cinco lotes: nomes de telas e armas iguais em todo o jogo, portal, comprimidos, apóstrofo de Yuki e Ogata, ajuda na terceira pessoa"}]
+ }
+}

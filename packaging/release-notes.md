@@ -6,6 +6,7 @@ No game files are included. You need your own legally obtained, decrypted 13 Sen
 
 ## Highlights
 
+- **Exclusive Brazilian Portuguese Translation**, developed specifically for this port and built into it: choose **Gameplay → Text Language → Português (Brasil)**. No separate download and no mod.
 - **Nine supported game builds** in four regions: USA, Europe, Japan and Asia, base games and updates.
 - **Launcher** with **Install Game**, **Install Update** and **Remove Update**; the newest installed update of the region you installed last starts, with no version to pick.
 - **Render resolutions** from 480p to 4K, with the game's PS4 Pro path above 1080p, at **60 FPS**.
@@ -44,7 +45,8 @@ What differs is what only one operating system has:
 - **Render resolution**: 480p, 720p, Native (1080p), 1440p, 1800p and 4K.
 - **Ultrawide and other aspect ratios**: **True Ultrawide** shows more of the scenes at the sides on 21:9 and 32:9 displays, and **True Aspect Ratio** more above and below on 16:10, 4:3 and 5:4. Off by default; the original picture is 16:9 with black bars on other window shapes.
 - **60 FPS**, VSync, Windowed and Borderless Fullscreen (F11), monitor and graphics card choice, SMAA, texture filtering, FSR 1 and RCAS.
-- **Text language** of the build's own languages, and the game's own **voice** options.
+- **Text language**: the build's own languages and **Português (Brasil)** in every supported build, and the game's own **voice** options, chosen apart.
+- **Exclusive Brazilian Portuguese Translation**: the stories of all 13 protagonists, dialogue, menus, combat, tutorials, Mystery Files, Event Archive and the ending, with the words in the title menu, the interface and the built-in manual redrawn, and the launcher and the port's menus in Portuguese. It follows the scope of the official Western releases and keeps the original artwork of signs, packages and scenery. An original translation made for this port, not an official one; the voices are the game's own.
 - **Controllers**: Xbox controllers with Xbox button prompts in the menus, help screens and talk prompts; PlayStation controllers with the original prompts; keyboard.
 - **Skip Intro** and **Exit Game** in every supported build.
 - **Saves** per Title ID, so regions never mix, and the Japanese and Asian builds read a prologue demo save when one is present.
@@ -66,6 +68,7 @@ What differs is what only one operating system has:
 - The Linux AppImage is built and headless-tested, not yet gameplay-tested.
 - Gameplay testing has used Vulkan. OpenGL and Direct3D 11 are not validated in gameplay: a player reported 1 to 5 frames a second with Direct3D 11 in 0.1.0; the shader cause has been fixed and its effect in the game is not yet measured.
 - True Ultrawide and True Aspect Ratio are checked against the code of every supported build, not yet played on such a display. The title screen fills the width with sides made from its own art. Videos and illustrations stay 16:9.
+- The Brazilian Portuguese translation has been checked against the files of every supported build, and has not been played through from start to finish in all of them.
 - The German manual page Manual10 keeps one PlayStation L2 button.
 
 ## Reporting problems

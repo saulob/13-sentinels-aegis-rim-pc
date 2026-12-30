@@ -318,6 +318,7 @@ std::vector<uint8_t> CrilaylaDecompress(std::span<const uint8_t> data, std::stri
     const uint32_t out_size = ReadLe32(data.data() + 8);
     const uint32_t header_off = ReadLe32(data.data() + 12);
     if (uint64_t(16) + header_off + 0x100 > data.size()) return fail("CRILAYLA truncated");
+    if (out_size / 256 > data.size()) return fail("CRILAYLA corrupt"); // no byte of it stands for so many
     std::vector<uint8_t> out(size_t(out_size) + 0x100);
     std::memcpy(out.data(), data.data() + 16 + header_off, 0x100); // the file's first 0x100 bytes, stored raw
     const uint8_t* src = data.data() + 16;
@@ -371,6 +372,21 @@ std::vector<uint8_t> CrilaylaDecompress(std::span<const uint8_t> data, std::stri
     return out;
 }
 
+namespace {
+
+ArchiveOpener archives_for_tests;
+
+std::unique_ptr<std::istream> OpenArchiveFile(const std::filesystem::path& file) {
+    if (archives_for_tests) {
+        if (auto given = archives_for_tests(file)) return given;
+    }
+    return std::make_unique<std::ifstream>(file, std::ios::binary);
+}
+
+} // namespace
+
+void UseArchivesForTests(ArchiveOpener open) { archives_for_tests = std::move(open); }
+
 // The parsed tables are kept in the archive object as raw packets plus field positions so ApplyBlockPatch can
 // rewrite them. PatchWriter is the only writer.
 struct PatchWriter {
@@ -378,12 +394,12 @@ struct PatchWriter {
                              const PatchOptions& options);
 
     static bool Load(CpkArchive& a, const std::filesystem::path& file, UtfTable& header, UtfTable& toc, std::string* error) {
-        std::ifstream in(file, std::ios::binary);
-        if (!in) {
+        const std::unique_ptr<std::istream> in = OpenArchiveFile(file);
+        if (!*in) {
             if (error) *error = "cannot open";
             return false;
         }
-        if (!Load(a, in, header, toc, error)) return false;
+        if (!Load(a, *in, header, toc, error)) return false;
         a.file_ = file;
         return true;
     }
@@ -517,9 +533,9 @@ const CpkEntry* CpkArchive::Find(std::string_view path) const {
 }
 
 std::vector<uint8_t> CpkArchive::Read(const CpkEntry& entry, std::string* error) const {
-    std::ifstream in(file_, std::ios::binary);
+    const std::unique_ptr<std::istream> in = OpenArchiveFile(file_);
     std::vector<uint8_t> data;
-    if (!in || !ReadFileRange(in, entry.offset, entry.size, data)) {
+    if (!*in || !ReadFileRange(*in, entry.offset, entry.size, data)) {
         if (error) *error = "cannot read " + entry.path;
         return {};
     }
@@ -535,13 +551,13 @@ std::vector<uint8_t> CpkArchive::Decode(const CpkEntry& entry, std::vector<uint8
 
 std::vector<uint8_t> CpkArchive::ReadHead(const CpkEntry& entry) const {
     constexpr size_t kHead = 0x100;
-    std::ifstream in(file_, std::ios::binary);
+    const std::unique_ptr<std::istream> in = OpenArchiveFile(file_);
     std::vector<uint8_t> data;
-    if (!in || !ReadFileRange(in, entry.offset, std::min<size_t>(entry.size, kHead), data)) return {};
+    if (!*in || !ReadFileRange(*in, entry.offset, std::min<size_t>(entry.size, kHead), data)) return {};
     if (data.size() < 16 || std::memcmp(data.data(), "CRILAYLA", 8) != 0) return data;
     // CRILAYLA keeps the file's first 256 bytes, uncompressed, after the compressed rest.
     const uint64_t raw = uint64_t(16) + ReadLe32(data.data() + 12);
-    if (raw + kHead > entry.size || !ReadFileRange(in, entry.offset + raw, kHead, data)) return {};
+    if (raw + kHead > entry.size || !ReadFileRange(*in, entry.offset + raw, kHead, data)) return {};
     return data;
 }
 

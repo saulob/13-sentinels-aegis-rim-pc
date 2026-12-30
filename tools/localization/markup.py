@@ -5,8 +5,8 @@ from collections import Counter
 
 # As FormatSpecifiers of launcher/mods/text_table.cpp reads them.
 FORMAT = re.compile(r'%(?:%|[-+#0]*\d*(?:\.\d*)?[lh]{0,2}[diouxXcsfFeEgG])')
-# @c(14)..@/c colour, @s(0.95)..@/s size, @X(-3) position, @i..@/i italics, @#(2) button picture.
-MARKUP = re.compile(r'@(?:[#csXY]\([^()]*\)|/[a-zA-Z]|[a-zA-Z])')
+# @c(14)..@/c colour, @s(0.95)..@/s size, @X(-3) position, @i..@/i italics, @#(2) button picture, ##(POW) filled-in number.
+MARKUP = re.compile(r'@(?:[#csXY]\([^()]*\)|/[a-zA-Z]|[a-zA-Z])|##\([A-Za-z0-9_]+\)')
 
 ERROR, WARNING = 'error', 'warning'
 FULL_WIDTH = 44  # how far an ideograph moves the next character
@@ -46,6 +46,11 @@ def unbalanced(tokens):
     return next(('@' + name for name in sorted(closed | {'i'}) if depth[name] > 0), None)
 
 
+def stray(source, text):
+    """Whether the translation has an @ too many that is no markup."""
+    return visible(text).count('@') > visible(source).count('@')
+
+
 def check(source, text, drawable=None):
     """[(level, code, message)] of a translation; `drawable` tells whether the game's fonts have a character."""
     found = []
@@ -77,7 +82,7 @@ def check(source, text, drawable=None):
                                                         'not in the original ' + ' '.join(sorted(extra.elements())) if extra else ''])))
     elif unbalanced(after) and not unbalanced(before):
         problem(ERROR, 'markup', '%s has no partner' % unbalanced(after))
-    if MARKUP.sub('', text).count('@') > MARKUP.sub('', source).count('@'):
+    if stray(source, text):
         problem(ERROR, 'markup', 'an @ that is no markup of the game')
     if drawable:
         absent = sorted({c for c in visible(text) if c not in '\n ' and not drawable(c)})

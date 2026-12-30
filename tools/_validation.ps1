@@ -7,6 +7,7 @@
 . (Join-Path $PSScriptRoot '_test_runner.ps1')
 
 $script:Validation = $null
+$script:ValidationReports = $false # test.ps1 sets it for the groups of tools\_ptbr_reports.ps1
 $script:ValidationRepo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $script:ValidationGame = '13 Sentinels: Aegis Rim'
 $script:ValidationFailure = '^\s*\|?\s*FAIL(ED)?\b|^not ok\b|\b(error|fatal error):|^ERROR:|^\s*[\w.]*(Error|Exception):|\bundefined (symbol|reference)\b|' +
@@ -68,7 +69,7 @@ function Get-ValidationFilters {
     }
     if ("$env:COMPUTERNAME".Length -ge 4 -and $common -notcontains $env:COMPUTERNAME) { & $add "(?<!\w)$([regex]::Escape($env:COMPUTERNAME))(?!\w)" '<computer>' }
     & $add '://[^/\s:@]+:[^/\s@]+@' '://***@'
-    & $add '[\w.+-]+@[\w-]+(\.[\w-]+)+' '<email>'
+    & $add '(?<![\w.+-])[\w.+-]+@[\w-]+(\.[\w-]+)+' '<email>'
     & $add '\b(gh[pousr]_\w{20,}|github_pat_\w{20,}|sk-[\w-]{20,}|xox[abpr]-[\w-]{10,}|AKIA\w{16})' '***'
     & $add '\b(authorization["'']?\s*[:=]\s*)(?:(?:basic|bearer)\s+)?[^\s,;]+' '$1***'
     & $add '\b(bearer\s+)[\w.~+/-]{8,}=*' '$1***'
@@ -126,7 +127,7 @@ function Start-Validation([string]$Scope, [string]$Command, [bool]$ShowVerbose =
         Interactive = (-not $ShowVerbose -and (Test-ValidationTerminal)); Drawn = 0; LastDraw = 0.0; Tick = 0; Closed = $false; Percent = 0
         Units = (New-Object System.Collections.Generic.List[object]); Setup = $setup; Current = $setup; Writers = @{}
         Platform = ''; Stage = 'Preparing'; StageStart = 0.0; Info = [ordered]@{}; Warnings = [ordered]@{}; LastLine = ''; Owner = ''; LinuxUsed = $false
-        Lanes = 0; History = (New-TestHistory $HistoryPath); Filters = (New-Object System.Collections.Generic.List[object])
+        Lanes = 0; History = (New-TestHistory $HistoryPath); Filters = (New-Object System.Collections.Generic.List[object]); Reports = $null
     }
     $v = $script:Validation
     $v.Filters = Get-ValidationFilters
@@ -148,6 +149,7 @@ function Start-Validation([string]$Scope, [string]$Command, [bool]$ShowVerbose =
     if ($v.History.Problem) { $log.WriteLine("History:  ignored, $($v.History.Problem)") }
     [Console]::WriteLine("$($script:ValidationGame) | $Scope")
     [Console]::WriteLine('')
+    if ($script:ValidationReports) { try { $v.Reports = Start-PtBrReports $v $script:ValidationRepo } catch { $log.WriteLine("Storage: not measured, $($_.Exception.Message)") } }
     Write-ValidationFiles 'RUNNING'
     Write-ValidationProgress -Force
 }
@@ -296,6 +298,7 @@ function Add-ValidationLine([string]$Line) {
 # An interactive terminal redraws one area in place; other outputs get one line every half a minute.
 function Write-ValidationProgress([switch]$Force) {
     $v = $script:Validation
+    if ($v -and $v.Reports) { try { Update-PtBrReports $v.Reports (Get-ValidationNow) } catch { $null = $_ } }
     if (-not $v -or $v.Verbose -or $v.Closed) { return }
     $now = Get-ValidationNow
     $v.Percent = [Math]::Max($v.Percent, (Get-ProgressPercent $v.Units.ToArray() $false))
@@ -329,8 +332,8 @@ function Get-StateOf($Tests) {
     $passed = @($tests | Where-Object { $_.State -eq 'PASS' }).Count
     if (@($tests | Where-Object { Test-UnitFailed $_ }).Count) { return 'FAIL' }
     if ($tests.Count -and $passed -eq $tests.Count) { return 'PASS' }
-    if ($passed) { return 'PARTIAL' }
-    if (@($tests | Where-Object { $_.State -eq 'SKIPPED' }).Count) { return 'SKIPPED' }
+    if ($passed -or @($tests | Where-Object { $_.State -eq 'PARTIAL' }).Count) { return 'PARTIAL' }
+    foreach ($state in 'SKIPPED', 'BLOCKED') { if (@($tests | Where-Object { $_.State -eq $state }).Count) { return $state } }
     return 'NOT RUN'
 }
 
@@ -341,6 +344,15 @@ function Get-FailureLines($Unit, [int]$Most, [bool]$Context) {
         if ($Context) { foreach ($line in $failure.Context) { "  $($line.Trim())" } }
     }
     if ($Context -and $Unit.Failures.Count -gt $Most) { "... $($Unit.Failures.Count - $Most) more distinct lines above" }
+}
+
+# The scenarios of a test that ended their own process: the test goes on after them and fails with an ordinary exit code.
+function Get-InnerCrashes($Unit) {
+    foreach ($text in $Unit.Failures.Keys) {
+        if ($text -match 'scenario (\d+) ended its process with code (-?\d+) \((0x[0-9A-Fa-f]+)\); the last line before it: (.*)$') {
+            [ordered]@{ scenario = [int]$Matches[1]; code = $Matches[2]; hex = $Matches[3]; said = (Limit-Text $Matches[4] 160) }
+        }
+    }
 }
 
 # A run that ended before its tests: what stopped it.
@@ -371,24 +383,26 @@ function Get-ValidationProblems([int]$Width) {
     }
     if ($failed.Count -gt 5) { "... $($failed.Count - 5) more failed suites in the log" }
     $reasons = [ordered]@{}
-    foreach ($unit in Get-ValidationTests | Where-Object { $_.State -eq 'SKIPPED' }) {
-        $key = "$($unit.Platform)|$($unit.Reason)"
+    foreach ($unit in Get-ValidationTests | Where-Object { Test-UnitIncomplete $_ }) {
+        $key = "$($unit.State)|$($unit.Platform)|$($unit.Reason)"
         if (-not $reasons.Contains($key)) { $reasons[$key] = @() }
         $reasons[$key] += $unit.Name
     }
     foreach ($key in $reasons.Keys) {
-        $platform, $reason = $key.Split('|', 2)
-        Limit-Text "SKIPPED  $platform | $(if ($reasons[$key].Count -gt 1) { "$($reasons[$key].Count) suites" } else { $reasons[$key][0] }): $reason" $Width
+        $state, $platform, $reason = $key.Split('|', 3)
+        Limit-Text "$state  $platform | $(if ($reasons[$key].Count -gt 1) { "$($reasons[$key].Count) suites" } else { $reasons[$key][0] }): $reason" $Width
     }
 }
 
 function Get-ValidationTotals([string]$State) {
     $tests = @(Get-ValidationTests)
     $failures = @($tests | Where-Object { Test-UnitFailed $_ }).Count
-    $skipped = @($tests | Where-Object { $_.State -eq 'SKIPPED' }).Count
     $missing = @($tests | Where-Object { $_.State -in 'NOT RUN', 'INTERRUPTED' }).Count
     $line = "$State $(@($tests | Where-Object { $_.State -eq 'PASS' }).Count)/$($tests.Count) | $failures failure$(if ($failures -ne 1) { 's' })"
-    if ($skipped) { $line += " | $skipped skipped" }
+    foreach ($state in 'PARTIAL', 'SKIPPED', 'BLOCKED') {
+        $count = @($tests | Where-Object { $_.State -eq $state }).Count
+        if ($count) { $line += " | $count $($state.ToLowerInvariant())" }
+    }
     if ($missing) { $line += " | $missing not run" }
     return "$line | $(Format-RunTime (Get-ValidationNow))"
 }
@@ -414,6 +428,20 @@ function Get-ValidationFinalLines([string]$State, [string]$Stop, [int]$Width) {
     Get-ValidationTotals $State
 }
 
+# What the results do not cover: checks this run owed, what nothing depends on, and what was left out on purpose.
+function Get-CoverageLines($Tests) {
+    $kinds = [ordered]@{ 'Not checked' = '^(skipped|not covered): '; 'Optional and absent' = '^optional: '; 'Left out on purpose' = '^filtered: ' }
+    foreach ($kind in $kinds.Keys) {
+        $lines = @(foreach ($unit in $Tests) {
+            $notes = @($unit.Notes | Where-Object { $_ -match $kinds[$kind] } | Select-Object -Unique)
+            if ($kind -eq 'Not checked' -and -not $notes.Count -and (Test-UnitIncomplete $unit)) { $notes = @("$($unit.State): $($unit.Reason)") }
+            foreach ($note in $notes) { "  $($unit.Platform) | $($unit.Name): $($note -replace $kinds[$kind], '')" }
+        })
+        "${kind}: $($lines.Count)"
+        $lines
+    }
+}
+
 function Get-ValidationReport([string]$State, [string]$Stop = '') {
     $v = $script:Validation
     "$($script:ValidationGame) | $($v.Scope) | $State"
@@ -428,12 +456,16 @@ function Get-ValidationReport([string]$State, [string]$Stop = '') {
         if ("$($unit.Code)" -ne '') { $line += "  exit code $($unit.Code)" }
         $line
         if ($unit.Reason) { "    $($unit.Reason)" }
+        foreach ($crash in @(Get-InnerCrashes $unit)) { "    CRASH inside: scenario $($crash.scenario), code $($crash.code) ($($crash.hex)), $($crash.said)" }
         foreach ($note in $unit.Notes) { "    $note" }
     }
     $tests = @(Get-ValidationTests)
     $count = { param($states) @($tests | Where-Object { $_.State -in $states }).Count }
     ''
-    "Tests: $(& $count 'PASS') passed, $(& $count 'FAIL', 'TIMEOUT', 'CRASH') failed, $(& $count 'SKIPPED') skipped, $($tests.Count) planned"
+    "Tests: $(& $count 'PASS') passed, $(& $count 'FAIL', 'TIMEOUT', 'CRASH') failed, $(& $count 'SKIPPED') skipped, $(& $count 'PARTIAL') partial, $(& $count 'BLOCKED') blocked, $($tests.Count) planned"
+    $crashes = @($tests | ForEach-Object { Get-InnerCrashes $_ }).Count
+    if ($crashes) { "Crashes inside tests: $crashes" }
+    Get-CoverageLines $tests
     $checks = 0L
     foreach ($unit in $tests) { if ($null -ne $unit.Checks) { $checks += $unit.Checks } }
     if ($checks) { "Checks: $checks" }
@@ -465,7 +497,7 @@ function Write-ValidationFiles([string]$State, [string]$Stop = '', $ExitCode = $
         log = "build/logs/validation/$(Split-Path $v.Directory -Leaf)/validation.log"
         tests = @($v.Units | ForEach-Object {
             [ordered]@{ platform = $_.Platform; group = $_.Row; kind = $_.Kind; name = $_.Name; state = $_.State; seconds = $_.Seconds; checks = $_.Checks
-                        exit_code = $_.Code; reason = $_.Reason; notes = $_.Notes.ToArray(); failures = @(Get-FailureLines $_ 100 $true) } })
+                        exit_code = $_.Code; reason = $_.Reason; notes = $_.Notes.ToArray(); inner_crashes = @(Get-InnerCrashes $_); failures = @(Get-FailureLines $_ 100 $true) } })
     }
     $texts = @{ 'summary.txt' = ((@(Get-ValidationReport $State $Stop) -join "`n") + "`n"); 'summary.json' = (ConvertTo-Json $json -Depth 6) }
     foreach ($name in $texts.Keys) {
@@ -495,12 +527,19 @@ function Complete-Validation([long]$Code, [switch]$Interrupted, [string]$Problem
     $v.Percent = if ($Interrupted -or $missing -or -not $tests.Count) { [Math]::Min($v.Percent, 99) } else { 100 }
     if (-not $Interrupted) { $null = Save-TestHistory $v.History }
 
+    if ($v.Reports) {
+        $v.Log.WriteLine('')
+        $v.Log.WriteLine('===== Storage =====')
+        try { foreach ($line in Complete-PtBrStorage $v $v.Reports) { $v.Log.WriteLine((Protect-ValidationText $line)) } } catch { $v.Log.WriteLine("not measured: $(Protect-ValidationText $_.Exception.Message)") }
+    }
     $v.Log.WriteLine('')
     $v.Log.WriteLine('===== Summary =====')
     foreach ($line in Get-ValidationReport $state $stop) { $v.Log.WriteLine($line) }
     $v.Log.WriteLine("Exit code: $exit")
     foreach ($writer in @($v.Writers.Values) + $v.Log) { $writer.Dispose() }
     Write-ValidationFiles $state $stop $exit
+    $reports = ''
+    if ($v.Reports) { try { $reports = Complete-PtBrArchive $v $v.Reports } catch { $reports = "not made: $(Protect-ValidationText $_.Exception.Message)" } }
     try { [IO.File]::Copy($v.Path, (Join-Path $v.Latest 'validation.log'), $true) } catch { $null = $_ }
 
     Clear-ValidationProgress
@@ -508,6 +547,7 @@ function Complete-Validation([long]$Code, [switch]$Interrupted, [string]$Problem
     if ($v.Verbose) { [Console]::WriteLine('') }
     foreach ($line in Get-ValidationFinalLines $state $stop (Get-ValidationWidth)) { [Console]::WriteLine($line) }
     [Console]::WriteLine('')
+    if ($reports) { [Console]::WriteLine("Reports: $reports") }
     if ([IO.File]::Exists($v.Path)) { [Console]::WriteLine("Log: $($v.Path)") } else { [Console]::WriteLine('error: validation.log of this run no longer exists') }
     [Console]::Out.Flush()
     try { if ($v.Encoding) { [Console]::OutputEncoding = $v.Encoding } } catch { $null = $_ }

@@ -276,6 +276,23 @@ if (-not (Test-Path -LiteralPath $loader)) { Stop-Tool "Missing $loader (run wit
 if (-not (Test-Path -LiteralPath $updater)) { Stop-Tool "Missing $updater (run without -SkipBuild)" }
 $built = (Get-Item -LiteralPath $loader).VersionInfo.ProductVersion
 if ($built -ne $version) { Stop-Tool "13_sentinels_aegis_rim.exe is version $built, CMakeLists.txt says $version (run without -SkipBuild)" }
+# The same as launcher\embed_files.cmake puts into the program.
+function Get-ResourceStamp([string[]]$Files) {
+    [string[]]$lines = foreach ($file in $Files) { '{0} {1}' -f (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path -Leaf $file) }
+    [Array]::Sort($lines, [StringComparer]::Ordinal)
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($lines -join "`n") + "`n")
+    [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)).Replace('-', '').ToLowerInvariant()
+}
+$program = $Latin1.GetString([IO.File]::ReadAllBytes($loader))
+$language = Join-Path $root 'localization\pt-BR'
+$stamps = @{
+    kPortugueseCorpusFiles = @(Join-Path $language 'language.json') + @(Get-ChildItem (Join-Path $language 'texts\*.json'), (Join-Path $language 'sources\*.json')).FullName
+    kPortugueseVisualFiles = @(Get-ChildItem (Join-Path $language 'visual\*.pic')).FullName
+}
+foreach ($list in $stamps.Keys) {
+    if (-not $program.Contains("$list $(Get-ResourceStamp $stamps[$list])")) { Stop-Tool '13_sentinels_aegis_rim.exe has another Portuguese (Brazil) translation than localization\pt-BR (run without -SkipBuild)' }
+}
+if (-not $program.Contains('"released": true,')) { Stop-Tool '13_sentinels_aegis_rim.exe does not offer the Portuguese (Brazil) translation (localization\pt-BR\language.json)' }
 
 New-Item -ItemType Directory -Force $dist | Out-Null
 foreach ($old in @($stage, $symbols, $zip, $shaFile, (Join-Path $dist "$name.sha256"))) {
@@ -358,7 +375,7 @@ $manifest.Add('  Licence: BSD-3-Clause')
 $manifest.Add("  Source:  https://repo.msys2.org/mingw/sources/mingw-w64-angleproject-$($AnglePin.version).src.tar.zst")
 $manifest.Add("  Upstream revision: $($AnglePin.revision)")
 Write-Text (Join-Path $licenses 'MSYS2-PACKAGES.txt') (($manifest -join "`n") + "`n")
-$readme = (Get-Content -LiteralPath (Join-Path $root 'packaging\README.txt') -Raw).Replace('@VERSION@', $version)
+$readme = (Read-Utf8 (Join-Path $root 'packaging\README.txt')).Replace('@VERSION@', $version)
 Write-Text (Join-Path $stage 'README.txt') $readme
 
 Write-Step 'Staging the launcher images'

@@ -33,7 +33,7 @@ typedef struct {
 } ExitGameLayout;
 
 typedef struct {
-    char key[13]; /* the launcher's text language key */
+    char key[13]; /* the launcher's text language key, or ptbr-* for a version's title in Brazilian Portuguese */
     uint32_t width, height, pitch, data_size;
     uint32_t reference[4], reference_crc; /* blocks that tell the language's atlas from the others */
     uint32_t region_count;

@@ -1,48 +1,35 @@
 # Português (Brasil)
 
-Regras e material para a tradução brasileira. **A tradução ainda não existe**: esta pasta tem as configurações, o glossário
-inicial e estas regras. As ferramentas e os formatos estão em [docs/LOCALIZATION.md](../../docs/LOCALIZATION.md).
+A tradução exclusiva para o português do Brasil, feita especificamente para este port e incluída nele. Não é um mod, não
+exige download separado e não é uma tradução oficial. Os textos do jogo, do launcher e dos menus do port estão traduzidos e
+revisados, e as imagens seguem o espanhol oficial: o que é interface está em português, e placas, embalagens e outras
+inscrições do cenário mantêm a arte original. As vozes continuam nos idiomas originais. Esta pasta tem os textos, as imagens, as
+configurações e as regras.
+
+Quem vai corrigir ou continuar a tradução começa por [context/README.md](context/README.md). O caminho até o jogo e as ferramentas estão em
+[docs/LOCALIZATION-PTBR.md](../../docs/LOCALIZATION-PTBR.md).
 
 | Arquivo | O que é |
 | --- | --- |
-| `language.json` | idioma, letras necessárias e identificação do mod gerado |
-| `glossary.json` | termos com tradução decidida; o validador avisa quando um texto usa outra |
-| `texts/<tabela>.json` | as traduções, criado pelo comando `import`; nunca contém os textos originais |
-
-## Fonte
-
-- Traduza do inglês. Consulte o japonês quando o inglês deixar dúvida sobre quem fala, a quem ou em que tom.
-- Não use outra tradução de fãs, em nenhum idioma, como fonte. Não copie trechos de traduções de terceiros.
-- Comece pela versão USA 1.02, que tem a última revisão do inglês.
-
-## O que não pode mudar
-
-- Os valores que o jogo preenche (`%d`, `%s`), na mesma quantidade e na mesma ordem.
-- As marcas de cor, tamanho, posição e botão: `@c(14)…@/c`, `@s(0.95)…@/s`, `@X(-3)`, `@Y(2)`, `@#(2)`. O itálico
-  (`@i…@/i`) pode sair quando não fizer sentido em português.
-- O nome dos botões vem do próprio jogo: não escreva "Círculo" ou "Cruz" no lugar da marca `@#(N)`.
-
-## Quebras de linha e tamanho
-
-- Mantenha o número de linhas do original sempre que der. O português costuma ficar maior: prefira reescrever a frase a
-  passar da largura avisada pelo validador.
-- O aviso de largura compara com a linha mais larga dos idiomas oficiais naquela tabela. Ele não prova que o texto cabe: isso
-  só se vê no jogo.
-
-## Estilo
-
-- Português do Brasil, com a ortografia atual. "Você" como tratamento padrão; varie só quando a relação entre os
-  personagens pedir.
-- Aspas curvas (“ ”), travessão (—) e reticências (…) existem nas fontes do jogo.
-- Menus: verbo no infinitivo ou substantivo, só a primeira palavra com maiúscula ("Carregar jogo").
-- Nomes de personagens, lugares e termos da história: decida uma vez, registre no `glossary.json` e use sempre igual.
-
-## Textos iguais
-
-Textos iguais são entradas separadas de propósito, porque o contexto pode mudar o sentido. Veja `same_text`, `before` e
-`after` no catálogo antes de repetir uma tradução.
+| `language.json` | idioma, letras necessárias e identificação do mod gerado. `released: true` faz o launcher oferecer o idioma |
+| `context/` | guia, estilo, glossário, personagens, decisões, lotes, progresso e revisão; não vai para o programa |
+| `texts/<tabela>.json` | as traduções, criado por `ptbr.py batch import`; nunca contém os textos originais |
+| `sources/sources-<idioma>.json` | hashes que ligam os textos japoneses e chineses aos ingleses e as traduções dos textos que só uma edição tem, criado por `ptbr.py parity --write` |
+| `visual/*.pic` | só os blocos redesenhados das imagens que o jogador precisa ler, criado por `ptbr.py visual --redraw`; a decisão sobre cada imagem fica em `context/PICTURES.json` e a comparação com o espanhol oficial em `context/SPANISH_PARITY.json` |
+| `history/<tabela>.json` | traduções substituídas; não vai para o programa |
 
 ## Estados
 
-- `translated`: traduzido, ainda sem revisão.
-- `reviewed`: lido por outra pessoa, ou pela mesma em outro dia, de preferência com o texto visto no jogo.
+| Estado | O jogo mostra | Sentido |
+| --- | --- | --- |
+| `pending` | não | sem tradução |
+| `translated` | sim | traduzido, sem revisão |
+| `needs_review` | sim | um termo, uma decisão ou a fonte mudou: reler |
+| `reviewed` | sim | relido em outra passada |
+| `validated` | sim | revisado, sem falhas e com os alertas respondidos |
+| `approved` | sim | fechado; mudar exige motivo |
+| `stale` | não | nenhuma versão do jogo tem mais o original |
+| `rejected` | não | precisa ser refeito |
+| `blocked` | não | falta uma resposta |
+| `ignored` | não | fica como no original de propósito |
+| `unsupported` | não | a ferramenta ainda não consegue trocar |

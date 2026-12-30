@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "tsr_png.h"
+#include "localization/text_corpus.h"
 #include "localization/ui_text.h"
 #include "trg/platform.h"
 #include "host.h"
@@ -33,6 +34,15 @@ ImU32 GradeColor(trophies::Grade grade) {
     case trophies::Grade::kUnknown: break;
     }
     return IM_COL32(140, 145, 160, 255);
+}
+
+// The trophy set's names are the game's texts, translated in the corpus and not in the port's own table.
+std::string TrophyText(const std::string& english) {
+    if (localization::PortugueseBrazilSelected()) {
+        const std::string found = localization::TrophyTranslation(english);
+        if (!found.empty()) return found;
+    }
+    return Tr(english);
 }
 
 std::string UnlockDate(int64_t unix_seconds) {
@@ -425,10 +435,10 @@ void TrophyPage::DrawRow(trg::Ui& ui, const trophies::TrophyRow& row, float widt
     const ImVec2 grade_size = fonts.semibold->CalcTextSizeA(help, FLT_MAX, 0, grade);
     draw->AddText(fonts.semibold, help, ImVec2(right - grade_size.x, origin.y + 9 * s), GradeColor(row.grade), grade);
     draw->AddText(fonts.semibold, base, ImVec2(text_x, origin.y + 8 * s),
-                  trg::Col(row.unlocked ? theme.text : theme.dim), Tr(row.name.c_str()), nullptr,
+                  trg::Col(row.unlocked ? theme.text : theme.dim), TrophyText(row.name).c_str(), nullptr,
                   right - grade_size.x - 12 * s - text_x);
     draw->AddText(fonts.regular, help, ImVec2(text_x, origin.y + 26 * s), trg::Col(theme.dim),
-                  Tr(row.detail.c_str()), nullptr, right - text_x);
+                  TrophyText(row.detail).c_str(), nullptr, right - text_x);
     if (row.unlocked) {
         const std::string date = row.unlock_time > 0
                                      ? std::string(Tr("UNLOCKED")) + "  " + UnlockDate(row.unlock_time)

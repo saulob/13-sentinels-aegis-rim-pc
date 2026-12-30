@@ -9,6 +9,7 @@
 #include <set>
 #include <thread>
 
+#include "announced.h"
 #include "drawn_text.h"
 #include "file_browser.h"
 #include "headless_ui.h"
@@ -16,13 +17,20 @@
 #include "install_source.h"
 #include "language_support.h"
 #include "launcher_quit.h"
+#include "localization/text_corpus.h"
+#include "localization/ui_text.h"
 #include "mods_page.h"
 #include "package_browser.h"
+#include "ptbr_defects/defects.h"
 #include "text_language_row.h"
 #include "trg/launcher.h"
 #include "trg/platform.h"
 
 using namespace lab;
+
+extern "C" {
+int ptbr_page_defect = PTBR_PAGE_SOUND;
+}
 
 namespace {
 
@@ -200,7 +208,8 @@ public:
             throw std::runtime_error("not installed: " + id);
         }
         const ImGuiID rows = Rows(int(mod - installed.begin()) + 1, ImHashStr(id.c_str(), 0, page_->ID));
-        return Named(id + "/" + label, ImHashStr(label, 0, std::string_view(label) == "Remove..." ? ImHashStr("Remove this mod", 0, rows) : rows));
+        const char* drawn = std::string_view(label) == "Disable" ? Tr(label) : label; // the one button that is not trg's
+        return Named(id + "/" + label, ImHashStr(drawn, 0, std::string_view(label) == "Remove..." ? ImHashStr("Remove this mod", 0, rows) : rows));
     }
     ImGuiID LanguageBox() const { return Named("Text Language", ImHashStr("##language", 0, ImHashStr("text_language", 0, Rows(0, page_->ID)))); }
     std::string NameOf(ImGuiID id) const {
@@ -278,9 +287,10 @@ public:
         REQUIRE(Reach(id, input));
         Key(Confirm(input), 3);
     }
+    // The rows of the open box are named in the launcher's language.
     void Pick(const char* label, Input input) {
         ImGuiWindow& window = Opened();
-        const ImGuiID id = window.GetID(label);
+        const ImGuiID id = window.GetID(Tr(label));
         if (input == Input::kMouse) {
             const std::optional<ImVec2> at = LocateIn(window, id);
             REQUIRE(at.has_value());
@@ -342,7 +352,7 @@ public:
         text += "last status: " + (statuses.empty() ? "none" : statuses.back()) + "\nlog:\n" + log + "in view now:\n" + LettersInView(*page_) + "\n";
         return text + "the last frame recorded, " + Describe(last_);
     }
-    bool Offers(const char* label) { return LocateIn(Opened(), Opened().GetID(label)).has_value(); }
+    bool Offers(const char* label) { return LocateIn(Opened(), Opened().GetID(Tr(label))).has_value(); }
     std::string StateOf(const std::string& name) {
         const std::vector<std::string> texts = Texts();
         auto at = std::find(texts.begin(), texts.end(), name);
@@ -1155,12 +1165,12 @@ void EndsAtAnyMoment() {
 }
 
 // The checks above tell a message that is shown from one that is not there, is somewhere else or was not recorded.
-void WhatIsAMessage() {
+void WhatIsAMessage(float scale) {
     const ModPort port;
     PutLongPage(port);
     const fs::path good = port.port.Source("good", ModFiles(MadeUpTranslation()));
     const std::string title = "Already installed", text = "its files are complete.";
-    ModsLauncher launcher(port, kEurope100, 1.0f, kWindowSizes[2]);
+    ModsLauncher launcher(port, kEurope100, scale, scale > 1.0f ? kWindowSizes[0] : kWindowSizes[2]);
     launcher.mods.Import(InstallSource::kFolder, good);
     EndsWithMessage(launcher, "Mod installed", "Press Enable to use it.");
     launcher.mods.Import(InstallSource::kFolder, good);
@@ -1191,10 +1201,14 @@ void WhatIsAMessage() {
     import();
     CHECK(launcher.ended.scroll > 0 && place(launcher.ended, title) == "out of view" && place(launcher.after, title) == "shown");
 
-    // Describing the page changes nothing on it.
+    // Describing the page changes nothing on it. The check that follows a change ends whenever its worker does, so it is
+    // waited for: a description made while it runs tells of a worker that is still at it.
+    const Drawn ended = launcher.ended, after = launcher.after;
+    launcher.Settle();
     const int frame = launcher.frame();
-    const Drawn ended = launcher.ended, last = launcher.last();
-    const std::string state = launcher.State(), explained = Explain({title, text}, ended, launcher.after);
+    const Drawn last = launcher.last();
+    const std::string state = launcher.State(), explained = Explain({title, text}, ended, after);
+    CHECK(Has(state, "work: none"));
     CHECK(state == launcher.State() && launcher.frame() == frame && launcher.last().frame == last.frame && launcher.last().texts == last.texts);
     CHECK(Has(state, "after frame " + std::to_string(frame)) && Has(state, "its result was taken in frame " + std::to_string(ended.frame)));
     CHECK(Has(explained, "compared as \"Alreadyinstalled\": out of view in frame " + std::to_string(ended.frame) + ", shown in frame " +
@@ -1378,6 +1392,285 @@ void LanguageRow() {
     }
 }
 
+// ------------------------------------------------------ Portuguese (Brazil) ---
+
+// A made-up corpus in place of the program's own, as finished or not as the test wants it.
+class MadeUpCorpus {
+public:
+    explicit MadeUpCorpus(bool released) {
+        corpus_.released = released;
+        corpus_.texts[kTips]["tips-0000000000-0"] = {"made up", "translated", {}};
+        localization::UseCorpusForTests(&corpus_);
+    }
+    ~MadeUpCorpus() {
+        localization::UseCorpusForTests(nullptr);
+        localization::SetActiveLanguage("");
+    }
+
+private:
+    localization::TextCorpus corpus_;
+};
+constexpr char kPortuguese[] = "portuguese_brazil", kPortugueseLabel[] = "Portugu\xC3\xAAs (Brasil)";
+
+void PortugueseRow(float scale) {
+    for (const ImVec2& size : kWindowSizes) {
+        const About about(SizeName(size));
+        const ModPort port;
+        const Kept kept(port);
+        PutMod(port.mods, MadeUpTranslation());
+        PutMod(port.mods, Picture("picture"));
+        {
+            // The program's own corpus is not finished: nothing is offered, and a choice made elsewhere is kept.
+            const MadeUpCorpus unfinished(false);
+            ModsLauncher launcher(port, kEurope100, scale, size);
+            launcher.settings.SaveNow({{kTextLanguageKey, kPortuguese}, {kSkipIntroKey, "1"}});
+            launcher.language_page = true;
+            launcher.Frames(3);
+            launcher.Press(launcher.LanguageBox(), Input::kMouse);
+            CHECK(!launcher.Offers(kPortugueseLabel) && launcher.Offers("English"));
+            launcher.Key(ImGuiKey_Escape);
+            CHECK(launcher.Shows("is not installed for this version") && launcher.settings.Get(kTextLanguageKey) == kPortuguese);
+            launcher.settings.SaveNow({{kTextLanguageKey, "french"}});
+        }
+        const MadeUpCorpus finished(true);
+        for (const Input input : kInputs) {
+            ModsLauncher launcher(port, kEurope100, scale, size);
+            const About state("the row", [&] { return launcher.State(); });
+            launcher.Do("picture", "Enable", Input::kMouse);
+            launcher.language_page = true;
+            launcher.Frames(3);
+            const auto choose = [&](const char* label) {
+                launcher.Press(launcher.LanguageBox(), input);
+                CHECK(launcher.OnScreen(launcher.Opened()));
+                launcher.Pick(label, input);
+                launcher.Settle();
+            };
+            choose(kPortugueseLabel);
+            CHECK(launcher.settings.Save() && LauncherSettings(launcher.settings.file()).Get(kTextLanguageKey) == kPortuguese && launcher.Shows(kPortugueseLabel));
+            CHECK(launcher.settings.GetBool(kSkipIntroKey, false) && launcher.SavedMods() == "picture");
+            CHECK(!launcher.Shows("is not installed for this version") && launcher.TextsFit());
+            choose("Mod made-up-translation (mod)");
+            CHECK(launcher.mods.EnabledTranslation() == kTranslationId);
+            choose(kPortugueseLabel);
+            CHECK(launcher.mods.EnabledTranslation().empty() && launcher.SavedMods() == "picture");
+            choose("French");
+            CHECK(launcher.settings.Get(kTextLanguageKey) == "french" && !launcher.Shows(kPortugueseLabel));
+            choose(kPortugueseLabel);
+            launcher.language_page = false;
+            launcher.Frames(3);
+            launcher.Do("picture", "Disable", Input::kMouse);
+            CHECK(launcher.Quiet() && launcher.settings.Save());
+        }
+        ModsLauncher again(port, kEurope100, scale, size);
+        again.language_page = true;
+        CHECK(again.Shows(kPortugueseLabel) && again.settings.GetBool(kSkipIntroKey, false) && kept.Same());
+        again.settings.SaveNow({{kTextLanguageKey, "english"}});
+    }
+}
+
+// Portuguese takes the place of the text language that was chosen before it. The Asian edition has two that it can take.
+void PortugueseOverBothChinese() {
+    constexpr char kAsia[] = "CUSA18093-1.00";
+    const MadeUpCorpus finished(true);
+    const ModPort port({kAsia});
+    PutMod(port.mods, Picture("picture"));
+    for (const Input input : kInputs) {
+        ModsLauncher launcher(port, kAsia);
+        launcher.language_page = true;
+        launcher.Frames(3);
+        const auto choose = [&](const char* label) {
+            launcher.Press(launcher.LanguageBox(), input);
+            launcher.Pick(label, input);
+            launcher.Settle();
+        };
+        for (const auto& [label, key] : {std::pair("Simplified Chinese", "schinese"), std::pair("Traditional Chinese", "tchinese")}) {
+            const About about(label);
+            choose(label);
+            choose(kPortugueseLabel);
+            choose(kPortugueseLabel); // a second time changes nothing
+            CHECK(launcher.settings.Save());
+            const LauncherSettings saved(launcher.settings.file());
+            CHECK(saved.Get(kTextLanguageKey) == kPortuguese && saved.Get(kReplacedLanguageKey) == key && GameLanguagePreference(saved) == key);
+            choose(label);
+            CHECK(launcher.settings.Get(kReplacedLanguageKey).empty() && GameLanguagePreference(launcher.settings) == key);
+        }
+    }
+}
+
+// A made-up game whose one letter page Portuguese knows, and the mod "fonts" with a font that cannot take its letters.
+class UnfitFont {
+public:
+    UnfitFont(const ModPort& port, const char* key) {
+        const std::string page(kGlyphPageSize, '\0');
+        std::string boot(kBootImageMagic);
+        AppendLe(boot, uint64_t(page.size()));
+        Write(port.port.Paths(Build(key)).image_dir / "boot.bin", boot + page);
+        places_ = {{kLetters, 0, Sha256(page), {56, 7, 0}}};
+        localization::UseFontPlacesForTests(&places_);
+        ModSource fonts = EmptyMod("fonts", ModType::kResources, {key});
+        AddFile(fonts, kLetters, Texture("other letters"), Texture("letters"));
+        PutMod(port.mods, fonts);
+    }
+    ~UnfitFont() { localization::UseFontPlacesForTests(nullptr); }
+
+private:
+    std::vector<localization::FontPlace> places_;
+};
+
+// How often the log has said so after each step; nothing else may be said about a font.
+size_t FontsTold(const ModsLauncher& launcher) {
+    const auto count = [&](std::string_view part) {
+        size_t found = 0;
+        for (size_t at = launcher.log.find(part); at != std::string::npos; at = launcher.log.find(part, at + 1)) ++found;
+        return found;
+    };
+    const size_t told = count("mod Mod fonts: Portuguese (Brazil) does not use its other/font.ftx: ");
+    CHECK(count("does not use its") == told);
+    return told;
+}
+
+void Choose(ModsLauncher& launcher, const char* label) {
+    launcher.language_page = true;
+    launcher.Frames(3);
+    launcher.Press(launcher.LanguageBox(), Input::kMouse);
+    launcher.Pick(label, Input::kMouse);
+    launcher.Settle();
+}
+
+// english fonts on, PT, PT again, French, PT, English, PT, a translation mod, PT, then a new launcher in PT and in English.
+std::vector<size_t> FontLogSteps() {
+    const MadeUpCorpus finished(true);
+    const ModPort port;
+    const UnfitFont unfit(port, kEurope100);
+    PutMod(port.mods, MadeUpTranslation());
+    std::vector<size_t> told;
+    {
+        ModsLauncher launcher(port);
+        const About state("the log", [&] { return launcher.State() + "\n" + launcher.log; });
+        launcher.Do("fonts", "Enable", Input::kMouse);
+        told.push_back(FontsTold(launcher));
+        for (const char* label : {kPortugueseLabel, kPortugueseLabel, "French", kPortugueseLabel, "English", kPortugueseLabel,
+                                  "Mod made-up-translation (mod)", kPortugueseLabel}) {
+            Choose(launcher, label);
+            told.push_back(FontsTold(launcher));
+        }
+        CHECK(launcher.settings.Save());
+    }
+    const LauncherSettings saved(port.port.folder() / "user" / "tsr.ini");
+    CHECK(saved.Get(kTextLanguageKey) == kPortuguese && saved.Get(kReplacedLanguageKey) == "english");
+    for (const char* language : {kPortuguese, "english"}) {
+        localization::SetActiveLanguage(language); // as the launcher does when it starts
+        LauncherSettings(saved.file()).SaveNow({{kTextLanguageKey, language}, {kReplacedLanguageKey, ""}});
+        ModsLauncher again(port);
+        told.push_back(FontsTold(again));
+    }
+    return told;
+}
+
+void PortugueseFontLog() {
+    const std::vector<size_t> wanted = {0, 1, 1, 1, 2, 2, 3, 3, 4, 1, 0};
+    CHECK(FontLogSteps() == wanted);
+}
+
+// The Asian edition's two Chinese, each on its own, with archives of its own texts.
+void PortugueseFontLogInChinese() {
+    constexpr char kAsia[] = "CUSA18093-1.00";
+    const MadeUpCorpus finished(true);
+    const ModPort port({kAsia});
+    for (const auto& file : fs::directory_iterator(port.port.Paths(Build(kAsia)).app0)) {
+        if (file.path().extension() == ".CPK") Write(file.path(), Archive(TextEntries("Chinese")));
+    }
+    const UnfitFont unfit(port, kAsia);
+    ModsLauncher launcher(port, kAsia);
+    const About state("the log", [&] { return launcher.State() + "\n" + launcher.log; });
+    launcher.Do("fonts", "Enable", Input::kMouse);
+    std::vector<size_t> told = {FontsTold(launcher)};
+    for (const char* label : {"Simplified Chinese", kPortugueseLabel, "Traditional Chinese", kPortugueseLabel, "Simplified Chinese", kPortugueseLabel}) {
+        Choose(launcher, label);
+        told.push_back(FontsTold(launcher));
+    }
+    CHECK(told == std::vector<size_t>({0, 0, 1, 1, 2, 2, 3}));
+}
+
+// Each defect is seen by the very count it spoils. A step that could not run fails the scenario and proves nothing.
+void PortugueseFontLogCounterproofs() {
+    struct Sound {
+        ~Sound() { ptbr_page_defect = PTBR_PAGE_SOUND; }
+    } sound;
+    const auto steps = [](PtbrPageDefect defect) {
+        const About about("page defect " + std::to_string(int(defect)));
+        ptbr_page_defect = defect;
+        std::vector<size_t> told = FontLogSteps();
+        CHECK(told.size() == 11);
+        told.resize(11);
+        return told;
+    };
+    CHECK(steps(PTBR_PAGE_TELLS_ANY_LANGUAGE)[0] == 1);  // told in English
+    CHECK(steps(PTBR_PAGE_TELLS_ONLY_AT_THE_END)[1] == 0); // Portuguese chosen after the check says nothing
+    const std::vector<size_t> kept = steps(PTBR_PAGE_KEEPS_THE_CHECK);
+    CHECK(kept[1] == 1 && kept[4] == 1);
+    CHECK(steps(PTBR_PAGE_TELLS_EVERY_FRAME)[2] > 1);
+}
+
+// The row names the mod whose font cannot take the letters of Portuguese, only while it is so.
+void PortugueseWithoutItsFont() {
+    const MadeUpCorpus finished(true);
+    const ModPort port;
+    const UnfitFont unfit(port, kEurope100);
+    PutMod(port.mods, Picture("picture"));
+    ModsLauncher launcher(port);
+    const About state("the row", [&] { return launcher.State(); });
+    const auto told = [&](const char* language) {
+        launcher.settings.SaveNow({{kTextLanguageKey, language}});
+        launcher.language_page = true;
+        launcher.Frames(3);
+        launcher.Settle();
+        const bool shown = launcher.Shows("is shown in the game's own font: the font of Mod fonts cannot take its letters");
+        launcher.language_page = false;
+        launcher.Frames(3);
+        return shown;
+    };
+    launcher.Do("picture", "Enable", Input::kMouse);
+    CHECK(!told(kPortuguese));
+    launcher.Do("fonts", "Enable", Input::kMouse);
+    CHECK(told(kPortuguese) && !told("english"));
+    launcher.Do("fonts", "Disable", Input::kMouse);
+    CHECK(!told(kPortuguese));
+}
+
+// What the page says about a mod is in Portuguese to the last word: the next step after an import and the reason of a refusal.
+void MessagesInPortuguese(float scale) {
+    const MadeUpCorpus finished(true);
+    const ModPort port;
+    PutLongPage(port);
+    const fs::path good = port.port.Source("good", ModFiles(MadeUpTranslation()));
+    localization::SetActiveLanguage(kPortuguese);
+    trg::SetTranslator(&localization::TranslateLauncherText);
+    ModsLauncher launcher(port, kEurope100, scale, kWindowSizes[2]);
+    launcher.mods.Import(InstallSource::kFolder, good);
+    EndsWithMessage(launcher, "Mod instalado", "Aperte Ativar para us\xC3\xA1-lo.");
+    CHECK(!launcher.Shows("Press Enable"));
+    launcher.mods.Enable("needs-another");
+    launcher.Settle();
+    CHECK(launcher.InView("N\xC3\xA3o foi poss\xC3\xADvel ativar Mod needs-another"));
+    CHECK(launcher.InView("Ele precisa do mod \"a-mod-that-is-not-installed\", que n\xC3\xA3o est\xC3\xA1 em uso."));
+    CHECK(!launcher.Shows("It requires"));
+}
+
+// The launcher speaks the language its settings have after a reset, before it is started again.
+void ResetLeavesPortuguese() {
+    const MadeUpCorpus finished(true);
+    const TempFolder temp;
+    LauncherSettings settings(temp.path() / "tsr.ini");
+    settings.SaveNow({{kTextLanguageKey, kPortuguese}, {kReplacedLanguageKey, "french"}});
+    localization::SetActiveLanguage(kPortuguese);
+    const std::string english = "Reset all settings";
+    CHECK(localization::TranslateLauncherText(english.c_str()) != english);
+    ResetSettings(settings);
+    CHECK(settings.Get(kTextLanguageKey) == "english" && settings.Get(kReplacedLanguageKey).empty());
+    CHECK(localization::TranslateLauncherText(english.c_str()) == english);
+}
+
 constexpr Scenario kScenarios[] = {
     {131, "the Mods page", ThePage},
     {132, "installing from a PKG file", ImportPackage},
@@ -1395,14 +1688,28 @@ constexpr Scenario kScenarios[] = {
     {141, "error messages", Messages},
     {142, "progress, and nothing else meanwhile", Progress},
     {212, "a change ends at any moment", EndsAtAnyMoment},
-    {213, "what is taken for a message", WhatIsAMessage},
+    {213, "what is taken for a message", [] { WhatIsAMessage(1.0f); }},
+    {414, "what is taken for a message at 150%", [] { WhatIsAMessage(1.5f); }},
+    {415, "what is taken for a message at 225%", [] { WhatIsAMessage(2.25f); }},
     {214, "progress labels of any length", ProgressLabels},
     {143, "cancelling", Cancelling},
     {144, "confirming a removal", ConfirmRemoval},
     {145, "the choice is kept", Persistence},
     {181, "translations in Text Language", LanguageRow},
+    {411, "Portuguese (Brazil) in Text Language at 100%", [] { PortugueseRow(1.0f); }},
+    {412, "Portuguese (Brazil) in Text Language at 150%", [] { PortugueseRow(1.5f); }},
+    {413, "Portuguese (Brazil) in Text Language at 225%", [] { PortugueseRow(2.25f); }},
+    {416, "Portuguese (Brazil) in the place of either Chinese", PortugueseOverBothChinese},
+    {417, "a mod with the font Portuguese (Brazil) needs", PortugueseWithoutItsFont},
+    {941, "messages of the Mods page in Portuguese at 100%", [] { MessagesInPortuguese(1.0f); }},
+    {942, "messages of the Mods page in Portuguese at 150%", [] { MessagesInPortuguese(1.5f); }},
+    {943, "messages of the Mods page in Portuguese at 225%", [] { MessagesInPortuguese(2.25f); }},
+    {418, "Reset all settings leaves Portuguese (Brazil)", ResetLeavesPortuguese},
+    {964, "the log of a font Portuguese (Brazil) cannot use, language by language and after a restart", PortugueseFontLog},
+    {965, "the same in Simplified and Traditional Chinese", PortugueseFontLogInChinese},
+    {966, "counterproof: each defect of that log is seen", PortugueseFontLogCounterproofs},
 };
 
 } // namespace
 
-int main() { return RunScenarios("mods ui", kScenarios); }
+int main(int argc, char** argv) { return RunAnnounced<kScenarios>("mods ui", argc, argv); }

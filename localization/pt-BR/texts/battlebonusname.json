@@ -1,0 +1,14 @@
+{
+ "format": 1,
+ "table": "fms/battlebonusname.fms",
+ "entries": {
+  "battlebonusname-1466366dae-0": {"text":"500 golpes seguidos","state":"reviewed"},
+  "battlebonusname-1b05c27092-0": {"text":"Primeira vitória","state":"reviewed"},
+  "battlebonusname-32c78c96d0-0": {"text":"Bônus de sequência","state":"reviewed"},
+  "battlebonusname-4fe6a8d78f-0": {"text":"2000 golpes seguidos","state":"reviewed"},
+  "battlebonusname-58daac7ff4-0": {"text":"Pontuação base","state":"reviewed"},
+  "battlebonusname-665a084f8b-0": {"text":"1000 golpes seguidos","state":"reviewed"},
+  "battlebonusname-c9b3c38247-0": {"text":"Total","state":"reviewed"},
+  "battlebonusname-f86df1823f-0": {"text":"Número de inimigos","state":"reviewed"}
+ }
+}

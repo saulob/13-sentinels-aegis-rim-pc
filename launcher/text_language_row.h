@@ -7,5 +7,7 @@
 namespace tsr {
 
 void TextLanguageRow(trg::Ui& ui, const LauncherSettings& settings, const LanguageSupport& languages, ModsPage& mods);
+// Every setting back to its default, and the launcher in the language that follows from it.
+void ResetSettings(LauncherSettings& settings);
 
 } // namespace tsr

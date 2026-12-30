@@ -8,7 +8,8 @@ run_test() {
     printf '\n==> Test %s\n' "$name"
     if [[ -z $why ]]; then
         # One stream: wsl.exe cuts the lines of two into each other, and a cut TEST-RESULT is lost.
-        (cd "$folder" && exec timeout -k 10 "$limit" "./$name" 2>&1) || code=$?
+        # A core limit of 1 refuses the dump of a crash, gigabytes under WSL; the test's own report of it stays.
+        (cd "$folder" && exec prlimit --core=1:1 timeout -k 10 "$limit" "./$name" 2>&1) || code=$?
         case $code in
             0) ;;
             124 | 137) why="timed out after $limit s" ;;

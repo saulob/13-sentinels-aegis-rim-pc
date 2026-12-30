@@ -4,12 +4,14 @@
 
 #include <deque>
 #include <filesystem>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "cpk_patch.h"
+#include "mods/generated_file.h"
 #include "mods/mod_store.h"
 
 namespace tsr::mods {
@@ -55,11 +57,13 @@ std::string FitProblem(const InstalledMod& mod, const GameBuild& build, const La
 std::string SourceProblem(const InstalledMod& mod, const GameBuild& build, const LanguageArchives& game,
                           const ModProgress& progress = {});
 
-// A range of an archive and where its bytes come from: memory, or a file of a mod when `data` is null.
+// A range of an archive and where its bytes come from: memory, a file made when it is read, or a file of a mod.
 struct OverlayPiece {
     uint64_t offset = 0, size = 0;
     const std::vector<uint8_t>* data = nullptr;
     std::filesystem::path file;
+    std::string path; // the entry it holds, empty for the archive's own tables
+    const GeneratedFile* generated = nullptr;
 };
 struct ArchiveReplacement {
     std::string archive;
@@ -72,11 +76,26 @@ struct ModOverlay {
     std::vector<std::string> notes; // for the log and the player
     size_t painted = 0;             // textures of the mods the Xbox icons were painted on
     std::deque<std::vector<uint8_t>> memory;
+    std::vector<std::shared_ptr<const GeneratedFile>> generated;
 };
 
-// What the game reads with these mods in use. Where the Xbox icons are installed they are painted on the mods' textures
-// too; a texture whose own art is where an icon goes keeps its art, with a note. False when a file cannot be read.
+// A file made in memory, or when it is read, that takes an entry's place as a mod's file does, and the place of a mod's file.
+// One made when it is read already has the controller icons it is to have.
+struct MemoryEntry {
+    std::string path;
+    std::vector<uint8_t> data;
+    std::shared_ptr<const GeneratedFile> generated;
+};
+
+struct MadeFiles {
+    std::vector<MemoryEntry> entries;
+    std::vector<std::string> left_out; // the fonts the game keeps: the mods' files and letter records for them are not used
+};
+
+// What the game reads with these mods, and the files made in memory, in use. Where the Xbox icons are installed they are
+// painted on the replaced textures too; a texture whose own art is where an icon goes keeps its art, with a note. False
+// when a file cannot be read.
 bool ComposeOverlay(std::span<const InstalledMod* const> mods, const GameBuild& build, const LanguageArchives& game,
-                    ModOverlay& out, std::string* error);
+                    ModOverlay& out, std::string* error, MadeFiles made = {});
 
 } // namespace tsr::mods

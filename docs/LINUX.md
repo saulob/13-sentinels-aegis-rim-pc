@@ -22,7 +22,10 @@ the `.CPK` archives. It holds a base game, an update alone, or a base game with 
 Its files are copied, so it can be moved or deleted once the installation is complete
 ([README](../README.md#installing-from-an-extracted-folder)). See also `packaging/README-linux.txt`.
 
-Mods and translations are the same as on Windows: the **Mods** page installs a translation's `.pkg`, its extracted folder or a
+The [Exclusive Brazilian Portuguese Translation](../README.md#exclusive-brazilian-portuguese-translation) is part of the
+program, as on Windows: **Gameplay → Text Language → Português (Brasil)**, with nothing to download or install.
+
+Mods and other translations are the same as on Windows: the **Mods** page installs a translation's `.pkg`, its extracted folder or a
 mod folder into `user/mods` ([README](../README.md#mods-and-translations), [MODS.md](MODS.md)).
 
 Cheats are the same too: the launcher's **Cheats** page chooses what is on at every start, and the game's Options menu (F10, or
@@ -68,8 +71,8 @@ pins change.
 | --- | --- |
 | `tools/build.sh` | fetches `gpu/deps.txt`, builds FFmpeg once, builds `build/cmake/linux/bin/13_sentinels_aegis_rim` |
 | `tools/build.sh --run [args...]` | builds, starts that loader and ends with `Full log: <full path>` of the run's log, kept even with Detailed logging off |
-| `tools/build.sh --test` | also builds and runs the 38 headless Linux tests (`TSR_TEST_IMAGES`: the real boot images of the nine builds) |
-| `tools/test-linux.sh [--test-jobs N] TEST...` | brings a Linux mirror of the checkout up to date and builds and runs only those tests there, N at a time |
+| `tools/build.sh --test` | also builds and runs all the headless Linux tests (`TSR_TEST_IMAGES`: the real boot images of the nine builds) |
+| `tools/test-linux.sh [--test-jobs N] TEST...` | brings a Linux mirror of the checkout up to date, reading only what changed since the last run, and builds and runs only those tests there, N at a time |
 | `tools/package-linux.sh` | `dist/13SentinelsAegisRimPC-v<version>-x86_64.AppImage` and `.sha256`; debug symbols in `dist/<name>-symbols/` |
 | `tools/package-linux.sh --self-test` | runs every release check on fixtures that must pass and fixtures that must fail |
 | `tools\package-release.ps1` (Windows) | the Windows ZIP and this AppImage in one run (below) |
@@ -107,7 +110,8 @@ downloads are kept under `build/`.
 
 `tools\test.ps1 -Issue 7` builds and runs only the test programs listed for that issue in `tools\test.ps1` (`$issues`),
 on Windows and in `UbuntuBuild`; `-Issue 3,5` takes several, `-Platform Windows|Linux|All` limits the platforms and
-`-List` only names the programs. The game is not built. The last line on the terminal is the path of the run's
+`-List` only names the programs. The game is built only when a test reads the program itself, as
+`tsr-ptbr-product-tests` of `-Group PtBrFinalReview` does. The last line on the terminal is the path of the run's
 `validation.log`, which alone holds everything needed to look into a failure (below). Exit codes: 0 every test passed on
 every platform asked for, 1 a test or its build failed, 3 a platform could not be tested (for example without
 `UbuntuBuild`).
@@ -220,6 +224,7 @@ contracts to be identical.
 | Nine builds (USA 1.00/1.01/1.02, Europe 1.00/1.01, Japan 1.00/1.03/1.04, Asia 1.00), Install Game and Install Update from a `.pkg` or an extracted folder, Remove Update, cross-CUSA update refusal, active build choice | same code and tables |
 | Skip Intro, Exit Game, render resolutions (480p to 4K) and the PS4 Pro path, 60 FPS, LZCNT rewrite, BMI1 and MOVBE emulation, GPU command snapshots | same code and site tables |
 | Xbox and PlayStation prompts, Japanese Menu Buttons (Circle confirms, Cross cancels; Controls page), controllers (SDL3), text languages, voice behaviour | same code and patches |
+| Exclusive Brazilian Portuguese Translation: texts, redrawn pictures, launcher and in-game menus | same code and embedded files; nothing is unpacked, so the AppImage stays read-only |
 | Cheats, on the launcher's page and in the Options menu | same code and site tables |
 | Aspect Ratio, True Ultrawide, True Aspect Ratio, on the launcher's pages and in the Options menu | same code and site tables |
 | Saves per TITLE_ID, prologue demo transfer, trophies | same code; files under `user/` |

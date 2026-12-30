@@ -1343,7 +1343,7 @@ void Diagnostics() {
         const Ini file(ini);
         return SettingsSummary(LauncherSettings(file.file), &SupportedBuilds().front(), LanguagesOf({}, &SupportedBuilds().front()), run);
     };
-    TsrRunSettings run{"label", 1920, 1080, "native", 0, nullptr};
+    TsrRunSettings run{"label", 1920, 1080, "native", 0, nullptr, nullptr};
     CHECK(Has(line(kOff, &run), "Japanese menu buttons off\n"));
     CHECK(Has(line(kOn, &run), "Japanese menu buttons off (requested, unavailable)\n"));
     run.circle_confirms = 1;

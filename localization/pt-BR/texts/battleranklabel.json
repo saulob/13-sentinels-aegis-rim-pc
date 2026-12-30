@@ -1,0 +1,9 @@
+{
+ "format": 1,
+ "table": "fms/battleranklabel.fms",
+ "entries": {
+  "battleranklabel-374780e206-0": {"text":"DANO: TERMINAL","state":"reviewed"},
+  "battleranklabel-8e0e39e0cc-0": {"text":"DANO: SENTINELA","state":"reviewed"},
+  "battleranklabel-9d54e81f2e-0": {"text":"DANO: CIDADE","state":"reviewed"}
+ }
+}

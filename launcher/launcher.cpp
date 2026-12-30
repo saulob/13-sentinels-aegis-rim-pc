@@ -62,6 +62,7 @@
 #include "settings.h"
 #include "shift_key.h"
 #include "text_language_row.h"
+#include "tsr_ptbr.h"
 #include "trophy_page.h"
 #include "update_config.h"
 #include "updater/update_ui.h"
@@ -77,8 +78,6 @@ ImGuiKey ImGui_ImplSDL3_KeyEventToImGuiKey(SDL_Keycode keycode, SDL_Scancode sca
 
 namespace tsr {
 namespace {
-
-const char* TranslateLauncherText(const char* english) { return Tr(english); }
 
 const ImVec4 kAccent = ImVec4(kAccentRed / 255.0f, kAccentGreen / 255.0f, kAccentBlue / 255.0f, 1.0f);
 const ImVec4 kActionEdge = ImVec4(kTealRed / 255.0f, kTealGreen / 255.0f, kTealBlue / 255.0f, 1.0f);
@@ -384,7 +383,7 @@ public:
             [this](const std::string& text, double seconds) { launcher_->SetStatus(text, seconds); },
             [](const std::string& line) { Log("%s", line.c_str()); }});
         RefreshMods();
-        trg::SetTranslator(&TranslateLauncherText);
+        trg::SetTranslator(&localization::TranslateLauncherText);
         launcher_ = std::make_unique<trg::Launcher>(MakeConfig());
         updater_ = std::make_unique<trg::update::UpdateController>(MakeUpdateConfig(InstallDir()));
         updater_->StartCheck();
@@ -1407,7 +1406,7 @@ private:
         }
         if (ui.ConfirmRow("Reset settings", "Put the launcher and display settings back to their defaults.",
                           "Reset all settings", "Put every setting back to its default?", "Reset")) {
-            settings_.ResetToDefaults();
+            ResetSettings(settings_);
             launcher_->SetStatus("Settings reset to defaults. Save or press Play to keep them.", 6.0);
             Log("settings reset to defaults (pending)");
         }
@@ -1605,6 +1604,7 @@ TsrLauncherResult tsr::RunLauncher(const TsrLauncherConfig& launched_with, const
         Log("an interrupted installation was put in order");
     }
     LauncherSettings settings(SettingsPath(*config));
+    tsr_ui_language_start(Utf8(settings.file()).c_str());
     if (mods::RecoverMods(settings.file().parent_path() / mods::kModsFolder)) {
         Log("an interrupted change to the mods was put in order");
     }

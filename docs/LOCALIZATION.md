@@ -4,8 +4,12 @@
 them, checks them, and makes a [mod](MODS.md) the launcher installs. It needs Python 3.8 or newer and nothing else. The
 game is only read.
 
-There is no finished translation in this repository. `localization/pt-BR` holds the settings, glossary and rules for a
-future Brazilian Portuguese one, and no translated texts yet.
+Brazilian Portuguese is included as an exclusive built-in translation developed specifically for this PC port. It needs
+no mod and no separate download. Its texts, glossary and other resources are maintained under `localization/pt-BR`, and
+[LOCALIZATION-PTBR.md](LOCALIZATION-PTBR.md) describes how it works.
+
+Additional community translations can use the localization and [modding](MODS.md) formats documented below. The formats of
+the game's own files are in [LOCALIZATION-FORMATS.md](LOCALIZATION-FORMATS.md).
 
 ## The steps
 
@@ -55,7 +59,7 @@ A catalog entry in the work folder:
 }
 ```
 
-Fill in `translation`, and `state` with `translated` or `reviewed`. The rest is for reading. The table's `kind` at the
+Fill in `translation`, and `state` with `translated`, `reviewed` or `validated`; texts in another state are not used. The rest is for reading. The table's `kind` at the
 top of the file says what its texts are: dialogue, menus, Mystery Files and so on.
 
 The id is made from the table, the original text and which of its equal texts in the table it is. The order of the
@@ -66,7 +70,8 @@ Equal texts are separate entries on purpose, because two characters may say the 
 `same_text` lists the others, and nothing is copied between them.
 
 `localization/<language>/` has `language.json` (tag, name, the game language it replaces, the letters it needs, and the
-mod's id, name, version and author), `glossary.json`, and `texts/<table>.json` once something was imported.
+mod's id, name, version and author), `context/GLOSSARY.json` or `glossary.json`, and `texts/<table>.json` once something was
+imported.
 
 ## What is checked
 
@@ -98,7 +103,7 @@ A line break is a real one (`\n` in JSON). Tables that every official western tr
 and not extracted.
 
 **Fonts.** Texts are drawn from three textures (`other/font.ftx`, `fontbt.ftx`, `fontdigi.ftx`). For each character the
-executable has a record: the cell of the texture, its width and its offset. The records of U+0000 to U+00FF are what a
+executable has a record: the cell of the texture, its width and its offsets to the right and down. The records of U+0000 to U+00FF are what a
 mod's `glyphs` change. For a letter the fonts lack, [glyphs.py](../tools/localization/glyphs.py) draws it into a free
 cell of the player's own font, from the font's letter and the accent of another of its letters, and makes its record.
 Every other letter keeps its picture and record.
@@ -110,8 +115,9 @@ The Japanese and Asian versions have `font` and `fontbt` only: there is no `font
 and Simplified Chinese each have a texture and records of their own. The tools draw the missing letters into the font of
 the language the texts came from, so such a mod is for that version and language only.
 
-**Pictures with text** are in textures, such as the title menu, the battle interface and the built-in manual. The tools
-count them but do not edit them. `scripts/prompts/ftex.py` shows them as PNG.
+**Pictures with text** are in textures, such as the title menu, the battle interface and the built-in manual. `localize.py`
+counts them but does not edit them; those of the built-in Brazilian Portuguese are made with `ptbr.py visual`
+([LOCALIZATION-PTBR.md](LOCALIZATION-PTBR.md#pictures-and-videos)). `scripts/prompts/ftex.py` shows them as PNG.
 
 ## Which version to start from
 
@@ -125,9 +131,12 @@ The numbers below come from `report` on the real files, with English texts. Word
 
 USA 1.02 is the best start: it has the last revision of the English texts. After it, Europe 1.01 needs 452 more texts
 (1,712 words) and the two 1.00 versions 674 more (4,243 words), and everything else is shared. English is the source;
-the Japanese texts are for reference where the English leaves a doubt. Do not translate from another fan translation.
+the Japanese texts are for reference where the English leaves a doubt. Do not translate from another fan translation. The built-in Brazilian Portuguese one covers all
+of them.
 
 ## Before a translation is called ready
+
+This is for translations made as mods.
 
 1. `validate` without errors for every version the mod names, and `build` without `--allow-missing`.
 2. The six added letters, long lines, choices and battle subtitles seen in the game.

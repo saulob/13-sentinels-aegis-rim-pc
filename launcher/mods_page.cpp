@@ -21,7 +21,9 @@ constexpr double kStatusSeconds = 8.0;
 
 bool Contains(const std::vector<std::string>& ids, std::string_view id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); }
 
-std::string Sentence(std::string text) {
+// A reason of the port as a sentence in the player's language: it is looked up as the port wrote it.
+std::string Sentence(const std::string& reason) {
+    std::string text = TrValue(reason);
     if (!text.empty() && text[0] >= 'a' && text[0] <= 'z') {
         text[0] = char(text[0] - 'a' + 'A');
     }
@@ -54,6 +56,9 @@ struct ModsPage::Check {
     std::vector<std::string> enabled;
     std::unique_ptr<mods::ModSession> session;
     std::vector<std::string> notes;
+    std::vector<localization::FontLeftOut> fonts_left_out;
+    std::string language; // the game language it was made for
+    bool fonts_told = false;
     std::string problem; // the mods cannot be used at all
 
     // What the game would do if it started now, the Xbox icons on the mods' textures included.
@@ -70,6 +75,9 @@ struct ModsPage::Check {
             problem = "the mods' files cannot be read";
         }
         notes = std::move(overlay.notes);
+        if (!session->cancelled && problem.empty()) {
+            fonts_left_out = localization::FontsLeftOut(*session, build, paths.image_dir);
+        }
     }
     bool Uses(std::string_view id) const {
         return problem.empty() && std::any_of(session->plan.applied.begin(), session->plan.applied.end(), [&](const auto* mod) { return mod->id == id; });
@@ -170,6 +178,16 @@ void ModsPage::Poll(bool idle) {
             stale_ = true;
         }
     }
+    // A check is of one game language, and Portuguese (Brazil) may be chosen before or after it ends.
+    if (checked_ && checked_->language != GameLanguagePreference(settings_)) {
+        checked_.reset();
+        stale_ = true;
+    } else if (checked_ && !checked_->fonts_told && localization::PortugueseBrazilSelected()) {
+        checked_->fonts_told = true;
+        for (const localization::FontLeftOut& font : checked_->fonts_left_out) {
+            hooks_.log("mod " + font.mod + ": Portuguese (Brazil) does not use its " + font.texture + ": " + font.why);
+        }
+    }
     if (change_.Finish() != trg::Task::State::kIdle) {
         FinishChange();
     }
@@ -190,8 +208,9 @@ void ModsPage::Poll(bool idle) {
     stale_ = false;
     checking_ = std::make_shared<Check>();
     checking_->enabled = EnabledIds();
+    checking_->language = GameLanguagePreference(settings_);
     check_.Start("Checking the mods...", [check = checking_, folder = mods_, paths = paths_, build = build_,
-                                          language = settings_.Get(kTextLanguageKey)](trg::Task& task) {
+                                          language = checking_->language](trg::Task& task) {
         check->Run(folder, paths, *build, language, task);
         return std::string();
     });
@@ -248,7 +267,7 @@ void ModsPage::EnableWith(const std::string& id, std::vector<std::string> enable
     change->id = id;
     change->label = "Checking the mod...";
     change->check.enabled = std::move(enabled);
-    change->work = [folder = mods_, paths = paths_, build = build_, language = settings_.Get(kTextLanguageKey)](Change& self, trg::Task& task) {
+    change->work = [folder = mods_, paths = paths_, build = build_, language = GameLanguagePreference(settings_)](Change& self, trg::Task& task) {
         self.check.Run(folder, paths, *build, language, task);
     };
     Start(std::move(change));
@@ -270,7 +289,7 @@ void ModsPage::Disable(const std::string& id) {
     Reload();
 }
 
-void ModsPage::UseGameLanguage(const std::string& text_language) {
+void ModsPage::UseGameLanguage(const std::string& text_language, const std::string& replaced) {
     std::vector<std::string> enabled = EnabledIds();
     const size_t translations = std::erase_if(enabled, [this](const std::string& id) {
         const mods::InstalledMod* mod = mods::FindMod(installed_, id);
@@ -278,13 +297,14 @@ void ModsPage::UseGameLanguage(const std::string& text_language) {
     });
     if (!translations) {
         settings_.Set(kTextLanguageKey, text_language);
+        settings_.Set(kReplacedLanguageKey, replaced);
         return;
     }
     if (!Allowed()) {
         return;
     }
     const std::string list = mods::FormatModList(enabled);
-    if (!settings_.SaveNow({{kEnabledModsKey, list}, {kTextLanguageKey, text_language}})) {
+    if (!settings_.SaveNow({{kEnabledModsKey, list}, {kTextLanguageKey, text_language}, {kReplacedLanguageKey, replaced}})) {
         hooks_.status("The settings file cannot be written.", kStatusSeconds);
         return;
     }
@@ -388,6 +408,10 @@ std::string ModsPage::EnabledTranslation(std::string* problem) const {
     return {};
 }
 
+const localization::FontLeftOut* ModsPage::FontOfModLeftOut() const {
+    return checked_ && !stale_ && !checked_->fonts_left_out.empty() ? &checked_->fonts_left_out.front() : nullptr;
+}
+
 std::string ModsPage::StateText(const mods::InstalledMod& mod, bool& can_enable) const {
     can_enable = false;
     if (!mod.usable()) {
@@ -418,12 +442,12 @@ ModsPage::Action ModsPage::DrawMod(trg::Ui& ui, const mods::InstalledMod& mod) c
     if (mod.usable()) {
         std::string facts = "Version " + manifest.version;
         if (!manifest.author.empty()) {
-            facts += kMiddleDot + ("by " + manifest.author);
+            facts += kMiddleDot + (std::string(Tr("by")) + " " + manifest.author);
         }
         if (manifest.type == mods::ModType::kTranslation) {
             facts += kMiddleDot + manifest.language_name;
         }
-        ui.Help((facts + kMiddleDot + "for " + LabelsOf(manifest, builds_)).c_str());
+        ui.Help((facts + kMiddleDot + std::string(Tr("for")) + " " + LabelsOf(manifest, builds_)).c_str());
         if (!manifest.description.empty()) {
             ui.Help(manifest.description.c_str());
         }

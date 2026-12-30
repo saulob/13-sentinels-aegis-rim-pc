@@ -28,10 +28,17 @@ constexpr size_t kRepeatNoticeBytes = 48;
 // src/loader.c and launcher/launcher.cpp write these.
 constexpr std::string_view kGameStartMarks[] = {"Launcher: closed, starting the game", "TSR: game build"};
 constexpr std::string_view kCrashMark = "FATAL ";
-constexpr std::string_view kModLine = "Mods: ";
+constexpr std::string_view kModLines[] = {"Mods: ", "PTBR"}, kReadFileLine = "PTBR_RESOURCE_READ";
 constexpr std::string_view kReasonLine = "Launcher: game install failed";
 constexpr size_t kMostDiagnoses = 1024;
 constexpr std::string_view kComplete = "  evidence: complete", kIncomplete = "  evidence: incomplete"; // launcher/build_map.cpp
+
+// Which of kModLines the line is, each with room of its own in the report; -1 for any other.
+int ModLineKind(std::string_view line) {
+    if (line.starts_with(kReadFileLine)) return -1;
+    const auto kind = std::find_if(std::begin(kModLines), std::end(kModLines), [&](std::string_view start) { return line.starts_with(start); });
+    return kind == std::end(kModLines) ? -1 : int(kind - std::begin(kModLines));
+}
 
 bool InsideCharacter(std::string_view text, size_t at) {
     return at < text.size() && (static_cast<unsigned char>(text[at]) & 0xC0) == 0x80;
@@ -104,8 +111,8 @@ private:
             if (outline_.diagnoses.size() == kMostDiagnoses) outline_.diagnoses.erase(outline_.diagnoses.begin());
             outline_.diagnoses.push_back({*std::exchange(open_, std::nullopt), range.end});
             reason_next_ = true;
-        } else if (line.starts_with(kModLine)) {
-            AddModLine(range);
+        } else if (const int kind = ModLineKind(line); kind >= 0) {
+            AddModLine(range, mod_bytes_[kind]);
         } else if (!outline_.crash && line.starts_with(kCrashMark)) {
             outline_.crash = range.begin;
         } else if (std::any_of(std::begin(kGameStartMarks), std::end(kGameStartMarks), [&](std::string_view mark) { return line.find(mark) != std::string_view::npos; })) {
@@ -114,16 +121,16 @@ private:
         }
     }
 
-    void AddModLine(const LogRange& range) {
-        mod_bytes_ += range.end - range.begin;
-        if (mod_bytes_ > kModBytes) return;
+    void AddModLine(const LogRange& range, uint64_t& used) {
+        used += range.end - range.begin;
+        if (used > kModBytes) return;
         if (!outline_.mods.empty() && outline_.mods.back().end == range.begin) outline_.mods.back().end = range.end;
         else if (outline_.mods.size() < kMostModPieces) outline_.mods.push_back(range);
     }
 
     LogOutline outline_;
     std::string start_;
-    uint64_t line_ = 0, length_ = 0, mod_bytes_ = 0;
+    uint64_t line_ = 0, length_ = 0, mod_bytes_[std::size(kModLines)] = {};
     std::optional<uint64_t> previous_, open_; // where the attempt's line before this one, and a diagnosis, began
     bool reason_next_ = false;
 };

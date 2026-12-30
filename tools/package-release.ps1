@@ -250,7 +250,7 @@ if ($results['Windows package'] -and $results['Linux AppImage']) {
         '@GAME_EXE_SHA256@' = $hashes['13_sentinels_aegis_rim.exe']
         '@UPDATER_EXE_SHA256@' = $hashes['trg-updater.exe']
     }
-    $text = Get-Content -LiteralPath (Join-Path $root 'packaging\release-notes.md') -Raw
+    $text = Read-Utf8 (Join-Path $root 'packaging\release-notes.md')
     foreach ($key in $values.Keys) { $text = $text.Replace($key, $values[$key]) }
     if ($text -match '@[A-Z_0-9]+@') { $notes.Add("Release notes: unreplaced placeholder $($Matches[0])") }
     else {

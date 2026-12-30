@@ -98,6 +98,7 @@ elseif (-not (Test-ImageCurrent)) {
 }
 Write-Host ''
 Write-Host "Built $loader" -ForegroundColor Green
+Show-ProgramSize (Get-Python)
 if (-not $Run) { return }
 
 $running = @(Get-Process 13_sentinels_aegis_rim -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $loader })

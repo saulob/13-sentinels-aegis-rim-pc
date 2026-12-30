@@ -213,11 +213,11 @@ if "%~4"=="/usr/bin/env" type "%FAKE_OUTPUT%"& exit /b %FAKE_LINUX_EXIT%
 exit /b 0
 '@ -replace "`r?`n", "`n") + "`n")
     [IO.File]::WriteAllText((Join-Path $work 'wsl.cmd'), [IO.File]::ReadAllText((Join-Path $work 'wsl.cmd')).Replace("`n", "`r`n"))
-    $passed = "==> Test tsr-save-thumbnail-tests`nskipped: a note`nTEST-RESULT tsr-save-thumbnail-tests PASS 2 `n==> Test tsr-save-image-tests`nTEST-RESULT tsr-save-image-tests PASS 1 `n"
+    $passed = "==> Test tsr-save-thumbnail-tests`noptional: a note`nTEST-RESULT tsr-save-thumbnail-tests PASS 2 `n==> Test tsr-save-image-tests`nTEST-RESULT tsr-save-image-tests PASS 1 `n"
     $issueRuns = [ordered]@{
         both = @{}
         linuxOnly = @{ Options = '-Platform Linux' }
-        linuxFails = @{ Output = $passed.Replace('tests PASS 2 ', 'tests FAIL 2 exit code 1').Replace('skipped: a note', 'FAIL line 9: x'); FAKE_LINUX_EXIT = '1' }
+        linuxFails = @{ Output = $passed.Replace('tests PASS 2 ', 'tests FAIL 2 exit code 1').Replace('optional: a note', 'FAIL line 9: x'); FAKE_LINUX_EXIT = '1' }
         linuxStops = @{ Output = "ERROR: no compiler`n"; FAKE_LINUX_EXIT = '1' }
         noDistro = @{ FAKE_DISTRO = 'Other' }
         broken = @{ Options = '-Platform Windows'; FAKE_BROKEN = 'tsr-save-image-tests' }
@@ -327,11 +327,11 @@ function global:ninja {
     $both = $ends.both
     Check ($both.Code -eq 0 -and $both.Summary -match 'Tests: 4 passed, 0 failed, 0 skipped' -and $both.Summary -match 'Result: PASS') "-Issue 7 runs its tests on Windows and Linux with one command (exit $($both.Code))"
     Check ($both.Calls -match '/tools/test-linux\.sh"? --test-timeout 300 tsr-save-thumbnail-tests tsr-save-image-tests\s' -and $both.Calls -notmatch 'tsr_game|tools/package') 'and starts only them in UbuntuBuild'
-    Check ($both.Summary -match 'skipped: a note' -and (Test-Path (Join-Path $both.Folder 'linux_tsr-save-image-tests.log')) -and (Test-Path (Join-Path $both.Folder 'windows_tsr-save-image-tests.log')) -and (Test-Path (Join-Path (Split-Path $both.Folder) 'summary.json'))) 'every test has a log, and what it left out is in the summary'
-    Check ($ends.linuxOnly.Code -eq 0 -and $ends.linuxOnly.Calls -notmatch '(?m)^ninja' -and $ends.linuxOnly.Summary -match 'Tests: 2 passed, 0 failed, 0 skipped, 2 planned') '-Platform Linux leaves Windows out'
+    Check ($both.Summary -match 'optional: a note' -and (Test-Path (Join-Path $both.Folder 'linux_tsr-save-image-tests.log')) -and (Test-Path (Join-Path $both.Folder 'windows_tsr-save-image-tests.log')) -and (Test-Path (Join-Path (Split-Path $both.Folder) 'summary.json'))) 'every test has a log, and what it left out is in the summary'
+    Check ($ends.linuxOnly.Code -eq 0 -and $ends.linuxOnly.Calls -notmatch '(?m)^ninja' -and $ends.linuxOnly.Summary -match 'Tests: 2 passed, 0 failed, 0 skipped, 0 partial, 0 blocked, 2 planned') '-Platform Linux leaves Windows out'
     Check ($ends.linuxFails.Code -eq 1 -and $ends.linuxFails.Summary -match 'Tests: 3 passed, 1 failed' -and $ends.linuxFails.Summary -match 'exit code 1; FAIL line 9') 'a failure on one platform fails the run, says why and stops nothing'
     Check ($ends.linuxStops.Code -eq 1 -and $ends.linuxStops.Summary -match 'Tests: 2 passed, 2 failed' -and $ends.linuxStops.Summary -match 'without a result \(exit 1\): ERROR: no compiler') 'a Linux run without results fails'
-    Check ($ends.noDistro.Code -eq 3 -and $ends.noDistro.Summary -match 'Tests: 2 passed, 0 failed, 2 skipped' -and $ends.noDistro.Summary -match 'Result: PARTIAL') 'a missing UbuntuBuild is never a full success'
+    Check ($ends.noDistro.Code -eq 3 -and $ends.noDistro.Summary -match 'Tests: 2 passed, 0 failed, 0 skipped, 0 partial, 2 blocked' -and $ends.noDistro.Summary -match 'Result: PARTIAL') 'a missing UbuntuBuild is never a full success'
     Check ($ends.broken.Code -eq 1 -and $ends.broken.Summary -match 'Tests: 1 passed, 1 failed' -and $ends.broken.Summary -match 'no older program was run' -and [IO.File]::ReadAllText((Join-Path $ends.broken.Folder 'windows_tsr-save-thumbnail-tests.log')) -match 'tsr-save-thumbnail-tests\.exe' -and
         [IO.File]::ReadAllText((Join-Path $ends.broken.Folder 'windows_tsr-save-image-tests.log')) -notmatch '\.exe') 'a test that does not build fails and its older program is not run'
     Check ($ends.neverBuilt.Code -eq 3 -and $ends.neverBuilt.Summary -match 'tools\\build\.ps1') 'without a build folder Windows is unavailable'

@@ -3,7 +3,7 @@
 // check of tests/ultrawide_title_proof.py instead.
 #include "title_lab.h"
 
-#include "announced.h"
+#include "supervised.h"
 #include "tsr_picture.h"
 #include "video_core/renderer_opengl/gl_post_plan.h"
 
@@ -623,6 +623,29 @@ void UnreadableTable() {
         CHECK(ShowWith(layout.file(), layout.Element(kPainting), kCanvas, Guarded) != TITLE_ART_SHOWN);
         blocked = nullptr;
         CHECK(layout.Bytes() == before);
+    }
+}
+// The address of the last table ends the header; a file cut before it is not looked into.
+void CutHeader() {
+    for (const size_t end : {size_t(0x100), size_t(0x107)}) {
+        Fresh fresh;
+        Layout layout;
+        const Bytes before = layout.Bytes();
+        blocked = layout.file() + end;
+        CHECK(ShowWith(layout.file(), layout.Element(kPainting), kCanvas, Guarded) == TITLE_ART_OTHER);
+        blocked = nullptr;
+        CHECK(layout.Bytes() == before);
+    }
+}
+void TablesPastTheHeader() {
+    for (const uint8_t version : {6, 7, 8}) {
+        Fresh fresh;
+        const Layout layout(Layers(), version);
+        const size_t whole = layout.Bytes().size();
+        for (int section = 0; section < 11; ++section) {
+            const uint8_t* const table = layout.Table(section);
+            CHECK(table >= layout.file() + kTablesAt + 11 * 8 && table < layout.file() + whole);
+        }
     }
 }
 void RubbleIndexOutside() {
@@ -1419,8 +1442,10 @@ constexpr fixture::Scenario kScenarios[] = {
     {198, "the same bytes every time", SameEveryTime},
     {199, "the same in every build and language", SameInEveryBuild},
     {200, "a barely wider picture takes only what it needs", NarrowAddsLittle},
+    {301, "a file cut inside its last table's address is not looked into", CutHeader},
+    {302, "the made-up file's tables lie past its header", TablesPastTheHeader},
 };
-static_assert(std::size(kScenarios) == 170);
+static_assert(std::size(kScenarios) == 172);
 
 // ------------------------------------------------------------------ the frames for the picture check ---
 
@@ -1572,7 +1597,7 @@ int WriteProof(const fs::path& folder) {
 // TSR_TITLE_PROOF names the folder for the frames when the runner wants them beside the tests, as it does in UbuntuBuild.
 int main(int argc, char** argv) {
     if (argc == 3 && std::string_view(argv[1]) == "--proof") return WriteProof(PathFromUtf8(argv[2]));
-    const int tests = fixture::RunAnnounced<kScenarios>("ultrawide title", argc, argv);
+    const int tests = fixture::RunIsolated<kScenarios>("ultrawide title", argc, argv);
     const char* const folder = std::getenv("TSR_TITLE_PROOF");
     const int proof = argc == 1 && folder && *folder ? WriteProof(PathFromUtf8(folder)) : 0;
     return tests ? tests : proof == 1;

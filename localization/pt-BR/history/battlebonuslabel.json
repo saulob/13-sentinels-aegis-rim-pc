@@ -1,0 +1,12 @@
+{
+ "format": 1,
+ "table": "fms/battlebonuslabel.fms",
+ "entries": {
+  "battlebonuslabel-27bb76d897-0": [{"text":"PONTUAÇÃO BASE","state":"translated"}],
+  "battlebonuslabel-6eb58898a8-0": [{"text":"INIMIGOS DERROTADOS","state":"translated"}],
+  "battlebonuslabel-2c56c0961c-0": [{"text":"VITÓRIAS SEGUIDAS","state":"translated"}],
+  "battlebonuslabel-bbf6e4f325-0": [{"text":"ATAQUE EM SÉRIE★","state":"translated"}],
+  "battlebonuslabel-7d5d0ac243-0": [{"text":"ATAQUE EM SÉRIE★★","state":"translated"}],
+  "battlebonuslabel-f546c6b9cd-0": [{"text":"ATAQUE EM SÉRIE★★★","state":"translated"}]
+ }
+}

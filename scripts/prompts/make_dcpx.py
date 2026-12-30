@@ -17,7 +17,7 @@ def runs_of(orig, new):
     return [(i, new[i:i + 16]) for i in range(0, len(orig), 16) if orig[i:i + 16] != new[i:i + 16]]
 
 
-def write_patch(out, targets):
+def patch_of(targets):
     buf = bytearray(MAGIC + struct.pack('<I', len(targets)))
     for archive, name, orig, new in targets:
         runs = runs_of(orig, new)
@@ -28,5 +28,8 @@ def write_patch(out, targets):
         buf += struct.pack('<IIII', len(orig), zlib.crc32(orig), zlib.crc32(new), len(runs))
         for offset, data in runs:
             buf += struct.pack('<I', offset) + data
-    Path(out).write_bytes(buf)
-    return len(buf)
+    return bytes(buf)
+
+
+def write_patch(out, targets):
+    return Path(out).write_bytes(patch_of(targets))

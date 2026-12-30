@@ -11,7 +11,7 @@ CPK = a header @UTF table, a TOC @UTF table (DirName, FileName, FileSize, Extrac
 and the file data. Entries whose FileSize < ExtractSize are CRILAYLA-compressed.
 """
 import argparse
-import io
+import itertools
 import os
 import re
 import struct
@@ -118,59 +118,57 @@ def read_packet(f, offset, magic):
 
 # ------------------------------------------------------------------ CRILAYLA
 
+def refilled(src, end, window, bits):
+    """The bit window of a stream that is read backwards, most significant bit first, with up to 32 more bytes of it."""
+    taken = min(end, 32)
+    window = (window & (1 << bits) - 1) << 8 * taken | int.from_bytes(src[end - taken:end], 'little')
+    return end - taken, window, bits + 8 * taken
+
+
 def crilayla_decompress(data):
     """Decompresses one CRILAYLA block (as stored in a CPK entry)."""
     if data[:8] != b'CRILAYLA':
         raise ValueError('not CRILAYLA')
-    out_size, header_off = struct.unpack_from('<II', data, 8)
+    out_size, header_off = struct.unpack_from('<II', data, 8) if len(data) >= 0x10 else (0, 0)
+    if len(data) < 0x110 + header_off or out_size // 0x100 > len(data):  # a byte of the stream never gives as much
+        raise ValueError('the CRILAYLA block is cut')
     out = bytearray(out_size + 0x100)
     # the file's first 0x100 bytes are stored raw after the compressed stream
     out[:0x100] = data[0x10 + header_off:0x10 + header_off + 0x100]
-    src = data[0x10:0x10 + header_off]
-    in_pos = len(src) - 1
-    bits_left = 0
-    bit_buf = 0
-    out_pos = out_size + 0x100 - 1
-    written = 0
-    levels = (2, 3, 5, 8)
-
-    # bit reader inlined for speed: reads `n` bits MSB-first from the stream walking backwards
-    def get_bits(n):
-        nonlocal in_pos, bits_left, bit_buf
-        value = 0
-        while n:
-            if bits_left == 0:
-                bit_buf = src[in_pos]
-                in_pos -= 1
-                bits_left = 8
-            take = bits_left if bits_left < n else n
-            value = (value << take) | ((bit_buf >> (bits_left - take)) & ((1 << take) - 1))
-            bits_left -= take
-            n -= take
-        return value
-
-    while written < out_size:
-        if get_bits(1):
-            offset = get_bits(13) + 3
-            length = 3
-            level = 0
-            while True:
-                nbits = levels[level] if level < 4 else 8
-                this = get_bits(nbits)
-                length += this
-                if this != (1 << nbits) - 1:
-                    break
-                if level < 4:
-                    level += 1
-            # back-reference: byte-by-byte because the source may overlap the destination
-            for _ in range(length):
-                out[out_pos] = out[out_pos + offset]
-                out_pos -= 1
-            written += length
-        else:
-            out[out_pos] = get_bits(8)
-            out_pos -= 1
-            written += 1
+    src = bytes(data[0x10:0x10 + header_off])
+    end = len(src)
+    bits = window = 0
+    at = len(out)  # what is above it is written
+    while at > 0x100:
+        if bits < 64 and end:
+            end, window, bits = refilled(src, end, window, bits)
+        if bits < 9 or bits < 14 and window >> bits - 1 & 1:
+            raise ValueError('the CRILAYLA stream is cut')
+        if not window >> bits - 1 & 1:
+            bits -= 9
+            at -= 1
+            out[at] = window >> bits & 0xFF
+            continue
+        bits -= 14
+        offset = (window >> bits & 0x1FFF) + 3
+        length = 3
+        for size in itertools.chain((2, 3, 5), itertools.repeat(8)):
+            if bits < size:
+                end, window, bits = refilled(src, end, window, bits)
+            if bits < size:
+                raise ValueError('the CRILAYLA stream is cut')
+            bits -= size
+            more = window >> bits & (1 << size) - 1
+            length += more
+            if more != (1 << size) - 1:
+                break
+        if at - length < 0x100 or at + offset > len(out):
+            raise ValueError('the CRILAYLA stream is damaged')
+        if offset >= length:
+            out[at - length:at] = out[at - length + offset:at + offset]
+        else:  # the source overlaps the destination: it repeats
+            out[at - length:at] = (out[at:at + offset] * (length // offset + 1))[-length:]
+        at -= length
     return bytes(out)
 
 

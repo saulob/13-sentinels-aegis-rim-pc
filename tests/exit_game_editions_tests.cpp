@@ -8,6 +8,8 @@
 #include <numeric>
 
 #include "exit_game_assets.h"
+#include "localization/picture_pack.h"
+#include "localization/text_corpus.h"
 #include "wide_lab.h"
 
 using namespace fixture;
@@ -304,17 +306,111 @@ Box LabelBox(const ExitGameRegion& region) {
     return {double(region.bx * 4), double(region.by * 4), double((region.bx + region.bw) * 4), double((region.by + region.bh) * 4)};
 }
 
-// The menu with three rows: where they are, which the plate marks, and that nothing else of the title is another.
-Problems MenuProblems(const SpriteLayout& before, const SpriteLayout& after, const ExitGameLabels& labels) {
-    Problems problems;
-    std::set<size_t> others;
+// The parts with the light that writes New Game and Load Game, which the translation redraws with longer words.
+constexpr std::array<const char*, 6> kRewritten{"title_00", "title_02", "NEW_GAME_00", "NEW_GAME_01", "LOAD_GAME_00", "LOAD_GAME_01"};
+constexpr const char* kTableNames[kTables] = {"colour", "uv", "position", "", "sprite", "", "element", "transform", "keyframe", "part", "layer"};
+
+// The first place where two layouts differ, and how many others do.
+struct ChangedPlaces {
+    std::string first;
+    size_t count = 0;
+    // `names`: what is drawn there. False when the two are the same.
+    template <typename T> bool Compare(const SpriteLayout& before, const SpriteLayout& after, Table table, size_t index, const std::string& names = {}) {
+        const size_t at = before.At(table, index);
+        if (std::equal(&before.bytes()[at], &before.bytes()[at] + kRecord[table], &after.bytes()[at])) return false;
+        for (size_t offset = 0; offset + sizeof(T) <= kRecord[table]; offset += sizeof(T)) {
+            const T expected = before.Value<T>(at + offset), found = after.Value<T>(at + offset);
+            if (!std::memcmp(&expected, &found, sizeof(T))) continue;
+            char text[200];
+            std::snprintf(text, sizeof(text), "%s%s %zu, byte %zu at 0x%zx: expected %.9g, found %.9g", names.c_str(), kTableNames[table], index, offset, at + offset,
+                          double(expected), double(found));
+            if (!count++) first = text;
+            return true;
+        }
+        return false;
+    }
+    void Tell(Problems& problems, const char* what) const {
+        if (count) problems.insert(std::string(what) + ": " + first + (count > 1 ? " and " + std::to_string(count - 1) + " more" : ""));
+    }
+};
+Box BoundsOf(const Quad& quad) {
+    Box box{quad[2], quad[3], quad[2], quad[3]};
+    for (size_t at = 4; at < 10; at += 2) {
+        box = {std::min(box.x0, double(quad[at])), std::min(box.y0, double(quad[at + 1])), std::max(box.x1, double(quad[at])), std::max(box.y1, double(quad[at + 1]))};
+    }
+    return box;
+}
+// The same light, only longer.
+bool Grown(const Drawing& before, const Drawing& after) {
+    const auto& [sprite, place, uv] = before;
+    return before == after || (sprite == std::get<0>(after) && uv == std::get<2>(after) && sprite.kind != kTextured && Inside(BoundsOf(place), BoundsOf(std::get<1>(after))));
+}
+// The light of the redrawn words that stays on a plate of the atlas which its own frame draws.
+std::set<size_t> LightOnPlates(const SpriteLayout& before, const SpriteLayout& after, const std::set<size_t>& parts) {
+    constexpr double kRounding = 1e-3;
+    std::set<size_t> elements, light;
+    for (const size_t part : parts) {
+        for (const size_t layer : before.LayersOf(part)) elements.merge(before.ElementsOf(layer));
+    }
+    for (const size_t element : elements) {
+        std::vector<Box> plates;
+        const std::vector<SpriteRecord> sprites = before.SpritesOf(element);
+        for (const SpriteRecord& sprite : sprites) {
+            if (sprite.kind != kTextured || sprite.texture != kAtlas) continue;
+            const Box box = before.Bounds(kPositions, sprite.position);
+            plates.push_back({box.x0 - kRounding, box.y0 - kRounding, box.x1 + kRounding, box.y1 + kRounding});
+        }
+        for (const SpriteRecord& sprite : sprites) {
+            const Box box = after.Bounds(kPositions, after.Sprite(sprite.index).position);
+            if (std::ranges::any_of(plates, [&](const Box& plate) { return Inside(box, plate); })) light.insert(sprite.index);
+        }
+    }
+    return light;
+}
+// What is another in the parts that are not the three-row menu. `longer_words`: the light of the redrawn words may grow.
+Problems OtherPartsProblems(const SpriteLayout& before, const SpriteLayout& after, bool longer_words) {
+    if (before.bytes().size() != after.bytes().size() || before.offsets() != after.offsets()) return {"the tables are in other places"};
+    std::set<size_t> others, fixed, rewritten;
     for (size_t part = 0; part < before.Count(kParts); ++part) {
-        if (std::ranges::find(kThreeRows, before.PartName(part)) == kThreeRows.end()) others.insert(part);
+        const std::string name = before.PartName(part);
+        if (std::ranges::find(kThreeRows, name) != kThreeRows.end()) continue;
+        others.insert(part);
+        (longer_words && std::ranges::find(kRewritten, name) != kRewritten.end() ? rewritten : fixed).insert(part);
     }
-    if (SpritesOfParts(before, others) != SpritesOfParts(after, others)) problems.insert("another part draws other sprites");
-    for (const size_t sprite : SpritesOfParts(before, others)) {
-        if (DrawingOf(before, before.Sprite(sprite)) != DrawingOf(after, after.Sprite(sprite))) problems.insert("the two-row menu or the rest of the title changed");
+    Problems problems;
+    ChangedPlaces drawn, records;
+    for (const Table table : {kColours, kTransforms, kParts}) {
+        for (size_t i = 0; i < before.Count(table); ++i) records.Compare<uint8_t>(before, after, table, i);
     }
+    std::set<size_t> elements;
+    for (const size_t part : others) {
+        for (const size_t layer : before.LayersOf(part)) {
+            records.Compare<uint8_t>(before, after, kLayers, layer);
+            const size_t at = before.At(kLayers, layer), first = before.Value<uint16_t>(at), count = before.Value<uint16_t>(at + 2);
+            for (size_t frame = first; frame < first + count; ++frame) records.Compare<uint8_t>(before, after, kKeyframes, frame);
+            elements.merge(before.ElementsOf(layer));
+        }
+    }
+    for (const size_t element : elements) records.Compare<uint8_t>(before, after, kElements, element);
+    records.Tell(problems, "a record of the rest of the title changed");
+    if (records.count) return problems; // what is drawn follows from them
+
+    const std::set<size_t> light = LightOnPlates(before, after, rewritten), unchanging = SpritesOfParts(before, fixed);
+    for (const size_t index : SpritesOfParts(before, others)) {
+        const SpriteRecord sprite = before.Sprite(index);
+        const Drawing own = DrawingOf(before, sprite), now = DrawingOf(after, after.Sprite(index));
+        if (own == now || (light.contains(index) && !unchanging.contains(index) && Grown(own, now))) continue;
+        const std::string names = "sprite " + std::to_string(index) + ", ";
+        if (drawn.Compare<uint8_t>(before, after, kSprites, index)) continue;
+        if (!drawn.Compare<float>(before, after, kPositions, sprite.position, names)) drawn.Compare<float>(before, after, kUvs, size_t(sprite.uv), names);
+    }
+    drawn.Tell(problems, "the two-row menu or the rest of the title changed");
+    return problems;
+}
+
+// The menu with three rows: where they are, which the plate marks, and that nothing else of the title is another.
+Problems MenuProblems(const SpriteLayout& before, const SpriteLayout& after, const ExitGameLabels& labels, bool longer_words = false) {
+    Problems problems = OtherPartsProblems(before, after, longer_words);
     const auto middle = [](const Drawn& drawn) { return (drawn.at.y0 + drawn.at.y1) / 2; };
     double top = 1e9, bottom = -1e9;
     for (const auto& frame : FramesOf(before, "NEW_GAME_00", 0)) {
@@ -365,7 +461,8 @@ Problems MenuProblems(const SpriteLayout& before, const SpriteLayout& after, con
 }
 
 // Every moment of the three-row parts: how long, what each sprite samples, and the light that writes the third row.
-Problems AnimationProblems(const SpriteLayout& before, const SpriteLayout& after, const ExitGameLabels& labels, size_t& lit_frames) {
+// `longer_words`: the first two rows were redrawn with longer ones, so the light that writes them may only grow.
+Problems AnimationProblems(const SpriteLayout& before, const SpriteLayout& after, const ExitGameLabels& labels, size_t& lit_frames, bool longer_words = false) {
     Problems problems;
     std::vector<Box> label;
     for (uint32_t i = 0; i < labels.region_count; ++i) label.push_back(LabelBox(labels.regions[i]));
@@ -424,7 +521,10 @@ Problems AnimationProblems(const SpriteLayout& before, const SpriteLayout& after
             }
             return all;
         };
-        if (drawings(before) != drawings(after)) problems.insert("the first two rows are written on in another way");
+        const std::vector<Drawing> own = drawings(before), now = drawings(after);
+        if (own.size() != now.size() || !std::ranges::equal(own, now, [&](const Drawing& a, const Drawing& b) { return longer_words ? Grown(a, b) : a == b; })) {
+            problems.insert("the first two rows are written on in another way");
+        }
     }
 
     const std::vector<bool> outside = AroundLetters(labels.regions[0]);
@@ -613,6 +713,65 @@ void Titles() {
     layouts.Tell();
 }
 
+// The entry of the asset for the title of `language` in Brazilian Portuguese, for each language a version can replace with it.
+constexpr std::pair<std::string_view, const char*> kPortuguese[] = {{"english", "ptbr-us"}, {"japanese", "ptbr-jp"}, {"schinese", "ptbr-cn"}, {"tchinese", "ptbr-tw"}};
+
+std::vector<uint8_t> InPortuguese(std::vector<uint8_t> textures) {
+    static const std::optional<localization::PicturePack> pack = [] {
+        std::optional<localization::PicturePack> found;
+        for (const EmbeddedFile& file : localization::ActiveVisualFiles()) {
+            if (std::string_view(file.name) == "gui-title.pic") found = localization::ParsePicturePack({file.data, file.size});
+        }
+        return found;
+    }();
+    REQUIRE(pack.has_value());
+    REQUIRE(localization::RedrawPicture(*pack, localization::PictureIcons::kOwn, textures));
+    return textures;
+}
+
+// Exit Game on the title the translation redraws, with the layout each build really reads: base or update.
+void PortugueseTitles() {
+    Coverage titles("Title in Brazilian Portuguese");
+    size_t builds = 0;
+    for (const GameBuild& build : SupportedBuilds()) {
+        const std::string key = BuildKey(build);
+        size_t here = 0;
+        for (const auto& [native, entry] : kPortuguese) {
+            if (std::ranges::none_of(build.text_languages, [&](const TextLanguage& language) { return language.key == native; })) continue;
+            ++here;
+            const About about(key + ", " + entry);
+            const Title& title = TitleOf(build, native);
+            if (title.layout.bytes.empty() || title.textures.bytes.empty()) {
+                titles.Missing(key, entry, title.layout.bytes.empty() ? title.layout.why : title.textures.why);
+                continue;
+            }
+            const Proof proof(titles, key, entry);
+            const ExitGameLabels& labels = LabelsOf(entry);
+            const Patched patched = PatchLayout(labels, title.layout.bytes);
+            REQUIRE(patched.status == EXIT_GAME_PATCHED);
+            CHECK(labels.layouts[patched.which].tag == LayoutTag(native, key));
+            CHECK(PatchLayout(labels, patched.bytes).status == EXIT_GAME_ALREADY);
+            const SpriteLayout before(title.layout.bytes), after(patched.bytes);
+            Expect("the menu", MenuProblems(before, after, labels, true));
+            size_t lit = 0;
+            Expect("its moments", AnimationProblems(before, after, labels, lit, true));
+
+            const Texture atlas = Atlas(TexturesOf(title.textures.bytes));
+            const auto pixels = [&](const std::vector<uint8_t>& file) {
+                return std::vector<uint8_t>(file.begin() + std::ptrdiff_t(atlas.data), file.begin() + std::ptrdiff_t(atlas.data + atlas.size));
+            };
+            std::vector<uint8_t> own = pixels(title.textures.bytes), redrawn = pixels(InPortuguese(title.textures.bytes));
+            CHECK(PatchAtlas(labels, atlas, own) == EXIT_GAME_OTHER); // the original title keeps its own label
+            CHECK(PatchAtlas(labels, atlas, redrawn) == EXIT_GAME_PATCHED);
+            CHECK(PatchAtlas(labels, atlas, redrawn) == EXIT_GAME_ALREADY);
+        }
+        CHECK(here > 0);
+        builds += here > 0;
+    }
+    CHECK(builds == SupportedBuilds().size());
+    titles.Tell();
+}
+
 void Battles() {
     Coverage battles("Battle interface");
     for (const GameBuild& build : SupportedBuilds()) {
@@ -772,6 +931,70 @@ void MenuDefects() {
     CHECK(AnimationProblems(before, SpriteLayout(longer), labels, lit).contains("the third row keeps other time than the second"));
 }
 
+// The light of the redrawn words may grow on its plate; each other change of the title is told with its place.
+void PortugueseTitleDefects() {
+    const Title* const title = TitleHere("CUSA19610-1.00", "english");
+    if (!title) return;
+    const ExitGameLabels& labels = LabelsOf("ptbr-us");
+    const SpriteLayout before(title->layout.bytes);
+    const Patched patched = PatchLayout(labels, title->layout.bytes);
+    REQUIRE(patched.status == EXIT_GAME_PATCHED);
+    const std::vector<uint8_t>& good = patched.bytes;
+    const SpriteLayout after(good);
+    CHECK(MenuProblems(before, after, labels, true).empty());
+    CHECK(!MenuProblems(before, after, labels).empty()); // a title in a language of the game has the same light as before
+
+    const auto drawn_by = [&](std::initializer_list<const char*> parts, const auto& wanted) {
+        std::set<size_t> numbers;
+        for (const char* const part : parts) numbers.insert(before.Part(part));
+        for (const size_t index : SpritesOfParts(before, numbers)) {
+            if (wanted(before.Sprite(index))) return before.Sprite(index);
+        }
+        throw Unprepared("the title draws such a sprite");
+    };
+    const SpriteRecord light = drawn_by({"NEW_GAME_00"}, [&](const SpriteRecord& sprite) {
+        return sprite.kind != kTextured && before.Visible(sprite) && before.Points(kPositions, sprite.position) != after.Points(kPositions, sprite.position);
+    });
+    const SpriteRecord word = drawn_by({"NEW_GAME_00"}, [&](const SpriteRecord& sprite) { return sprite.kind == kTextured && sprite.texture == kAtlas && before.Visible(sprite); });
+    const SpriteRecord elsewhere = drawn_by({"title_01"}, [&](const SpriteRecord& sprite) { return sprite.kind != kTextured; });
+    const size_t frame = before.Value<uint16_t>(before.At(kLayers, before.LayersOf(before.Part("NEW_GAME_00")).at(0)));
+
+    const auto scaled = [&](const SpriteRecord& sprite, float by) { // around its first corner
+        std::vector<uint8_t> bytes = good;
+        Quad quad = before.Points(kPositions, sprite.position);
+        for (size_t at = 0; at < quad.size(); at += 2) quad[at] = quad[2] + (quad[at] - quad[2]) * by;
+        std::memcpy(&bytes[before.At(kPositions, sprite.position)], quad.data(), sizeof(quad));
+        return bytes;
+    };
+    const auto moved = [&](Table table, size_t index, float by) {
+        std::vector<uint8_t> bytes = good;
+        Quad quad = after.Points(table, index);
+        for (size_t at = 0; at < quad.size(); at += 2) quad[at] += by;
+        std::memcpy(&bytes[before.At(table, index)], quad.data(), sizeof(quad));
+        return bytes;
+    };
+    const auto raised = [&](Table table, size_t index, size_t offset) {
+        std::vector<uint8_t> bytes = good;
+        ++bytes[before.At(table, index) + offset];
+        return bytes;
+    };
+    const auto told = [&](const char* what, const std::vector<uint8_t>& bytes, Table table, size_t index) {
+        const Problems problems = MenuProblems(before, SpriteLayout(bytes), labels, true);
+        const About about(std::string(what) + ": " + Shown(problems));
+        const std::string place = std::string(kTableNames[table]) + " " + std::to_string(index) + ", byte ";
+        CHECK(std::ranges::any_of(problems, [&](const std::string& problem) { return problem.find(place) != std::string::npos && problem.find(": expected ") != std::string::npos; }));
+    };
+    told("light that shrank", scaled(light, 0.5f), kPositions, light.position);
+    told("light past its plate", scaled(light, 1000), kPositions, light.position);
+    told("a word that moved", moved(kPositions, word.position, 3), kPositions, word.position);
+    told("a word with another picture", moved(kUvs, size_t(word.uv), 0.01f), kUvs, size_t(word.uv));
+    told("light of another colour", raised(kSprites, light.index, 14), kSprites, light.index);
+    told("a colour that changed", raised(kColours, size_t(light.colour), 0), kColours, size_t(light.colour));
+    told("a moment with another time", raised(kKeyframes, frame, 6), kKeyframes, frame);
+    told("a flat sprite that moved in another part", moved(kPositions, elsewhere.position, 0.5f), kPositions, elsewhere.position);
+    if (before.Visible(elsewhere)) told("one that grew in another part", scaled(elsewhere, 1.5f), kPositions, elsewhere.position);
+}
+
 void MissingFiles() {
     for (const GameBuild& build : SupportedBuilds()) {
         const official::Found found = official::Find(build, "GUI/not-a-file.mbs");
@@ -804,11 +1027,13 @@ void HonestCount() {
 constexpr Scenario kScenarios[] = {
     {920, "the nine boot images and the places of Exit Game in each, none taken for another's", BootImages},
     {921, "the title of every build in every language: its own files, Exit Game third, nothing else changed", Titles},
+    {929, "the title of every build in Brazilian Portuguese: its redrawn words, its layout of base or update, Exit Game third", PortugueseTitles},
     {922, "the battle interface of every build in every language", Battles},
     {923, "counterproof: the file of another build, the wrong base, an update left out", WrongFiles},
     {924, "counterproof: the label of another language", WrongLanguage},
     {925, "counterproof: a layout or an atlas that is not the expected one", DamagedFiles},
     {926, "counterproof: a third row that is missing, misplaced, with old text or another time", MenuDefects},
+    {930, "counterproof: the title in Brazilian Portuguese with a change that is not the longer light of its words", PortugueseTitleDefects},
     {927, "counterproof: a file that is not here", MissingFiles},
     {928, "counterproof: builds counted without a proof of their own", HonestCount},
 };

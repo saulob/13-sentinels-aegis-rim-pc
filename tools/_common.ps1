@@ -9,6 +9,9 @@ function Write-Ok([string]$Text)   { Write-Host "  [ok]   $Text" -ForegroundColo
 function Write-Warn([string]$Text) { Write-Host "  [warn] $Text" -ForegroundColor Yellow }
 function Write-Bad([string]$Text)  { Write-Host "  [miss] $Text" -ForegroundColor Red }
 
+# UTF-8 without a byte order mark, which Get-Content of Windows PowerShell 5.1 takes for the system's code page.
+function Read-Utf8([string]$Path) { [IO.File]::ReadAllText($Path) }
+
 function Stop-Tool([string]$Text) {
     Write-Host "error: $Text" -ForegroundColor Red
     exit 1
@@ -38,6 +41,14 @@ function Invoke-Script([string]$Name, [string[]]$Arguments = @()) {
     $script = Join-Path $script:RepoRoot "scripts\$Name"
     & $python.Exe @($python.Args) '-I' $script @Arguments | Out-Host
     return $LASTEXITCODE
+}
+
+# Only informs: package.ps1 takes the last exit code of build.ps1 for the build's.
+function Show-ProgramSize($Python) {
+    if (-not $Python) { return }
+    & $Python.Exe @($Python.Args) -B (Join-Path $script:RepoRoot 'tools\localization\size_report.py') --built | Out-Host
+    if ($LASTEXITCODE -ne 0) { Write-Warn 'The size of the built program could not be told.' }
+    $global:LASTEXITCODE = 0
 }
 
 function Test-PythonModule([string]$Module) {

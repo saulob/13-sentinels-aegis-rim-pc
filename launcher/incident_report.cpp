@@ -342,6 +342,10 @@ std::string LogDateText(std::time_t written) {
     localtime_r(&written, &local);
 #endif
     char text[40];
+    if (localization::PortugueseBrazilSelected()) {
+        std::snprintf(text, sizeof(text), "%02d/%02d/%04d %02d:%02d", local.tm_mday, local.tm_mon + 1, local.tm_year + 1900, local.tm_hour, local.tm_min);
+        return text;
+    }
     std::snprintf(text, sizeof(text), "%s %d, %04d %02d:%02d", kMonths[std::clamp(local.tm_mon, 0, 11)], local.tm_mday,
                   local.tm_year + 1900, local.tm_hour, local.tm_min);
     return text;

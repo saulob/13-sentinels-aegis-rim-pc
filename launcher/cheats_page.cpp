@@ -23,7 +23,7 @@ constexpr char kActionHelp[] =
 constexpr char kPermanentHelp[] = " What you gain stays in your save, even with the cheat off again.";
 
 std::string HelpOf(const CheatInfo& cheat) {
-    return std::string(cheat.description) + (cheat.kind == CHEAT_ACTION ? kActionHelp : "") + (cheat.permanent ? kPermanentHelp : "");
+    return Tr(std::string(cheat.description)) + TrValue(cheat.kind == CHEAT_ACTION ? kActionHelp : "") + TrValue(cheat.permanent ? kPermanentHelp : "");
 }
 
 bool CheatRow(trg::Ui& ui, const CheatInfo& cheat) {
@@ -32,7 +32,7 @@ bool CheatRow(trg::Ui& ui, const CheatInfo& cheat) {
         ui.RowLeft(cheat.name, help.c_str());
         ui.RowControl();
         ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextDisabled("In the game only");
+        ImGui::TextDisabled("%s", Tr("In the game only"));
         ImGui::PopTextWrapPos();
         return false;
     }

@@ -2037,7 +2037,7 @@ void Diagnostics() {
 
     const auto line = [](const std::string& ini, const int* cheats) {
         const Ini file(ini);
-        const TsrRunSettings run{"label", 1920, 1080, "native", 0, cheats};
+        const TsrRunSettings run{"label", 1920, 1080, "native", 0, cheats, nullptr};
         return SettingsSummary(LauncherSettings(file.file), &SupportedBuilds().front(), LanguagesOf({}, &SupportedBuilds().front()), &run);
     };
     const std::string on = "cheat_infinite_health = 1\ncheat_damage_multiplier = 25\n";
@@ -2084,7 +2084,7 @@ void PersonalDataFound() {
     const Ini ini("cheat_infinite_health = 1\n");
     Write(ini.temp.path() / "user" / "savedata" / "CUSA19610" / "SAVE0" / "data.bin", "made-up save");
     const Stored effective = Just(CHEAT_INFINITE_HEALTH, 1);
-    const TsrRunSettings run{"label", 1920, 1080, "native", 0, effective.data()};
+    const TsrRunSettings run{"label", 1920, 1080, "native", 0, effective.data(), nullptr};
     const std::string summary =
         SettingsSummary(LauncherSettings(ini.file), &SupportedBuilds().front(), LanguagesOf({}, &SupportedBuilds().front()), &run);
     CHECK(Has(summary, "Settings: Cheats Infinite Health On\n"));

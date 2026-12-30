@@ -1,0 +1,32 @@
+{
+ "format": 1,
+ "table": "fms/battlewaveplanexplain.fms",
+ "entries": {
+  "battlewaveplanexplain-6c4be2dd98-0": [{"text":"Surgirão muitos \"Drum Mine\" modificados.","state":"translated"}],
+  "battlewaveplanexplain-5a4418b707-0": [{"text":"Surgirão \"APSOS\" de escudo modificados.","state":"translated"}],
+  "battlewaveplanexplain-1505a2e659-0": [{"text":"@s(0.98)Surgirão muitos \"Terra Carrier\" gigantes.","state":"translated"}],
+  "battlewaveplanexplain-2836c51f05-0": [{"text":"Surgirão fábricas móveis \"RPF\" modificadas.","state":"translated"}],
+  "battlewaveplanexplain-ed0b766a91-0": [{"text":"Surgirá uma horda de \"Worker\" terrestres.","state":"translated"}],
+  "battlewaveplanexplain-7f3fdb0915-0": [{"text":"Surgirá uma horda de \"Hunter\" aéreos.","state":"translated"}],
+  "battlewaveplanexplain-56235c29c4-0": [{"text":"Surgirão muitos \"G-Moler\" modificados.","state":"translated"}],
+  "battlewaveplanexplain-61317cbe27-0": [{"text":"Surgirão muitos \"Hi-Quad\" modificados.","state":"translated"}],
+  "battlewaveplanexplain-774ae525e5-0": [{"text":"@s(0.95)Surgirão muitos \"Terra Carrier\" gigantes.","state":"translated"}],
+  "battlewaveplanexplain-7097284bef-0": [{"text":"Surgirão muitos \"RPF\" modificados.","state":"translated"}],
+  "battlewaveplanexplain-d1b85ddef6-0": [{"text":"Surgirá uma horda de \"G-Moler\" e \"Drillfly\".","state":"translated"}],
+  "battlewaveplanexplain-75e017a990-0": [{"text":"@s(0.95)Surgirá uma horda de \"Terra Carrier\" modificados.","state":"translated"}],
+  "battlewaveplanexplain-fe9f65b4f4-0": [{"text":"Surgirá uma horda de \"Worker\" e \"Hunter\".","state":"translated"}],
+  "battlewaveplanexplain-191d41e21f-0": [{"text":"Surgirá uma horda de \"Drum Mine\" e \"Twintail\".","state":"translated"}],
+  "battlewaveplanexplain-56837e8986-0": [{"text":"Surgirá uma horda de \"RPF\" e \"APSOS\".","state":"translated"}],
+  "battlewaveplanexplain-9af11d333a-0": [{"text":"Surgirá uma horda de \"Hi-Quad\".","state":"translated"}],
+  "battlewaveplanexplain-121bef57d5-0": [{"text":"Surgirão \"Terra Carrier\" aéreos gigantes.","state":"translated"}],
+  "battlewaveplanexplain-079eb13cfb-0": [{"text":"Surgirão fábricas móveis gigantes \"RPF\".","state":"translated"}],
+  "battlewaveplanexplain-4403f2e2de-0": [{"text":"@s(0.9)Surgirão \"Twintail\" de longo alcance reforçados.","state":"translated"}],
+  "battlewaveplanexplain-5955b0c3ff-0": [{"text":"Surgirão \"Drum Mine\" e \"RPF\" reforçados.","state":"translated"}],
+  "battlewaveplanexplain-e39f5aa053-0": [{"text":"Surgirão \"Hi-Quad\" gigantes reforçados.","state":"translated"}],
+  "battlewaveplanexplain-9af11d333a-1": [{"text":"Surgirá uma horda de \"Hi-Quad\".","state":"translated"}],
+  "battlewaveplanexplain-d1b85ddef6-1": [{"text":"Surgirá uma horda de \"G-Moler\" e \"Drillfly\".","state":"translated"}],
+  "battlewaveplanexplain-75e017a990-1": [{"text":"@s(0.95)Surgirá uma horda de \"Terra Carrier\" modificados.","state":"translated"}],
+  "battlewaveplanexplain-191d41e21f-1": [{"text":"Surgirá uma horda de \"Drum Mine\" e \"Twintail\".","state":"translated"}],
+  "battlewaveplanexplain-56837e8986-1": [{"text":"Surgirá uma horda de \"RPF\" e \"APSOS\".","state":"translated"}]
+ }
+}

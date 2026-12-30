@@ -15,13 +15,13 @@ inline constexpr char kMiddleDot[] = " \xC2\xB7 ";
 
 inline void AccentText(trg::Ui& ui, const char* text) {
     ImGui::PushStyleColor(ImGuiCol_Text, ui.theme().accent);
-    ImGui::TextUnformatted(Tr(text));
+    ImGui::TextUnformatted(TrValue(text).c_str());
     ImGui::PopStyleColor();
 }
 
 inline void WarningText(trg::Ui& ui, const char* text) {
     ImGui::PushStyleColor(ImGuiCol_Text, ui.theme().warn_dot);
-    ImGui::TextWrapped("%s", Tr(text));
+    ImGui::TextWrapped("%s", TrValue(text).c_str());
     ImGui::PopStyleColor();
 }
 

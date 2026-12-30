@@ -20,6 +20,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -60,6 +61,8 @@ namespace fs = std::filesystem;
 inline int checks = 0;
 inline int failures = 0;
 inline int skips = 0;
+inline int left_behind = 0; // temporary folders that could not be removed
+inline int last_line = 0; // of the last check, for a crash after it
 
 struct Surrounding {
     std::string what;
@@ -135,6 +138,7 @@ inline Compared compared;
 
 inline void Check(bool passed, int line, const std::string& what) {
     ++checks;
+    last_line = line;
     const Compared numbers = std::exchange(compared, {});
     if (!passed) {
         ++failures;
@@ -180,6 +184,12 @@ inline void Skip(const std::string& why) {
     std::printf("skipped: %s\n", why.c_str());
 }
 
+// Something this platform does not have, so nothing is owed.
+inline void NotApplicable(const std::string& why) {
+    ++skips;
+    std::printf("not applicable: %s\n", why.c_str());
+}
+
 struct Scenario {
     int number;
     const char* name;
@@ -190,6 +200,7 @@ inline int RunScenarios(const char* program, std::span<const Scenario> scenarios
     for (const Scenario& scenario : scenarios) {
         const int checks_before = checks, failures_before = failures, skips_before = skips;
         const About running(std::to_string(scenario.number) + " " + scenario.name);
+        const auto began = std::chrono::steady_clock::now();
         try {
             scenario.run();
         } catch (const Unprepared& stop) {
@@ -207,6 +218,8 @@ inline int RunScenarios(const char* program, std::span<const Scenario> scenarios
         const char* state = failures != failures_before ? "failed" : done ? "ok" : "not run";
         StartLine();
         std::printf("%-7s %02d %s (%d)\n", state, scenario.number, scenario.name, done);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        if (seconds >= 5) std::printf("  scenario %02d took %.1f s\n", scenario.number, seconds);
         std::fflush(stdout);
     }
     std::printf("%s: %d checks, %d failed\n", program, checks, failures);
@@ -258,7 +271,13 @@ inline void Write(const fs::path& file, std::string_view contents) {
 
 inline std::string Read(const fs::path& file) {
     std::ifstream in(Long(file), std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    std::error_code ec;
+    const uint64_t size = fs::file_size(Long(file), ec);
+    std::string out(ec ? 0 : size_t(size), '\0');
+    in.read(out.data(), std::streamsize(out.size())); // whole: in small pieces a shared folder takes minutes
+    out.resize(size_t(in.gcount()));
+    if (in) out.append(std::istreambuf_iterator<char>(in), {});
+    return out;
 }
 
 inline bool Exists(const fs::path& path) {
@@ -289,6 +308,7 @@ public:
     ~TempFolder() {
         tsr::installfs::SetFaultHookForTesting({});
         if (!Remove(path_)) {
+            ++left_behind;
             std::printf("note: %s was left behind\n", tsr::Utf8(path_.filename()).c_str());
         }
     }

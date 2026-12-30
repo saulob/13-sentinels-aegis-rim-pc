@@ -80,7 +80,8 @@ its size, to find where things are; then the report takes, in this order and eac
 1. the last whole diagnosis of a refused installation, with its attempt's line and the reason, beside the line that starts a
    game played after it, a crash line and the last line of the log;
 2. the first `FATAL` line and what follows it, up to 32 KiB;
-3. the start of the game, up to 48 KiB, and of the session, up to 16 KiB; `Mods:` lines, up to 4 KiB;
+3. the start of the game, up to 48 KiB, and of the session, up to 16 KiB; `Mods:` and `PTBR_` lines, up to 4 KiB,
+   without the list of files read (`PTBR_RESOURCE_READ`);
 4. the end of the log, backwards for as long as there is room. A line that repeats is written once, with how often it follows.
 
 The room of each step is 512 KiB less what the report, with its notices, measures at that point. A diagnosis that fits beside

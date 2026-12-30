@@ -113,7 +113,7 @@ static void test_embedded_asset(void) {
     const uint8_t *data = exit_game_embedded_asset(&size);
     ExitGameAsset asset;
     CHECK(exit_game_asset_parse(data, size, &asset));
-    static const char *const keys[] = {"english", "french", "german", "italian", "spanish", "japanese", "schinese", "tchinese"};
+    static const char *const keys[] = {"ptbr-us", "ptbr-jp", "ptbr-cn", "ptbr-tw", "english", "french", "german", "italian", "spanish", "japanese", "schinese", "tchinese"};
     enum { LANGUAGES = sizeof(keys) / sizeof(*keys) };
     CHECK(asset.count == LANGUAGES);
     for (uint32_t i = 0; i < asset.count && i < LANGUAGES; ++i) {
@@ -121,7 +121,7 @@ static void test_embedded_asset(void) {
         CHECK(!strcmp(l->key, keys[i]));
         CHECK(l->region_count == 2);
         CHECK(l->height == 2048 && (l->width == 2048 || l->width == 4096) && l->data_size == l->width * l->height);
-        const uint32_t layouts = strcmp(l->key, "japanese") ? 1 : 2;
+        const uint32_t layouts = strcmp(l->key, "japanese") && strcmp(l->key, "ptbr-jp") ? 1 : 2;
         CHECK(l->layout_count == layouts);
         for (uint32_t v = 0; v < l->layout_count; ++v) CHECK(l->layouts[v].edit_count > 0);
         if (layouts == 1) CHECK(!l->layouts[0].tag[0]);

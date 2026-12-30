@@ -718,7 +718,7 @@ void DesktopChoosers() {
 
 #ifdef _WIN32
     CHECK(DesktopHasChooser());
-    Skip("zenity and kdialog are the Linux desktop's choosers; the Windows dialog is never opened by a test");
+    NotApplicable("zenity and kdialog are the Linux desktop's choosers; the Windows dialog is never opened by a test");
 #else
     const TempFolder temp;
     const fs::path programs = temp.path() / "bin", log = temp.path() / "call", answer = temp.path() / "meus jogos" / "十三機兵 防衛圏";

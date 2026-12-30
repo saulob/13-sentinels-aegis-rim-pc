@@ -33,6 +33,7 @@ and timing are the game's own.
 | Japanese (base and update layouts) | `japanese` | EXIT GAME |
 | Simplified Chinese | `schinese` | EXIT GAME |
 | Traditional Chinese | `tchinese` | EXIT GAME |
+| Brazilian Portuguese, on each region's title | `ptbr-us`, `ptbr-jp`, `ptbr-cn`, `ptbr-tw` | SAIR DO JOGO |
 
 The game applies the result in memory only (`src/exit_game.c`): every atlas block and layout record it replaces is
 checked against the original first. Development tool only (Python 3.11+, `numpy`, `scipy`, `Pillow`); the build uses the
@@ -41,6 +42,16 @@ committed asset. Every folder below holds the game's unmodified archives:
 ```
 python scripts/exit_game/build_exit_game.py <USA 1.00> --patch2 <USA 1.02> --japan <JP 1.00> ^
     --japan-update <JP 1.03> --japan-update <JP 1.04> --asia <Asia 1.00> --preview work\exit-game
+```
+
+`portuguese.py` makes the title menu of the port's Brazilian Portuguese: it redraws NEW GAME, LOAD GAME and PRESS ANY BUTTON
+as NOVO JOGO, CARREGAR JOGO and APERTE UM BOTÃO from the title's own letters, inside the sprites the layout has, and writes
+the changed blocks to `localization/pt-BR/visual/gui-title.pic`. Its four entries of `title-labels.bin` fit that redrawn
+picture only. They come first in the file, and their layout edits also widen the write-on strokes to the new letters. The
+other entries keep their bytes. Run it after `build_exit_game.py`, which writes the file without them:
+
+```
+python scripts/exit_game/portuguese.py <USA 1.00> --japan <JP 1.00> --japan-update <JP 1.04> --asia <Asia 1.00>
 ```
 
 `--preview` writes each language's (and layout's) three-row states, its labels beside the rows they imitate, and every

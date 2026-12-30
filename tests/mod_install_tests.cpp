@@ -667,7 +667,7 @@ void ReadOnlySource() {
 
 void SpecialFiles() {
 #ifdef _WIN32
-    Skip("sockets and pipes in a folder: Windows has none there");
+    NotApplicable("sockets and pipes in a folder: Windows has none there");
 #else
     const ModPort port;
     const fs::path source = port.port.Source("source", ModFiles(NativeMod()));

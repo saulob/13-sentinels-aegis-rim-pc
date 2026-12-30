@@ -39,6 +39,9 @@ inline constexpr char kRendererKey[] = "renderer";
 inline constexpr char kAntiAliasingKey[] = "smaa";
 inline constexpr char kAnisotropyKey[] = "anisotropy";
 inline constexpr char kTextLanguageKey[] = "text_language";
+// The game's own language that Portuguese (Brazil) takes the place of: the one chosen before it. Empty: the version's first.
+inline constexpr char kReplacedLanguageKey[] = "replaced_language";
+inline constexpr std::string_view kReplaceableLanguages[] = {"english", "japanese", "tchinese", "schinese"};
 inline constexpr char kSkipIntroKey[] = "skip_intro";
 // The ids of the enabled mods (mods/mod_manifest.h), comma separated; read when the game starts. Reset keeps it.
 inline constexpr char kEnabledModsKey[] = "enabled_mods";
@@ -145,6 +148,9 @@ private:
 // The launcher opens when the game files are not ready, or when the setting is On or Shift is held, unless it was
 // skipped once. A game that is not ready always shows it: it is where the files are installed.
 bool LauncherWanted(bool game_ready, bool show_setting, bool shift_held, bool skip_once);
+
+// The preference as the game's own languages know it: for Portuguese (Brazil), the one it takes the place of.
+std::string GameLanguagePreference(const LauncherSettings& settings);
 
 // The "Settings:" lines of the run log (tsr_log_settings_summary).
 std::string SettingsSummary(const LauncherSettings& settings, const GameBuild* build, const LanguageSupport& support,

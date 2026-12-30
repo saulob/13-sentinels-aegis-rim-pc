@@ -57,14 +57,11 @@ int compat_errno_from_win32(unsigned long error) {
     }
 }
 
-/* Positioned I/O on a synchronous handle moves the file pointer: it is restored afterwards.
- * A concurrent read() on the same descriptor would race, as with a shared offset anyway. */
+/* Moves the descriptor's own position: Windows does so on a synchronous handle, and putting it back would race. */
 static ssize_t positioned(int fd, void *buffer, size_t size, int64_t offset, int write) {
     HANDLE h = (HANDLE)_get_osfhandle(fd);
     if (h == INVALID_HANDLE_VALUE) { errno = EBADF; return -1; }
     if (offset < 0) { errno = EINVAL; return -1; }
-    LARGE_INTEGER zero = {0}, saved;
-    if (!SetFilePointerEx(h, zero, &saved, FILE_CURRENT)) { errno = compat_errno_from_win32(GetLastError()); return -1; }
     size_t done = 0;
     while (done < size) {
         DWORD chunk = size - done > 0x40000000u ? 0x40000000u : (DWORD)(size - done), n = 0;
@@ -76,7 +73,6 @@ static ssize_t positioned(int fd, void *buffer, size_t size, int64_t offset, int
         if (!ok) {
             DWORD e = GetLastError();
             if (e == ERROR_HANDLE_EOF) break;
-            SetFilePointerEx(h, saved, NULL, FILE_BEGIN);
             if (done) return (ssize_t)done;
             errno = compat_errno_from_win32(e);
             return -1;
@@ -84,7 +80,6 @@ static ssize_t positioned(int fd, void *buffer, size_t size, int64_t offset, int
         done += n;
         if (n < chunk) break;
     }
-    SetFilePointerEx(h, saved, NULL, FILE_BEGIN);
     return (ssize_t)done;
 }
 ssize_t compat_pread(int fd, void *buffer, size_t size, int64_t offset) { return positioned(fd, buffer, size, offset, 0); }

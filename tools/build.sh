@@ -62,6 +62,16 @@ linux_tests=(
     tsr-mod-install-tests
     tsr-russian-translation-tests
     tsr-localization-tests
+    tsr-descriptor-reads-tests
+    tsr-text-watch-tests
+    tsr-ptbr-runtime-tests
+    tsr-ptbr-counterproofs
+    tsr-ptbr-tools-tests
+    tsr-ptbr-real-tests
+    tsr-ptbr-t01-tests
+    tsr-ptbr-ui-tests
+    tsr-ptbr-storage-tests
+    tsr-ptbr-product-tests
     tsr-build-parity-tests
     tsr-feature-parity-tests
     tsr-bugreports01-tests
@@ -272,6 +282,7 @@ else
     echo 'The game is not installed yet: start the loader and use Install game... on the launcher'\''s Play page.'
 fi
 printf '\nBuilt %s\n' "$loader"
+python3 -B "$root/tools/localization/size_report.py" --built || true
 ((run)) || exit 0
 cd -- "$(dirname -- "$loader")"
 code=0

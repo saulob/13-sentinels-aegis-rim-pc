@@ -13,8 +13,9 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
-#include <istream>
 #include <functional>
+#include <istream>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -113,6 +114,10 @@ private:
     };
     Table header_, toc_;
 };
+
+// Tests only: archives are read from the stream `open` gives for their path; nothing from it means the file itself.
+using ArchiveOpener = std::function<std::unique_ptr<std::istream>(const std::filesystem::path& file)>;
+void UseArchivesForTests(ArchiveOpener open);
 
 // Decompresses one CRILAYLA block as stored in a CPK entry; empty with `error` set when it is malformed.
 std::vector<uint8_t> CrilaylaDecompress(std::span<const uint8_t> data, std::string* error = nullptr);

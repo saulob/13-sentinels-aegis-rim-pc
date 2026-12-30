@@ -24,7 +24,8 @@ program tsr-crashes 'echo before; kill -SEGV $$'
 program tsr-hangs 'echo waiting; sleep 60'
 program tsr-no-newline 'printf "7 checks"'
 program tsr-old 'echo "an older program ran"'
-names=(tsr-busy1 tsr-fails tsr-busy2 tsr-crashes tsr-busy3 tsr-hangs tsr-busy4 tsr-no-newline tsr-old tsr-busy5 tsr-busy6)
+program tsr-core 'bash -c "grep -E \"^Max core file size +1 +1 \" /proc/self/limits"'
+names=(tsr-busy1 tsr-fails tsr-busy2 tsr-crashes tsr-busy3 tsr-hangs tsr-busy4 tsr-no-newline tsr-old tsr-core tsr-busy5 tsr-busy6)
 
 for jobs in 1 3; do
     broken_tests=([tsr-old]='it did not build; no older program was run')
@@ -38,6 +39,7 @@ for jobs in 1 3; do
     check 'has "^TEST-RESULT tsr-crashes FAIL [0-9]+ exit code 139$"' "$jobs at once: a crash"
     check 'has "^TEST-RESULT tsr-hangs FAIL [0-9]+ timed out after 2 s$"' "$jobs at once: the time limit"
     check 'has "^TEST-RESULT tsr-no-newline PASS "' "$jobs at once: output without a last line end"
+    check 'has "^TEST-RESULT tsr-core PASS "' "$jobs at once: a program and its children leave no core dump"
     check 'has "^TEST-RESULT tsr-old FAIL [0-9]+ it did not build" && ! has "an older program ran"' "$jobs at once: nothing old runs"
     check '[[ $(sort -n "$work/most" | tail -n 1) -le $jobs ]]' "$jobs at once: never more"
     check '((jobs == 1)) || [[ $(sort -n "$work/most" | tail -n 1) -gt 1 ]]' "$jobs at once: really beside each other"

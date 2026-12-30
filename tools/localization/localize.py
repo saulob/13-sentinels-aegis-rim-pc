@@ -13,7 +13,6 @@ BUILD is a game folder's name, such as CUSA19620-1.00; GAME is the folder with e
 extracted update of it. LANG is a folder of localization/, such as localization/pt-BR.
 """
 import argparse
-import json
 import re
 import shutil
 import sys
@@ -239,7 +238,7 @@ def translate_tables(game, texts, translations, settings, allow_missing, drawabl
         for index, name in enumerate(cat.ids(table, records)):
             if not records[index]:
                 continue
-            if name not in entries:
+            if name not in entries or entries[name]['state'] not in cat.SHOWN:
                 missing += 1
                 continue
             text = entries[name]['text']
@@ -360,7 +359,7 @@ def measure(work, translations):
         rows[table] = {'kind': cat.KINDS.get(cat.stem(table), 'unknown'), 'records': work.inventory['tables'][table]['records'],
                        'texts': len(texts), 'unique': len(set(texts)), 'words': sum(map(words, texts)),
                        'characters': sum(len(markup.visible(text)) for text in texts),
-                       'translated': sum(states.values()), 'reviewed': states['reviewed']}
+                       'translated': sum(states[state] for state in cat.SHOWN), 'reviewed': states['reviewed'] + states['validated']}
     total = {key: sum(row[key] for row in rows.values()) for key in ('records', 'texts', 'words', 'characters', 'translated', 'reviewed')}
     total['unique'] = len(unique)
     total['words_of_unique'] = sum(map(words, unique))

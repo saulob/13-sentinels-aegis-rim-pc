@@ -170,6 +170,16 @@ void TestTextLanguages(const fs::path& scratch) {
     support.text.assign(languages.begin() + 1, languages.end());
     CHECK(EffectiveTextLanguage(support, settings.Get(kTextLanguageKey)).key == support.text.front().key);
     CHECK(settings.Get(kTextLanguageKey) == languages.front().key);
+
+    // Only our own translation stands for another language of the game.
+    settings.Set(kReplacedLanguageKey, "schinese");
+    CHECK(GameLanguagePreference(settings) == languages.front().key);
+    settings.Set(kTextLanguageKey, "portuguese_brazil");
+    CHECK(GameLanguagePreference(settings) == "schinese");
+    settings.Set(kReplacedLanguageKey, "");
+    CHECK(GameLanguagePreference(settings) == "portuguese_brazil");
+    CHECK(IsValidSetting(kReplacedLanguageKey, "") && IsValidSetting(kReplacedLanguageKey, "japanese"));
+    CHECK(!IsValidSetting(kReplacedLanguageKey, "french") && !IsValidSetting(kReplacedLanguageKey, "portuguese_brazil"));
 }
 
 void TestRenderer(const fs::path& scratch) {

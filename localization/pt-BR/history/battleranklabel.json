@@ -1,0 +1,9 @@
+{
+ "format": 1,
+ "table": "fms/battleranklabel.fms",
+ "entries": {
+  "battleranklabel-9d54e81f2e-0": [{"text":"DANOS NA CIDADE","state":"translated"},{"text":"DANO À CIDADE","state":"reviewed","why_changed":"releitura global dos cinco lotes: nomes de telas e armas iguais em todo o jogo, portal, comprimidos, apóstrofo de Yuki e Ogata, ajuda na terceira pessoa"}],
+  "battleranklabel-374780e206-0": [{"text":"DANOS NO TERMINAL","state":"translated"},{"text":"DANO TERMINAL","state":"reviewed","why_changed":"releitura global dos cinco lotes: nomes de telas e armas iguais em todo o jogo, portal, comprimidos, apóstrofo de Yuki e Ogata, ajuda na terceira pessoa"}],
+  "battleranklabel-8e0e39e0cc-0": [{"text":"DANOS NO SENTINELA","state":"translated"},{"text":"DANO SENTINELA","state":"reviewed","why_changed":"releitura global dos cinco lotes: nomes de telas e armas iguais em todo o jogo, portal, comprimidos, apóstrofo de Yuki e Ogata, ajuda na terceira pessoa"}]
+ }
+}

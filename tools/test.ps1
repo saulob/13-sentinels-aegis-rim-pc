@@ -3,13 +3,15 @@
   Builds and runs the focused headless tests: no window, no game launch, no audio, no network.
 .DESCRIPTION
   Needs the build configured once by tools\build.ps1. Only the test targets of the chosen groups are built, incrementally
-  in the existing build folder (never cleaned); the game executable and the video core are not rebuilt. A test whose
+  in the existing build folder (never cleaned); the program itself is built for tsr-ptbr-product-tests alone, which looks into
+  it, and is never started. A test whose
   target did not build fails without running, so an older executable can never pass in its place. Groups without test
   targets (UbuntuBuild, Imports) need no build and no toolchain, and build and fetch nothing.
 
-  Every test runs even after one fails; the exit code is non-zero when any of them failed. A step that cannot run here
-  (no installed game, no Python) is SKIPPED with the reason; checks a test leaves out are listed as notes. Nothing is
-  PASS unless it ran.
+  Every test runs even after one fails; the exit code is non-zero when any of them failed. PASS: every check the test
+  owes was made. PARTIAL: the ones that ran passed and others could not run. SKIPPED: nothing of it could run here (no
+  installed game). BLOCKED: a tool or the platform is missing. The summary names each check that was not made, and apart
+  from them what is optional and what the run left out on purpose.
 
   The tests only read the installed game (game\prepared, build\image) and the user's save (user\savedata). The runner
   copies the save in TSR_TEST_SAVEDATA (user\savedata\1\CUSA19610 by default) into build\test-save-copy for the run,
@@ -55,6 +57,32 @@
   title is then composed offline, from the frames the test wrote on Windows and in UbuntuBuild, at six sizes and with the
   opening, the logo, the menu and Exit Game, into build\ultrawide-title and checked (numpy and Pillow, on Windows);
   comparison.png there sums it up. Those are compositions from the game's textures, not captures of the running game.
+  -Group PtBrInfrastructure alone does it for the Portuguese (Brazil) translation's groundwork: corpus, letters, text tables,
+  pictures, log and Text Language on made-up games, with counterproofs, and then on the prepared games and the update
+  packages of TSR_TEST_PACKAGES, which are only read. The text inventory and every report go to cache\localization\pt-BR
+  (texts of the game: not for sharing); the first run reads everything, later ones use the cache. No archive and no package is
+  ever copied: what the tests need of an update is a small pack in cache\localization\updates, which both platforms share.
+  -Group PtBrInfrastructureFixes is its short form for a repeated run: the translation's own programs, Text Language and the
+  settings, without the Russian translation, the mods, the text watch and the parity suite. Both leave ptbr-reports.zip next to
+  validation.log, with reports that have no text of the game, also when a test fails; its path is printed before the log's.
+  Their time limit is 900 seconds a test unless -TimeoutSeconds is given.
+  -Group PtBrT01, PtBrT02, PtBrT03, PtBrT04 and PtBrT05 are the five batches of that translation: each one's records, review,
+  marks, letters, terms, widths and links from the player's own game (Python), the batches laid over every version that is
+  here, the pages of the port in Portuguese, and the translation's own programs. Given together
+  (-Group PtBrT01,PtBrT02,PtBrT03,PtBrT04,PtBrT05) they are one run: what they share is built and tested once a platform.
+  -Group PtBrFinal is the whole translation in one run, each test once: the groundwork, the five batches, the redrawn
+  pictures against the official Spanish ones, the bytes the translation adds (ptbr-size-report.md in ptbr-reports.zip), the
+  language in the normal program and in the packages, the documents, and the features it lives with (Exit Game, True Ultrawide, Skip Intro, mods, saves of settings). Whether a text reads well is not for these tests to tell.
+  -Group PtBrRun087Fixes is its short form after run_087: the programs that failed or crashed there, and those that share the
+  code of the fixes.
+  -Group PtBrRun088Fixes is the seven executions that failed in run_088 alone, each with only the scenarios it needs, which
+  TSR_TEST_ONLY names; PtBrFinal keeps every scenario on both platforms.
+  -Group PtBrFinalReview is what run_090, which passed, left open: the program itself, built on both platforms and looked into
+  for every text, picture and link of the translation, its size against the one before, the prompts, voices and Portuguese
+  title of the nine builds, and what the last review changed: the start with a damaged translation, messages of the Mods page,
+  long logs, the translation tools without every version, the runner and the mirror. The rest of PtBrFinal counts from run_090.
+  -Group PtBrRun091Fixes is the four programs that failed in run_091, on both platforms, each with only the scenarios that
+  failed and those beside them, and the reports that were changed with them; it does not build the game.
   Script tests (Node.js, PowerShell) are about files both platforms share: they run once, here, in a row named Shared,
   also with -Platform. Together with other groups, or in a run of all of them, only the Windows half of these groups runs.
 
@@ -63,14 +91,17 @@
 .PARAMETER Group
   Runtime, CPU, SaveData, Packages, Launcher, BugReportAdmin, Updater, Features, Audio, Video, Graphics, Imports,
   UbuntuBuild, TestRunner, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03, BugReports04,
-  BugReports05, BugReports06, PR09, CheatsWindowUltrawide, LauncherNoVulkan, UltrawideTitle, or All (the default).
+  BugReports05, BugReports06, PR09, CheatsWindowUltrawide, LauncherNoVulkan, UltrawideTitle,
+  PtBrInfrastructure, PtBrInfrastructureFixes, PtBrT01, PtBrT02, PtBrT03, PtBrT04, PtBrT05, PtBrFinal, PtBrRun087Fixes,
+  PtBrRun088Fixes, PtBrFinalReview, PtBrRun091Fixes, or All (the default).
   Several can be given.
 .PARAMETER Issue
   One or more issue numbers, instead of groups.
 .PARAMETER Platform
   With -Issue, -Group BugReportAdmin, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03, BugReports04,
-  BugReports05, BugReports06, PR09, CheatsWindowUltrawide, LauncherNoVulkan or UltrawideTitle: Windows, Linux or All
-  (the default).
+  BugReports05, BugReports06, PR09, CheatsWindowUltrawide, LauncherNoVulkan, UltrawideTitle, PtBrInfrastructure,
+  PtBrInfrastructureFixes, PtBrT01 to PtBrT05, PtBrFinal, PtBrRun087Fixes, PtBrRun088Fixes, PtBrFinalReview or PtBrRun091Fixes: Windows,
+  Linux or All (the default).
 .PARAMETER List
   Lists the groups and their steps and exits; with -Group or -Issue only those. Nothing is built or run.
 .PARAMETER TimeoutSeconds
@@ -95,6 +126,14 @@
   .\tools\test.ps1 -Group CheatsWindowUltrawide
   .\tools\test.ps1 -Group LauncherNoVulkan
   .\tools\test.ps1 -Group UltrawideTitle
+  .\tools\test.ps1 -Group PtBrInfrastructure
+  .\tools\test.ps1 -Group PtBrInfrastructureFixes
+  .\tools\test.ps1 -Group PtBrT01,PtBrT05
+  .\tools\test.ps1 -Group PtBrFinal
+  .\tools\test.ps1 -Group PtBrRun087Fixes
+  .\tools\test.ps1 -Group PtBrRun088Fixes
+  .\tools\test.ps1 -Group PtBrFinalReview
+  .\tools\test.ps1 -Group PtBrRun091Fixes
   .\tools\test.ps1 -Issue 1
   .\tools\test.ps1 -Issue 7
   .\tools\test.ps1 -Issue 7 -Platform Linux
@@ -118,6 +157,7 @@ if (-not $List -and -not $Captured) {
     $scope = if ($PSBoundParameters.ContainsKey('Issue')) { 'Issue ' + ((($Issue -join ',') -split ',' | ForEach-Object { "#$($_.Trim().TrimStart('#'))" }) -join ', ') }
              elseif ($Group -contains 'All') { 'All tests' } else { $Group -join ', ' }
     $paths = @(Import-TestPaths (Join-Path $script:RepoRoot 'cache\test-paths.txt'))
+    if ("$Group" -match '^PtBr') { . (Join-Path $PSScriptRoot '_ptbr_reports.ps1'); $script:ValidationReports = $true }
     try { $code = Invoke-CompactScript $PSCommandPath $forwarded $scope ([bool]$PSBoundParameters['Verbose']) }
     finally { foreach ($name in $paths) { Remove-Item "Env:\$name" } }
     exit $code
@@ -127,7 +167,7 @@ try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch {
 trap { [Console]::WriteLine("error: $($_.Exception.Message) ($(Split-Path "$($_.InvocationInfo.ScriptName)" -Leaf):$($_.InvocationInfo.ScriptLineNumber))"); exit 1 }
 $root = $script:RepoRoot
 $buildDir = Join-Path $root 'build\cmake\clang64'
-$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09', 'CheatsWindowUltrawide', 'LauncherNoVulkan', 'UltrawideTitle')
+$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09', 'CheatsWindowUltrawide', 'LauncherNoVulkan', 'UltrawideTitle', 'PtBrInfrastructure', 'PtBrInfrastructureFixes', 'PtBrT01', 'PtBrT02', 'PtBrT03', 'PtBrT04', 'PtBrT05', 'PtBrFinal', 'PtBrRun087Fixes', 'PtBrRun088Fixes', 'PtBrFinalReview', 'PtBrRun091Fixes')
 # powershell -File passes "-Group A,B" as one string.
 $Group = @($Group | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($name in $Group) {
@@ -138,8 +178,10 @@ $byIssue = $PSBoundParameters.ContainsKey('Issue')
 $Issue = @($Issue | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().TrimStart('#') } | Where-Object { $_ } | Select-Object -Unique)
 if ($byIssue -and -not $Issue.Count) { Stop-Tool '-Issue needs an issue number.' }
 if ($byIssue -and $PSBoundParameters.ContainsKey('Group')) { Stop-Tool '-Issue and -Group cannot be used together.' }
-$onBothPlatforms = -not $byIssue -and "$Group" -in 'BugReportAdmin', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09', 'CheatsWindowUltrawide', 'LauncherNoVulkan', 'UltrawideTitle'
-if (-not $byIssue -and -not $onBothPlatforms -and $PSBoundParameters.ContainsKey('Platform')) { Stop-Tool '-Platform needs -Issue, -Group BugReportAdmin, -Group DisplayRuntimeLogs, -Group FeatureParity, -Group BugReports01, -Group BugReports02, -Group BugReports03, -Group BugReports04, -Group BugReports05, -Group BugReports06, -Group PR09, -Group CheatsWindowUltrawide, -Group LauncherNoVulkan or -Group UltrawideTitle.' }
+$ptBrBatches = @($Group).Count -gt 0 -and -not @($Group | Where-Object { $_ -notin 'PtBrT01', 'PtBrT02', 'PtBrT03', 'PtBrT04', 'PtBrT05' }).Count # they can be given in one run
+$onBothPlatforms = -not $byIssue -and ($ptBrBatches -or "$Group" -in 'BugReportAdmin', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09', 'CheatsWindowUltrawide', 'LauncherNoVulkan', 'UltrawideTitle', 'PtBrInfrastructure', 'PtBrInfrastructureFixes', 'PtBrFinal', 'PtBrRun087Fixes', 'PtBrRun088Fixes', 'PtBrFinalReview', 'PtBrRun091Fixes')
+if (($ptBrBatches -or "$Group" -in 'PtBrInfrastructure', 'PtBrInfrastructureFixes', 'PtBrFinal', 'PtBrRun087Fixes', 'PtBrRun088Fixes', 'PtBrFinalReview', 'PtBrRun091Fixes') -and -not $PSBoundParameters.ContainsKey('TimeoutSeconds')) { $TimeoutSeconds = 900 }
+if (-not $byIssue -and -not $onBothPlatforms -and $PSBoundParameters.ContainsKey('Platform')) { Stop-Tool '-Platform needs -Issue, -Group BugReportAdmin, -Group DisplayRuntimeLogs, -Group FeatureParity, -Group BugReports01, -Group BugReports02, -Group BugReports03, -Group BugReports04, -Group BugReports05, -Group BugReports06, -Group PR09, -Group CheatsWindowUltrawide, -Group LauncherNoVulkan, -Group UltrawideTitle, -Group PtBrInfrastructure, -Group PtBrInfrastructureFixes, -Group PtBrT01, -Group PtBrT02, -Group PtBrT03, -Group PtBrT04, -Group PtBrT05, -Group PtBrFinal, -Group PtBrRun087Fixes, -Group PtBrRun088Fixes, -Group PtBrFinalReview or -Group PtBrRun091Fixes.' }
 
 # Name is the short one shown while the step runs; a test program's is its target.
 function Step([string]$GroupName, [string]$Title, [string]$Target = '', [scriptblock]$Block = $null, [string]$Name = '') {
@@ -160,7 +202,7 @@ function Invoke-Imports([string]$Version, [bool]$Required) {
         return Result 'SKIPPED' "$why; optional"
     }
     $python = Get-Python
-    if (-not $python) { return Result 'SKIPPED' 'Python 3 not found (tools\setup.ps1)' }
+    if (-not $python) { return Result 'BLOCKED' 'Python 3 not found (tools\setup.ps1)' }
     $coverage = Join-Path $root 'scripts\import_coverage.py'
     $eboot = Invoke-Native { & $python.Exe @($python.Args) '-I' $coverage $game '--eboot-only' }
     $all = Invoke-Native { & $python.Exe @($python.Args) '-I' $coverage $game }
@@ -190,9 +232,9 @@ function Invoke-PromptArt {
         return Result 'SKIPPED' 'no exported entries: run this group with TSR_TEST_PACKAGES set'
     }
     $python = Get-Python
-    if (-not $python) { return Result 'SKIPPED' 'Python 3 not found (tools\setup.ps1)' }
+    if (-not $python) { return Result 'BLOCKED' 'Python 3 not found (tools\setup.ps1)' }
     $modules = Invoke-Native { & $python.Exe @($python.Args) '-I' '-c' 'import numpy, PIL, scipy' }
-    if ($modules.Code -ne 0) { return Result 'SKIPPED' 'numpy, Pillow and scipy are not installed (tools\setup.ps1 -InstallPython)' }
+    if ($modules.Code -ne 0) { return Result 'BLOCKED' 'numpy, Pillow and scipy are not installed (tools\setup.ps1 -InstallPython)' }
     $run = Invoke-Native { & $python.Exe @($python.Args) '-I' (Join-Path $root 'tests\prompt_art_tests.py') $folder }
     $notes = @($run.Lines | Where-Object { $_ -match '^prompt art' })
     if ($run.Code -eq 2) { return Result 'SKIPPED' (($run.Lines | Select-Object -Last 1) -join ' ') }
@@ -205,11 +247,15 @@ function Invoke-ExitGameLayout {
     $update = Join-Path $root 'game\prepared\CUSA19610-1.02'
     if (-not (Test-Path -LiteralPath (Join-Path $base 'ROBO_US.CPK'))) { return Result 'SKIPPED' 'no prepared USA 1.00 game (game\prepared\CUSA19610-1.00)' }
     $python = Get-Python
-    if (-not $python) { return Result 'SKIPPED' 'Python 3 not found (tools\setup.ps1)' }
+    if (-not $python) { return Result 'BLOCKED' 'Python 3 not found (tools\setup.ps1)' }
     $modules = Invoke-Native { & $python.Exe @($python.Args) '-I' '-c' 'import numpy, PIL, scipy' }
-    if ($modules.Code -ne 0) { return Result 'SKIPPED' 'numpy, Pillow and scipy are not installed (tools\setup.ps1 -InstallPython)' }
-    $run = Invoke-Native { & $python.Exe @($python.Args) '-I' (Join-Path $root 'tests\exit_game_layout_tests.py') $base $update }
-    $notes = @($run.Lines | Where-Object { $_ -match '^exit game' })
+    if ($modules.Code -ne 0) { return Result 'BLOCKED' 'numpy, Pillow and scipy are not installed (tools\setup.ps1 -InstallPython)' }
+    $others = @(foreach ($pair in @('--japan', 'CUSA10602-1.00'), @('--japan-update', 'CUSA10602-1.04'), @('--asia', 'CUSA18093-1.00')) {
+        $folder = Join-Path $root "game\prepared\$($pair[1])"
+        if (Test-Path -LiteralPath $folder) { $pair[0]; $folder }
+    })
+    $run = Invoke-Native { & $python.Exe @($python.Args) '-I' (Join-Path $root 'tests\exit_game_layout_tests.py') $base $update @others }
+    $notes = @($run.Lines | Where-Object { $_ -match '^(exit game|optional:|skipped:)' })
     if ($run.Code -eq 2) { return Result 'SKIPPED' (($run.Lines | Select-Object -Last 1) -join ' ') }
     if ($run.Code -ne 0) {
         return Result 'FAIL' (@($run.Lines | Where-Object { $_ -match '^FAIL|Error' } | Select-Object -First 3) -join '; ') $notes
@@ -226,9 +272,9 @@ function New-TitleProofFolder([string]$Folder) {
 # The real title composed offline from the game's textures and the frames the title test wrote on each platform.
 function Invoke-UltrawideTitleProof {
     $python = Get-Python
-    if (-not $python) { return Result 'SKIPPED' 'Python 3 not found (tools\setup.ps1)' }
+    if (-not $python) { return Result 'BLOCKED' 'Python 3 not found (tools\setup.ps1)' }
     $modules = Invoke-Native { & $python.Exe @($python.Args) '-I' '-c' 'import numpy, PIL' }
-    if ($modules.Code -ne 0) { return Result 'SKIPPED' 'numpy and Pillow are not installed (tools\setup.ps1 -InstallPython)' }
+    if ($modules.Code -ne 0) { return Result 'BLOCKED' 'numpy and Pillow are not installed (tools\setup.ps1 -InstallPython)' }
     $folder = Join-Path $root 'build\ultrawide-title'
     $platforms = @(if ($Platform -eq 'All') { 'Windows', 'Linux' } else { $Platform })
     if (-not $env:TSR_TITLE_PROOF) {
@@ -249,14 +295,14 @@ function Invoke-UltrawideTitleProof {
     if ($run.Code -ne 0) {
         return Result 'FAIL' (@($run.Lines | Where-Object { $_ -match '^title proof FAIL|Error' } | Select-Object -First 3) -join '; ') $notes $null $run.Code
     }
-    if ($missing.Count) { return Result 'SKIPPED' "the pictures hold on $(@($platforms | Where-Object { $_ -notin $missing }) -join ''); $($missing -join '') wrote no frames" $notes }
+    if ($missing.Count) { return Result 'PARTIAL' "the pictures hold on $(@($platforms | Where-Object { $_ -notin $missing }) -join ''); $($missing -join '') wrote no frames" $notes }
     return Result 'PASS' '' $notes
 }
 
 # On a database in memory; nothing reaches the network.
 function Invoke-ServiceTests([string[]]$Files) {
     $node = Get-Command node -ErrorAction SilentlyContinue
-    if (-not $node) { return Result 'SKIPPED' 'Node.js 22 or newer not found' }
+    if (-not $node) { return Result 'BLOCKED' 'Node.js 22 or newer not found' }
     Push-Location (Join-Path $root 'server\13-sentinels-bug-reports')
     try { $run = Invoke-Native { & $node.Source '--test' '--test-reporter=tap' @Files } } finally { Pop-Location }
     $checks = $run.Lines | Where-Object { $_ -match '^# tests (\d+)' } | ForEach-Object { $_ -replace '\D', '' } | Select-Object -Last 1
@@ -266,7 +312,7 @@ function Invoke-ServiceTests([string[]]$Files) {
 }
 
 function Invoke-BugReportService {
-    if (-not (Get-Command node -ErrorAction SilentlyContinue)) { return Result 'SKIPPED' 'Node.js 22 or newer not found' }
+    if (-not (Get-Command node -ErrorAction SilentlyContinue)) { return Result 'BLOCKED' 'Node.js 22 or newer not found' }
     $request = Join-Path $buildDir 'bin\bug-report-request.json'
     if (-not (Test-Path -LiteralPath $request)) { return Result 'FAIL' 'the launcher test did not leave its request (bin\bug-report-request.json)' }
     $env:TSR_CPP_REQUEST = $request
@@ -286,27 +332,83 @@ function Invoke-Script([string]$Relative) {
 
 function Invoke-PkgExtractScript {
     $python = Get-Python
-    if (-not $python) { return Result 'SKIPPED' 'Python 3 not found (tools\setup.ps1)' }
+    if (-not $python) { return Result 'BLOCKED' 'Python 3 not found (tools\setup.ps1)' }
     $run = Invoke-Native { & $python.Exe @($python.Args) '-I' '-B' (Join-Path $root 'tests\pr09_script_tests.py') $root }
     $checks = Get-CheckCount $run.Lines
     if ($run.Code -ne 0) { return Result 'FAIL' (Get-FailureReason $run.Lines "exit code $($run.Code)") @() $checks $run.Code }
     return Get-PassResult @(Get-TestNotes $run.Lines) $checks
 }
 
-# These scripts print one "STATE part: text" line for each of their parts.
-function Get-PartResult($Run, [string]$Part) {
+function Invoke-PtBrReportsScript {
+    Get-PartResult (Invoke-Native { & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'tests\ptbr_reports_tests.ps1') }) 'ptbr-reports'
+}
+
+function Invoke-PtBrBatchScript([string]$Batch) {
+    $python = Get-Python
+    if (-not $python) { return Result 'BLOCKED' 'Python 3 not found (tools\setup.ps1)' }
+    Get-PartResult (Invoke-Native { & $python.Exe @($python.Args) '-I' '-B' (Join-Path $root 'tests\ptbr_batch_tests.py') $Batch }) "ptbr-$($Batch.ToLower())"
+}
+
+# The five batches with the game's texts read once, and one result for all of them.
+function Invoke-PtBrBatches {
+    $python = Get-Python
+    if (-not $python) { return Result 'BLOCKED' 'Python 3 not found (tools\setup.ps1)' }
+    $batches = 'T01', 'T02', 'T03', 'T04', 'T05'
+    $run = Invoke-Native { & $python.Exe @($python.Args) '-I' '-B' (Join-Path $root 'tests\ptbr_batch_tests.py') @batches }
+    $results = @($batches | ForEach-Object { Get-PartResult $run "ptbr-$($_.ToLower())" -OfSeveral })
+    $checks = ($results | Measure-Object -Property Checks -Sum).Sum
+    $notes = @(Get-TestNotes $run.Lines)
+    foreach ($state in 'FAIL', 'SKIPPED') {
+        $wrong = @($results | Where-Object { $_.State -eq $state })
+        if ($wrong.Count) { return Result $state (@($wrong | ForEach-Object { $_.Reason }) -join '; ') $notes $checks $run.Code }
+    }
+    if ($run.Code -ne 0) { return Result 'FAIL' "exit code $($run.Code)" $notes $checks $run.Code }
+    return Get-PassResult $notes $checks
+}
+
+function Invoke-PtBrFinalScript {
+    $python = Get-Python
+    if (-not $python) { return Result 'BLOCKED' 'Python 3 not found (tools\setup.ps1)' }
+    Get-PartResult (Invoke-Native { & $python.Exe @($python.Args) '-I' '-B' (Join-Path $root 'tests\ptbr_final_tests.py') }) 'ptbr-final'
+}
+
+function Invoke-PtBrReportFiles {
+    $python = Get-Python
+    if (-not $python) { return Result 'BLOCKED' 'Python 3 not found (tools\setup.ps1)' }
+    if (-not (Test-Path -LiteralPath (Join-Path $root 'game\prepared'))) { return Result 'SKIPPED' 'no installed version in game\prepared' }
+    $run = Invoke-Native { & $python.Exe @($python.Args) '-I' '-B' (Join-Path $root 'tools\localization\ptbr.py') 'reports' }
+    $checks = Get-CheckCount $run.Lines
+    if ($run.Code -ne 0) { return Result 'FAIL' (Get-FailureReason $run.Lines "exit code $($run.Code)") @() $checks $run.Code }
+    return Get-PassResult @(Get-TestNotes $run.Lines) $checks
+}
+
+# The three scenarios that failed in run_086, and the links between editions with their defects, without the rest of the tools' tests.
+function Invoke-PtBrLinksScript {
+    $python = Get-Python
+    if (-not $python) { return Result 'BLOCKED' 'Python 3 not found (tools\setup.ps1)' }
+    $run = Invoke-Native { & $python.Exe @($python.Args) '-I' '-B' (Join-Path $root 'tests\ptbr_tests.py') '--only' '635,706,721,644,645,658,719,723,724,725,726,727,228,622,728,729,730' }
+    $checks = Get-CheckCount $run.Lines
+    if ($run.Code -ne 0) { return Result 'FAIL' (Get-FailureReason $run.Lines "exit code $($run.Code)") @() $checks $run.Code }
+    return Get-PassResult @(Get-TestNotes $run.Lines) $checks
+}
+
+# These scripts print one "STATE part: text" line for each of their parts. The notes of a run that holds several parts
+# belong to none of them alone.
+function Get-PartResult($Run, [string]$Part, [switch]$OfSeveral) {
     $line = @($run.Lines | Where-Object { $_ -match "^(PASS|FAIL|SKIPPED) ${Part}: " }) | Select-Object -Last 1
     if (-not $line) { return Result 'FAIL' "no result (exit code $($run.Code))" }
     $state, $text = $line -split " ${Part}: ", 2
     $failures = @($run.Lines | Where-Object { $_ -match "^\s+\[$Part\]" } | Select-Object -First 3 | ForEach-Object { $_.Trim() })
     if ($state -eq 'FAIL' -and $failures.Count) { $text += "; $($failures -join '; ')" }
-    return Result $state $(if ($state -ne 'PASS') { $text }) @() (Get-CheckCount $text)
+    $notes = @(if (-not $OfSeveral) { Get-TestNotes $Run.Lines })
+    if ($state -eq 'PASS') { return Get-PassResult $notes (Get-CheckCount $text) }
+    return Result $state $text $notes (Get-CheckCount $text)
 }
 # The first part runs them all, side by side.
 $script:ubuntuBuild = $null
 function Invoke-UbuntuBuildPart([string]$Part) {
     if (-not $script:ubuntuBuild) { $script:ubuntuBuild = Invoke-Native { & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'tests\ubuntubuild_tests.ps1') } }
-    Get-PartResult $script:ubuntuBuild $Part
+    Get-PartResult $script:ubuntuBuild $Part -OfSeveral
 }
 function Invoke-TestRunnerPart([string]$Part) {
     Get-PartResult (Invoke-Native { & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'tests\validation_tests.ps1') -Part $Part }) $Part
@@ -450,7 +552,27 @@ $steps = @(
     (Step 'UltrawideTitle' 'what a graphics card is given of the wider title: the nine builds'' own vertex buffers read as the renderers read them, limits, memory, giving up, Exit Game, passes (prepared games or packages where they are here, else SKIPPED)' 'tsr-ultrawide-title-card-tests'),
     (Step 'UltrawideTitle' 'counterproofs of the wider title: zoom, cuts, stretching, copies, seams, other scenes, black fades, invalid reads, other builds'' copies, renderers, gameplay framing, and the black screen of session 088' 'tsr-ultrawide-title-counterproofs'),
     (Step 'UltrawideTitle' 'the step of the pictures itself: frames of both platforms, of one, of none, a picture that does not hold, what an earlier run left (made-up frames)' -Block { . (Join-Path $root 'tests\ultrawide_title_runner_tests.ps1'); Invoke-UltrawideTitleRunnerTests } -Name 'ultrawide-title-runner'),
-    (Step 'UltrawideTitle' 'the real title composed offline from its textures and both platforms'' frames at six sizes, measured and damaged on purpose, with its pictures in build\ultrawide-title (no window, not a capture of the game)' -Block { Invoke-UltrawideTitleProof } -Name 'ultrawide-title-proof')
+    (Step 'UltrawideTitle' 'the real title composed offline from its textures and both platforms'' frames at six sizes, measured and damaged on purpose, with its pictures in build\ultrawide-title (no window, not a capture of the game)' -Block { Invoke-UltrawideTitleProof } -Name 'ultrawide-title-proof'),
+    (Step 'PtBrInfrastructure' 'one descriptor read from several threads: a read at a place never moves the read of another thread, with the order of the threads chosen by the test' 'tsr-descriptor-reads-tests'),
+    (Step 'PtBrInfrastructure' 'which texts the game asks its tables for: the places in the nine builds'' code, changed code refused, and the hooks run from several threads (no game)' 'tsr-text-watch-tests'),
+    (Step 'PtBrInfrastructure' 'the Portuguese (Brazil) corpus from the settings file to the bytes the game reads: texts, letters, pictures, regions, mods, partial and concurrent reads, log (made-up games)' 'tsr-ptbr-runtime-tests'),
+    (Step 'PtBrInfrastructure' 'counterproofs: each rule of the translation against the defect it is there for, in copies of the port''s sources' 'tsr-ptbr-counterproofs'),
+    (Step 'PtBrInfrastructure' 'the translation tools on made-up games of every region: inventory, regions, speakers, the five batches, sessions that are cut and go on, glossary and decisions, quality, imports, checks, fonts, logs, with defects put into them; then the port with what they made (needs Python 3)' 'tsr-ptbr-tools-tests'),
+    (Step 'PtBrInfrastructure' 'the player''s own files, only read: text inventory and reports of every version that is here, each script, the links between regions, the five batches, the letters of its fonts, and a translation laid over it in memory (a version that is not here is SKIPPED)' 'tsr-ptbr-real-tests'),
+    (Step 'PtBrInfrastructure' 'what these tests keep on the disk: copies of archives refused before they exist, small packs in their place, an update read over its base, links and cut writes (made-up files)' 'tsr-ptbr-storage-tests'),
+    (Step 'PtBrInfrastructure' 'the storage report and ptbr-reports.zip: only named reports of this run, nothing of the game or of a person, its limit, after failures too, the two last lines' -Block { Invoke-PtBrReportsScript } -Name 'ptbr-reports'),
+    (Step 'PtBrT01' 'the first batch on the player''s own game: every record in one state and reviewed, values, marks, letters, English left, terms, lines, widths, answers, evidence, the links and counts of every edition, the port''s rows, and each check against its defect (needs Python 3; SKIPPED without the game)' -Block { Invoke-PtBrBatchScript 'T01' } -Name 'ptbr-t01'),
+    (Step 'PtBrT02' 'the second batch, the same way' -Block { Invoke-PtBrBatchScript 'T02' } -Name 'ptbr-t02'),
+    (Step 'PtBrT03' 'the third batch, the same way' -Block { Invoke-PtBrBatchScript 'T03' } -Name 'ptbr-t03'),
+    (Step 'PtBrT04' 'the fourth batch, the same way, and its own decisions: who is called doctor and who teacher, words one person says in another way, the names of places' -Block { Invoke-PtBrBatchScript 'T04' } -Name 'ptbr-t04'),
+    (Step 'PtBrT05' 'the fifth batch, the same way: the Event Archive and the Mystery Files whole, the ten events of the ending, and no text of the game left' -Block { Invoke-PtBrBatchScript 'T05' } -Name 'ptbr-t05'),
+    (Step 'PtBrFinal' 'the five batches in one reading of the game: what ptbr-t01 to ptbr-t05 test, each check against its defect (needs Python 3; SKIPPED without the game)' -Block { Invoke-PtBrBatches } -Name 'ptbr-batches'),
+    (Step 'PtBrFinal' 'the translation as players get it: offered by the normal program, in both packages, every picture and video decided as in the official Spanish version, packs, the bytes it all adds, nothing of the game in the repository, documents that tell the same, with defects (needs Python 3)' -Block { Invoke-PtBrFinalScript } -Name 'ptbr-final'),
+    (Step 'PtBrFinal' 'the built program, read as a file and never started: every text, picture and link of this checkout in it, whole and once, offered to the player, none of the authors'' notes, its size, and old, cut and damaged programs refused (builds the program)' 'tsr-ptbr-product-tests'),
+    (Step 'PtBrT01' 'the translated batches laid over every version''s real files in memory: each text as translated, none refused, no edition with a text left without a link, nothing else changed, no file written (a version that is not here is SKIPPED)' 'tsr-ptbr-t01-tests'),
+    (Step 'PtBrT01' 'the port''s own pages in Portuguese: buttons, labels, questions and the Cheats page in nine picture sizes at 100, 150 and 225%, no word cut, every letter in the fonts (frames never shown)' 'tsr-ptbr-ui-tests'),
+    (Step 'PtBrT01' 'the translation tools: what run_086 found, and links read text by text with their defects, on made-up games (needs Python 3)' -Block { Invoke-PtBrLinksScript } -Name 'ptbr-links'),
+    (Step 'PtBrT01' 'the reports of the player''s own game for ptbr-reports.zip: coverage of each edition, links, rules, batches, what the logs tell (needs Python 3; SKIPPED without the game)' -Block { Invoke-PtBrReportFiles } -Name 'ptbr-report-files')
 )
 
 # The test programs that prove an issue's fix; one can belong to several issues.
@@ -488,6 +610,38 @@ $launcherNoVulkan = [pscustomobject]@{ Number = 'LauncherNoVulkan'; Title = 'the
     Parallel = 4; First = @('tsr-launcher-no-vulkan-loader-tests', 'tsr-launcher-no-vulkan-integration-tests', 'tsr-launcher-no-vulkan-counterproofs') }
 $ultrawideTitle = [pscustomobject]@{ Number = 'UltrawideTitle'; Title = 'the title screen across a picture wider than 16:9'; Tests = @('tsr-ultrawide-title-tests', 'tsr-ultrawide-title-card-tests', 'tsr-ultrawide-title-counterproofs', 'tsr-ultrawide-scenes-tests', 'tsr-ultrawide-scenes-counterproofs', 'tsr-exit-game-tests', 'ultrawide-title-runner', 'ultrawide-title-proof') }
 
+$ptBrInfrastructure = [pscustomobject]@{ Number = 'PtBrInfrastructure'; Title = 'the groundwork of the Portuguese (Brazil) translation'; Tests = @('tsr-ptbr-real-tests', 'tsr-ptbr-tools-tests', 'tsr-ptbr-counterproofs', 'tsr-ptbr-runtime-tests', 'tsr-ptbr-storage-tests', 'ptbr-reports', 'tsr-descriptor-reads-tests', 'tsr-text-watch-tests', 'tsr-mods-ui-tests', 'tsr-mods-tests', 'tsr-mod-files-tests', 'tsr-localization-tests', 'tsr-russian-translation-tests', 'tsr-launcher-tests', 'tsr-bug-report-tests', 'tsr-exit-game-tests', 'tsr-build-parity-tests')
+    Parallel = 4; LinuxParallel = 4; First = @('tsr-ptbr-real-tests', 'tsr-ptbr-tools-tests', 'tsr-mods-ui-tests', 'tsr-ptbr-counterproofs') }
+$ptBrInfrastructureFixes = [pscustomobject]@{ Number = 'PtBrInfrastructureFixes'; Title = 'the groundwork of the Portuguese (Brazil) translation, its own tests alone'; Tests = @('tsr-ptbr-real-tests', 'tsr-ptbr-tools-tests', 'tsr-ptbr-counterproofs', 'tsr-ptbr-runtime-tests', 'tsr-ptbr-storage-tests', 'ptbr-reports', 'tsr-mods-ui-tests', 'tsr-launcher-tests')
+    Parallel = 4; LinuxParallel = 4; First = $ptBrInfrastructure.First }
+$ptBrShared = @('tsr-ptbr-t01-tests', 'tsr-ptbr-runtime-tests', 'tsr-ptbr-counterproofs', 'tsr-ptbr-ui-tests', 'tsr-ptbr-storage-tests', 'tsr-mods-ui-tests', 'tsr-launcher-tests', 'tsr-game-feature-tests', 'tsr-exit-game-tests', 'ptbr-links', 'ptbr-report-files', 'ptbr-reports')
+$ptBrT01 = [pscustomobject]@{ Number = 'PtBrT01'; Title = 'the first batch of the Portuguese (Brazil) translation'; Tests = @('ptbr-t01') + $ptBrShared
+    Parallel = 6; LinuxParallel = 6; First = @('tsr-ptbr-t01-tests', 'tsr-mods-ui-tests', 'tsr-ptbr-ui-tests') }
+$ptBrT02 = [pscustomobject]@{ Number = 'PtBrT02'; Title = 'the second batch of the Portuguese (Brazil) translation'; Tests = @('ptbr-t02') + $ptBrShared
+    Parallel = 6; LinuxParallel = 6; First = $ptBrT01.First }
+$ptBrT03 = [pscustomobject]@{ Number = 'PtBrT03'; Title = 'the third batch of the Portuguese (Brazil) translation'; Tests = @('ptbr-t03') + $ptBrShared
+    Parallel = 6; LinuxParallel = 6; First = $ptBrT01.First }
+$ptBrT04 = [pscustomobject]@{ Number = 'PtBrT04'; Title = 'the fourth batch of the Portuguese (Brazil) translation'; Tests = @('ptbr-t04') + $ptBrShared
+    Parallel = 6; LinuxParallel = 6; First = $ptBrT01.First }
+$ptBrT05 = [pscustomobject]@{ Number = 'PtBrT05'; Title = 'the fifth batch of the Portuguese (Brazil) translation'; Tests = @('ptbr-t05', 'ptbr-final') + $ptBrShared
+    Parallel = 6; LinuxParallel = 6; First = $ptBrT01.First }
+# ptbr-links is part of tsr-ptbr-tools-tests, and tsr-ptbr-real-tests writes what ptbr-report-files does.
+$ptBrFinal = [pscustomobject]@{ Number = 'PtBrFinal'; Title = 'the whole Portuguese (Brazil) translation'; Tests = @(@('ptbr-final', 'ptbr-batches', 'exit-game-layout') + $ptBrInfrastructure.Tests + @($ptBrShared | Where-Object { $_ -notin 'ptbr-links', 'ptbr-report-files' }) + @('tsr-ultrawide-title-tests', 'tsr-ultrawide-title-card-tests', 'tsr-skip-intro-scene-tests', 'tsr-game-hook-tests', 'tsr-menu-buttons-tests', 'tsr-ptbr-product-tests', 'tsr-exit-game-editions-tests') | Select-Object -Unique)
+    Parallel = 6; LinuxParallel = 6; First = @('tsr-ptbr-real-tests', 'tsr-russian-translation-tests', 'tsr-localization-tests', 'tsr-ptbr-t01-tests', 'tsr-ptbr-tools-tests', 'tsr-mods-ui-tests', 'tsr-ptbr-ui-tests', 'tsr-ptbr-counterproofs') }
+$ptBrRun087Fixes = [pscustomobject]@{ Number = 'PtBrRun087Fixes'; Title = 'what run_087 of the Portuguese (Brazil) translation found, and what the fixes touch'; Tests = @('ptbr-batches', 'ptbr-final', 'exit-game-layout', 'tsr-ptbr-real-tests', 'tsr-ptbr-tools-tests', 'tsr-ptbr-t01-tests', 'tsr-ptbr-runtime-tests', 'tsr-ptbr-counterproofs', 'tsr-mods-ui-tests', 'tsr-localization-tests', 'tsr-ultrawide-title-tests', 'tsr-ultrawide-title-card-tests', 'tsr-ultrawide-title-counterproofs', 'tsr-ultrawide-scenes-tests', 'tsr-exit-game-tests', 'tsr-exit-game-editions-tests', 'tsr-menu-buttons-tests', 'tsr-cheats-tests', 'ptbr-reports')
+    Parallel = 6; LinuxParallel = 6; First = @('tsr-ptbr-real-tests', 'tsr-ptbr-tools-tests', 'tsr-ptbr-t01-tests', 'tsr-ultrawide-title-tests', 'tsr-ultrawide-title-card-tests', 'tsr-ultrawide-title-counterproofs', 'tsr-localization-tests') }
+# Only names what the programs and scripts run of themselves, "name=1,2;other=3".
+$ptBrRun088Fixes = [pscustomobject]@{ Number = 'PtBrRun088Fixes'; Title = 'the seven executions that failed in run_088, their affected scenarios alone'; Tests = @('tsr-ptbr-tools-tests', 'tsr-ptbr-runtime-tests', 'tsr-ptbr-counterproofs', 'tsr-localization-tests', 'ptbr-final')
+    LinuxTests = @('tsr-ptbr-tools-tests', 'tsr-localization-tests')
+    Only = 'tsr-ptbr-tools-tests=301;ptbr_tests=619,639,715,716,727,786;tsr-ptbr-runtime-tests=12,73,74,78,86;tsr-ptbr-counterproofs=127,168,169,172,182;tsr-localization-tests=101;localization_tests=104,126,130;ptbr_final_tests=versions'
+    Parallel = 4; LinuxParallel = 2; First = @('tsr-ptbr-tools-tests', 'tsr-localization-tests') }
+$ptBrFinalReview = [pscustomobject]@{ Number = 'PtBrFinalReview'; Title = 'what run_090 left open: the built programs, the nine builds'' own archives, and what the last review changed'; Tests = @('tsr-ptbr-product-tests', 'tsr-game-feature-tests', 'tsr-exit-game-editions-tests', 'tsr-platform-parity-tests', 'tsr-ptbr-runtime-tests', 'tsr-ptbr-counterproofs', 'tsr-ptbr-ui-tests', 'tsr-mods-ui-tests', 'tsr-mods-tests', 'tsr-ptbr-tools-tests', 'tsr-launcher-tests', 'tsr-bug-report-tests', 'tsr-bugreports04-logs-tests', 'exit-game-layout', 'ptbr-t05', 'ptbr-final', 'ptbr-reports', 'release-scripts', 'linux-lane', 'ultrawide-title-runner', 'testrunner-format', 'testrunner-runs', 'testrunner-runner')
+    Only = 'tsr-ptbr-tools-tests=301;ptbr_tests=211,212,217,230,267,274,609,616,623,647,739,787,788,789,790,791,792,793,794'
+    Parallel = 4; LinuxParallel = 4; First = @('tsr-game-feature-tests', 'tsr-exit-game-editions-tests', 'tsr-ptbr-tools-tests', 'tsr-ptbr-counterproofs') }
+$ptBrRun091Fixes = [pscustomobject]@{ Number = 'PtBrRun091Fixes'; Title = 'the four programs that failed in run_091 on both platforms, their affected scenarios alone, and the reports'; Tests = @('tsr-exit-game-editions-tests', 'tsr-game-feature-tests', 'tsr-ptbr-runtime-tests', 'tsr-ptbr-counterproofs', 'ptbr-final', 'ptbr-reports')
+    Only = 'tsr-ptbr-counterproofs=121,122,125,139,182,184,185;tsr-ptbr-runtime-tests=7,29,86,87,88,89,90,91;tsr-exit-game-editions-tests=921,926,929,930;tsr-game-feature-tests=3,10;ptbr_final_tests=sizes'
+    Parallel = 4; LinuxParallel = 4; First = @('tsr-exit-game-editions-tests', 'tsr-game-feature-tests') }
+
 function Build-TestTargets([string[]]$Names) {
     Send-Stage 'Windows' 'Compiling'
     if (Get-Command clang -ErrorAction SilentlyContinue) { Send-Info 'Windows toolchain' "$((Invoke-Native { & clang --version }).Lines | Select-Object -First 1)" }
@@ -516,10 +670,10 @@ function Invoke-TestExe([string]$Target, [hashtable]$Built) {
 
 if ($byIssue -or $onBothPlatforms) {
     . (Join-Path $PSScriptRoot '_issue_tests.ps1')
-    $chosen = @(if ($byIssue) { Select-Issues $issues $Issue } elseif ("$Group" -eq 'BugReportAdmin') { $bugReportAdmin } elseif ("$Group" -eq 'FeatureParity') { $featureParity } elseif ("$Group" -eq 'BugReports01') { $bugReports01 } elseif ("$Group" -eq 'BugReports02') { $bugReports02 } elseif ("$Group" -eq 'BugReports03') { $bugReports03 } elseif ("$Group" -eq 'BugReports04') { $bugReports04 } elseif ("$Group" -eq 'BugReports05') { $bugReports05 } elseif ("$Group" -eq 'BugReports06') { $bugReports06 } elseif ("$Group" -eq 'PR09') { $pr09 } elseif ("$Group" -eq 'CheatsWindowUltrawide') { $cheatsWindowUltrawide } elseif ("$Group" -eq 'LauncherNoVulkan') { $launcherNoVulkan } elseif ("$Group" -eq 'UltrawideTitle') { $ultrawideTitle } else { $displayRuntimeLogs })
+    $chosen = @(if ($byIssue) { Select-Issues $issues $Issue } elseif ($ptBrBatches) { $ptBrT01, $ptBrT02, $ptBrT03, $ptBrT04, $ptBrT05 | Where-Object { $Group -contains $_.Number } } elseif ("$Group" -eq 'BugReportAdmin') { $bugReportAdmin } elseif ("$Group" -eq 'FeatureParity') { $featureParity } elseif ("$Group" -eq 'BugReports01') { $bugReports01 } elseif ("$Group" -eq 'BugReports02') { $bugReports02 } elseif ("$Group" -eq 'BugReports03') { $bugReports03 } elseif ("$Group" -eq 'BugReports04') { $bugReports04 } elseif ("$Group" -eq 'BugReports05') { $bugReports05 } elseif ("$Group" -eq 'BugReports06') { $bugReports06 } elseif ("$Group" -eq 'PR09') { $pr09 } elseif ("$Group" -eq 'CheatsWindowUltrawide') { $cheatsWindowUltrawide } elseif ("$Group" -eq 'LauncherNoVulkan') { $launcherNoVulkan } elseif ("$Group" -eq 'UltrawideTitle') { $ultrawideTitle } elseif ("$Group" -eq 'PtBrInfrastructure') { $ptBrInfrastructure } elseif ("$Group" -eq 'PtBrInfrastructureFixes') { $ptBrInfrastructureFixes } elseif ("$Group" -eq 'PtBrFinal') { $ptBrFinal } elseif ("$Group" -eq 'PtBrRun087Fixes') { $ptBrRun087Fixes } elseif ("$Group" -eq 'PtBrRun088Fixes') { $ptBrRun088Fixes } elseif ("$Group" -eq 'PtBrFinalReview') { $ptBrFinalReview } elseif ("$Group" -eq 'PtBrRun091Fixes') { $ptBrRun091Fixes } else { $displayRuntimeLogs })
     $plan = @(Get-IssuePlan $chosen $steps @(if ($Platform -eq 'All') { 'Windows', 'Linux' } else { $Platform }))
     if ($List) { Show-IssuePlan $chosen $plan; exit 0 }
-    exit (Invoke-IssueTests $plan $TimeoutSeconds $(if ($chosen.Count -eq 1) { $chosen[0] }))
+    exit (Invoke-IssueTests $plan $TimeoutSeconds $(if ($chosen.Count -eq 1 -or $ptBrBatches) { $chosen[0] }))
 }
 
 $wanted = @(if ($Group -contains 'All') { $groupOrder } else { $groupOrder | Where-Object { $Group -contains $_ } })
@@ -568,7 +722,7 @@ foreach ($step in $steps) {
     try { $result = if ($step.Block) { & $step.Block } else { Invoke-TestExe $step.Target $built } }
     catch { $result = Result 'FAIL' "the step failed: $($_.Exception.Message)" }
     Send-End 'Windows' $step.Name $result $clock.Elapsed.TotalSeconds
-    if ($result.State -notin 'PASS', 'SKIPPED') { $failed = $true }
+    if ($result.State -notin 'PASS', 'PARTIAL', 'SKIPPED', 'BLOCKED') { $failed = $true }
 }
 if ($failed) { exit 1 }
 exit 0
