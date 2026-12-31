@@ -92,6 +92,10 @@
   -Group PtBrRun094Fixes is the two programs that failed in run_094, whole and with all nine builds, on both platforms.
   -Group PtBrTitleAlignment is NOVO JOGO, CARREGAR JOGO and SAIR DO JOGO in the title menu: where they are, their letters and
   their light in the nine builds, on both platforms, with pictures composed offline in build\ptbr-title-alignment.
+  -Group CheatsMenuParity alone does it for the cheat panel of F10: from the window's event to what the program's own overlay
+  gives the renderer, never the Options menu, compared vertex by vertex with Dragon's Crown Pro's panel, with keyboard, mouse
+  and controller, counterproofs and the tests of the Cheats key and pages. Pictures of both panels side by side (Dragon's on
+  the left) are in build\cheats-menu-parity. No window and no game.
   Script tests (Node.js, PowerShell) are about files both platforms share: they run once, here, in a row named Shared,
   also with -Platform. Together with other groups, or in a run of all of them, only the Windows half of these groups runs.
 
@@ -103,7 +107,7 @@
   BugReports05, BugReports06, PR09, CheatsWindowUltrawide, LauncherNoVulkan, UltrawideTitle,
   PtBrInfrastructure, PtBrInfrastructureFixes, PtBrT01, PtBrT02, PtBrT03, PtBrT04, PtBrT05, PtBrFinal, PtBrRun087Fixes,
   PtBrRun088Fixes, PtBrFinalReview, PtBrRun091Fixes, PtBrRuntimeObservation, PtBrRun093Fixes, PtBrRun094Fixes,
-  PtBrTitleAlignment, or All (the default).
+  PtBrTitleAlignment, CheatsMenuParity, or All (the default).
   Several can be given.
 .PARAMETER Issue
   One or more issue numbers, instead of groups.
@@ -111,7 +115,8 @@
   With -Issue, -Group BugReportAdmin, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03, BugReports04,
   BugReports05, BugReports06, PR09, CheatsWindowUltrawide, LauncherNoVulkan, UltrawideTitle, PtBrInfrastructure,
   PtBrInfrastructureFixes, PtBrT01 to PtBrT05, PtBrFinal, PtBrRun087Fixes, PtBrRun088Fixes, PtBrFinalReview, PtBrRun091Fixes or
-  PtBrRuntimeObservation, PtBrRun093Fixes, PtBrRun094Fixes and PtBrTitleAlignment: Windows, Linux or All (the default).
+  PtBrRuntimeObservation, PtBrRun093Fixes, PtBrRun094Fixes, PtBrTitleAlignment and CheatsMenuParity: Windows, Linux or All
+  (the default).
 .PARAMETER List
   Lists the groups and their steps and exits; with -Group or -Issue only those. Nothing is built or run.
 .PARAMETER TimeoutSeconds
@@ -148,6 +153,7 @@
   .\tools\test.ps1 -Group PtBrRun093Fixes
   .\tools\test.ps1 -Group PtBrRun094Fixes
   .\tools\test.ps1 -Group PtBrTitleAlignment
+  .\tools\test.ps1 -Group CheatsMenuParity
   .\tools\test.ps1 -Issue 1
   .\tools\test.ps1 -Issue 7
   .\tools\test.ps1 -Issue 7 -Platform Linux
@@ -181,7 +187,7 @@ try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch {
 trap { [Console]::WriteLine("error: $($_.Exception.Message) ($(Split-Path "$($_.InvocationInfo.ScriptName)" -Leaf):$($_.InvocationInfo.ScriptLineNumber))"); exit 1 }
 $root = $script:RepoRoot
 $buildDir = Join-Path $root 'build\cmake\clang64'
-$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09', 'CheatsWindowUltrawide', 'LauncherNoVulkan', 'UltrawideTitle', 'PtBrInfrastructure', 'PtBrInfrastructureFixes', 'PtBrT01', 'PtBrT02', 'PtBrT03', 'PtBrT04', 'PtBrT05', 'PtBrFinal', 'PtBrRun087Fixes', 'PtBrRun088Fixes', 'PtBrFinalReview', 'PtBrRun091Fixes', 'PtBrRuntimeObservation', 'PtBrRun093Fixes', 'PtBrRun094Fixes', 'PtBrTitleAlignment')
+$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09', 'CheatsWindowUltrawide', 'LauncherNoVulkan', 'UltrawideTitle', 'PtBrInfrastructure', 'PtBrInfrastructureFixes', 'PtBrT01', 'PtBrT02', 'PtBrT03', 'PtBrT04', 'PtBrT05', 'PtBrFinal', 'PtBrRun087Fixes', 'PtBrRun088Fixes', 'PtBrFinalReview', 'PtBrRun091Fixes', 'PtBrRuntimeObservation', 'PtBrRun093Fixes', 'PtBrRun094Fixes', 'PtBrTitleAlignment', 'CheatsMenuParity')
 # powershell -File passes "-Group A,B" as one string.
 $Group = @($Group | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($name in $Group) {
@@ -193,9 +199,9 @@ $Issue = @($Issue | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim(
 if ($byIssue -and -not $Issue.Count) { Stop-Tool '-Issue needs an issue number.' }
 if ($byIssue -and $PSBoundParameters.ContainsKey('Group')) { Stop-Tool '-Issue and -Group cannot be used together.' }
 $ptBrBatches = @($Group).Count -gt 0 -and -not @($Group | Where-Object { $_ -notin 'PtBrT01', 'PtBrT02', 'PtBrT03', 'PtBrT04', 'PtBrT05' }).Count # they can be given in one run
-$onBothPlatforms = -not $byIssue -and ($ptBrBatches -or "$Group" -in 'BugReportAdmin', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09', 'CheatsWindowUltrawide', 'LauncherNoVulkan', 'UltrawideTitle', 'PtBrInfrastructure', 'PtBrInfrastructureFixes', 'PtBrFinal', 'PtBrRun087Fixes', 'PtBrRun088Fixes', 'PtBrFinalReview', 'PtBrRun091Fixes', 'PtBrRuntimeObservation', 'PtBrRun093Fixes', 'PtBrRun094Fixes', 'PtBrTitleAlignment')
+$onBothPlatforms = -not $byIssue -and ($ptBrBatches -or "$Group" -in 'BugReportAdmin', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09', 'CheatsWindowUltrawide', 'LauncherNoVulkan', 'UltrawideTitle', 'PtBrInfrastructure', 'PtBrInfrastructureFixes', 'PtBrFinal', 'PtBrRun087Fixes', 'PtBrRun088Fixes', 'PtBrFinalReview', 'PtBrRun091Fixes', 'PtBrRuntimeObservation', 'PtBrRun093Fixes', 'PtBrRun094Fixes', 'PtBrTitleAlignment', 'CheatsMenuParity')
 if (($ptBrBatches -or "$Group" -in 'PtBrInfrastructure', 'PtBrInfrastructureFixes', 'PtBrFinal', 'PtBrRun087Fixes', 'PtBrRun088Fixes', 'PtBrFinalReview', 'PtBrRun091Fixes', 'PtBrRuntimeObservation', 'PtBrRun093Fixes') -and -not $PSBoundParameters.ContainsKey('TimeoutSeconds')) { $TimeoutSeconds = 900 }
-if (-not $byIssue -and -not $onBothPlatforms -and $PSBoundParameters.ContainsKey('Platform')) { Stop-Tool '-Platform needs -Issue, -Group BugReportAdmin, -Group DisplayRuntimeLogs, -Group FeatureParity, -Group BugReports01, -Group BugReports02, -Group BugReports03, -Group BugReports04, -Group BugReports05, -Group BugReports06, -Group PR09, -Group CheatsWindowUltrawide, -Group LauncherNoVulkan, -Group UltrawideTitle, -Group PtBrInfrastructure, -Group PtBrInfrastructureFixes, -Group PtBrT01, -Group PtBrT02, -Group PtBrT03, -Group PtBrT04, -Group PtBrT05, -Group PtBrFinal, -Group PtBrRun087Fixes, -Group PtBrRun088Fixes, -Group PtBrFinalReview, -Group PtBrRun091Fixes, -Group PtBrRuntimeObservation, -Group PtBrRun093Fixes, -Group PtBrRun094Fixes or -Group PtBrTitleAlignment.' }
+if (-not $byIssue -and -not $onBothPlatforms -and $PSBoundParameters.ContainsKey('Platform')) { Stop-Tool '-Platform needs -Issue, -Group BugReportAdmin, -Group DisplayRuntimeLogs, -Group FeatureParity, -Group BugReports01, -Group BugReports02, -Group BugReports03, -Group BugReports04, -Group BugReports05, -Group BugReports06, -Group PR09, -Group CheatsWindowUltrawide, -Group LauncherNoVulkan, -Group UltrawideTitle, -Group PtBrInfrastructure, -Group PtBrInfrastructureFixes, -Group PtBrT01, -Group PtBrT02, -Group PtBrT03, -Group PtBrT04, -Group PtBrT05, -Group PtBrFinal, -Group PtBrRun087Fixes, -Group PtBrRun088Fixes, -Group PtBrFinalReview, -Group PtBrRun091Fixes, -Group PtBrRuntimeObservation, -Group PtBrRun093Fixes, -Group PtBrRun094Fixes, -Group PtBrTitleAlignment or -Group CheatsMenuParity.' }
 
 # Name is the short one shown while the step runs; a test program's is its target.
 function Step([string]$GroupName, [string]$Title, [string]$Target = '', [scriptblock]$Block = $null, [string]$Name = '') {
@@ -552,7 +558,7 @@ $steps = @(
     (Step 'PR09' 'trophies: NP Communication ID, pack, progress, dates, reinstalling, updates, regions, saves and settings (made-up trophies)' 'tsr-pr09-trophy-tests'),
     (Step 'PR09' 'counterproofs: each of its rules against the defect it is there for' 'tsr-pr09-counterproofs'),
     (Step 'PR09' 'scripts\pkg_extract.py: the length of an encrypted entry (Python, a stand-in for the cipher)' -Block { Invoke-PkgExtractScript } -Name 'pr09-script'),
-    (Step 'CheatsWindowUltrawide' 'the Cheats key: opens and closes the page, holding it, other keys and controllers, a key of the player''s own, conflicts, the settings file, what the launcher and the menu say (no window)' 'tsr-cheats-hotkey-tests'),
+    (Step 'CheatsWindowUltrawide' 'the Cheats key: opens and closes the panel, holding it, other keys and controllers, a key of the player''s own, conflicts, the settings file, what the launcher and the panel say (no window)' 'tsr-cheats-hotkey-tests'),
     (Step 'CheatsWindowUltrawide' 'counterproofs of the Cheats key: each of its rules against the defect it is there for' 'tsr-cheats-hotkey-counterproofs'),
     (Step 'CheatsWindowUltrawide' 'how the game''s window comes up: size, place, scales of 100, 150 and 225%, in front once and never again, with counterproofs (simulated desktop, no window)' 'tsr-window-startup-tests'),
     (Step 'CheatsWindowUltrawide' 'the wider picture of the title, scenes, fades, frames and menus in ten shapes, the first frames, the hooks, what they tell, and where each renderer puts the picture: the seven forms of the game''s code, then the nine builds and their sprites (real images, prepared games or packages where they are here, else SKIPPED)' 'tsr-ultrawide-scenes-tests'),
@@ -578,6 +584,8 @@ $steps = @(
     (Step 'UltrawideTitle' 'the real title composed offline from its textures and both platforms'' frames at six sizes, measured and damaged on purpose, with its pictures in build\ultrawide-title (no window, not a capture of the game)' -Block { Invoke-UltrawideTitleProof } -Name 'ultrawide-title-proof'),
     (Step 'PtBrTitleAlignment' 'the title menu in Brazilian Portuguese: middle, height, proportion, spacing, light and place of its three rows in every state and frame of the nine builds, ten sizes, the official languages byte for byte, the menu as it was, and counterproofs, the black rectangle and light on another letter among them (prepared games or packages where they are here, else SKIPPED)' 'tsr-ptbr-title-alignment-tests'),
     (Step 'PtBrTitleAlignment' 'that menu composed offline from the title''s own textures before and after, measured against the original letters, at nine moments of the light, damaged on purpose, with its pictures in build\ptbr-title-alignment (no window, not a capture of the game)' -Block { Invoke-PtBrTitleProof } -Name 'ptbr-title-alignment-proof'),
+    (Step 'CheatsMenuParity' 'F10 through the program''s own overlay: the cheat panel alone, never the Options menu, as Dragon''s Crown Pro draws it (pictures in build\cheats-menu-parity), the eleven cheats, keyboard, mouse and controller, the question before Max Meta-Chips, Portuguese and settings (no window)' 'tsr-cheats-menu-parity-tests'),
+    (Step 'CheatsMenuParity' 'counterproofs of the cheat panel: F10 opening the Options menu as before, another place, size or colour, two menus, input or a confirmation that leaks, each built into a copy of the menus'' code' 'tsr-cheats-menu-parity-counterproofs'),
     (Step 'PtBrInfrastructure' 'one descriptor read from several threads: a read at a place never moves the read of another thread, with the order of the threads chosen by the test' 'tsr-descriptor-reads-tests'),
     (Step 'PtBrInfrastructure' 'which texts the game asks for, gives to an element and sends to be drawn: the places in the nine builds'' code and who calls them, changed code refused, the game''s own routines run with the hooks, from several threads too, limits and cost, each build alone and all in one process, and what a crash says (no game)' 'tsr-text-watch-tests'),
     (Step 'PtBrInfrastructure' 'place names and thought clouds in each of the nine versions, by its own code that breaks and shrinks them, its own box sizes and letters, over its own tables (cache\test-images; the prepared games or TSR_TEST_PACKAGES)' 'tsr-text-layout-tests'),
@@ -678,6 +686,8 @@ $ptBrRun094Fixes = [pscustomobject]@{ Number = 'PtBrRun094Fixes'; Title = 'the t
 $ptBrTitleAlignment = [pscustomobject]@{ Number = 'PtBrTitleAlignment'; Title = 'the three rows of the title menu in Portuguese (Brazil)'; Tests = @('tsr-ptbr-title-alignment-tests', 'tsr-exit-game-editions-tests', 'tsr-exit-game-tests', 'ultrawide-title-runner', 'ptbr-title-alignment-proof')
     Only = 'tsr-exit-game-editions-tests=921,926,929,930'
     Parallel = 3; LinuxParallel = 3; First = @('tsr-exit-game-editions-tests', 'tsr-ptbr-title-alignment-tests') }
+$cheatsMenuParity = [pscustomobject]@{ Number = 'CheatsMenuParity'; Title = 'the cheat panel of F10, as in Dragon''s Crown Pro'; Tests = @('tsr-cheats-menu-parity-tests', 'tsr-cheats-menu-parity-counterproofs', 'tsr-cheats-hotkey-tests', 'tsr-cheats-hotkey-counterproofs', 'tsr-cheats-ui-tests')
+    Parallel = 4; LinuxParallel = 4; First = @('tsr-cheats-menu-parity-tests', 'tsr-cheats-menu-parity-counterproofs') }
 
 function Build-TestTargets([string[]]$Names) {
     Send-Stage 'Windows' 'Compiling'
@@ -707,7 +717,7 @@ function Invoke-TestExe([string]$Target, [hashtable]$Built) {
 
 if ($byIssue -or $onBothPlatforms) {
     . (Join-Path $PSScriptRoot '_issue_tests.ps1')
-    $chosen = @(if ($byIssue) { Select-Issues $issues $Issue } elseif ($ptBrBatches) { $ptBrT01, $ptBrT02, $ptBrT03, $ptBrT04, $ptBrT05 | Where-Object { $Group -contains $_.Number } } elseif ("$Group" -eq 'BugReportAdmin') { $bugReportAdmin } elseif ("$Group" -eq 'FeatureParity') { $featureParity } elseif ("$Group" -eq 'BugReports01') { $bugReports01 } elseif ("$Group" -eq 'BugReports02') { $bugReports02 } elseif ("$Group" -eq 'BugReports03') { $bugReports03 } elseif ("$Group" -eq 'BugReports04') { $bugReports04 } elseif ("$Group" -eq 'BugReports05') { $bugReports05 } elseif ("$Group" -eq 'BugReports06') { $bugReports06 } elseif ("$Group" -eq 'PR09') { $pr09 } elseif ("$Group" -eq 'CheatsWindowUltrawide') { $cheatsWindowUltrawide } elseif ("$Group" -eq 'LauncherNoVulkan') { $launcherNoVulkan } elseif ("$Group" -eq 'UltrawideTitle') { $ultrawideTitle } elseif ("$Group" -eq 'PtBrInfrastructure') { $ptBrInfrastructure } elseif ("$Group" -eq 'PtBrInfrastructureFixes') { $ptBrInfrastructureFixes } elseif ("$Group" -eq 'PtBrFinal') { $ptBrFinal } elseif ("$Group" -eq 'PtBrRun087Fixes') { $ptBrRun087Fixes } elseif ("$Group" -eq 'PtBrRun088Fixes') { $ptBrRun088Fixes } elseif ("$Group" -eq 'PtBrFinalReview') { $ptBrFinalReview } elseif ("$Group" -eq 'PtBrRun091Fixes') { $ptBrRun091Fixes } elseif ("$Group" -eq 'PtBrRuntimeObservation') { $ptBrRuntimeObservation } elseif ("$Group" -eq 'PtBrRun093Fixes') { $ptBrRun093Fixes } elseif ("$Group" -eq 'PtBrRun094Fixes') { $ptBrRun094Fixes } elseif ("$Group" -eq 'PtBrTitleAlignment') { $ptBrTitleAlignment } else { $displayRuntimeLogs })
+    $chosen = @(if ($byIssue) { Select-Issues $issues $Issue } elseif ($ptBrBatches) { $ptBrT01, $ptBrT02, $ptBrT03, $ptBrT04, $ptBrT05 | Where-Object { $Group -contains $_.Number } } elseif ("$Group" -eq 'BugReportAdmin') { $bugReportAdmin } elseif ("$Group" -eq 'FeatureParity') { $featureParity } elseif ("$Group" -eq 'BugReports01') { $bugReports01 } elseif ("$Group" -eq 'BugReports02') { $bugReports02 } elseif ("$Group" -eq 'BugReports03') { $bugReports03 } elseif ("$Group" -eq 'BugReports04') { $bugReports04 } elseif ("$Group" -eq 'BugReports05') { $bugReports05 } elseif ("$Group" -eq 'BugReports06') { $bugReports06 } elseif ("$Group" -eq 'PR09') { $pr09 } elseif ("$Group" -eq 'CheatsWindowUltrawide') { $cheatsWindowUltrawide } elseif ("$Group" -eq 'LauncherNoVulkan') { $launcherNoVulkan } elseif ("$Group" -eq 'UltrawideTitle') { $ultrawideTitle } elseif ("$Group" -eq 'PtBrInfrastructure') { $ptBrInfrastructure } elseif ("$Group" -eq 'PtBrInfrastructureFixes') { $ptBrInfrastructureFixes } elseif ("$Group" -eq 'PtBrFinal') { $ptBrFinal } elseif ("$Group" -eq 'PtBrRun087Fixes') { $ptBrRun087Fixes } elseif ("$Group" -eq 'PtBrRun088Fixes') { $ptBrRun088Fixes } elseif ("$Group" -eq 'PtBrFinalReview') { $ptBrFinalReview } elseif ("$Group" -eq 'PtBrRun091Fixes') { $ptBrRun091Fixes } elseif ("$Group" -eq 'PtBrRuntimeObservation') { $ptBrRuntimeObservation } elseif ("$Group" -eq 'PtBrRun093Fixes') { $ptBrRun093Fixes } elseif ("$Group" -eq 'PtBrRun094Fixes') { $ptBrRun094Fixes } elseif ("$Group" -eq 'PtBrTitleAlignment') { $ptBrTitleAlignment } elseif ("$Group" -eq 'CheatsMenuParity') { $cheatsMenuParity } else { $displayRuntimeLogs })
     $plan = @(Get-IssuePlan $chosen $steps @(if ($Platform -eq 'All') { 'Windows', 'Linux' } else { $Platform }))
     if ($List) { Show-IssuePlan $chosen $plan; exit 0 }
     exit (Invoke-IssueTests $plan $TimeoutSeconds $(if ($chosen.Count -eq 1 -or $ptBrBatches) { $chosen[0] }))

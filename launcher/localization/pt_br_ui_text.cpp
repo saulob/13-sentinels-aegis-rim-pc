@@ -33,7 +33,11 @@ Could not save the settings.	Não foi possível salvar as configurações.
 Cross (A)	X (A)
 Change	Alterar
 Choose	Escolher
-\sopens and closes this page.	\sabre e fecha esta página.
+\sopens and closes the cheat panel.	\sabre e fecha o painel de trapaças.
+CHEATS	TRAPAÇAS
+Close	Fechar
+Not saved to the launcher	Não é salvo no launcher
+Give	Dar
 Works in a battle or in a menu that shows your Meta-Chips.	Funciona numa batalha ou num menu que mostre os seus Meta-Chips.
 You already have the most Meta-Chips.	Você já tem o máximo de Meta-Chips.
 Frame counter	Contador de quadros

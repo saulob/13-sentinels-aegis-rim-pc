@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The port's overlay (Dear ImGui): the Options menu, the game's save list and text dialogs, loading notes, the frame
-// counter and notices, drawn by the presenter into the swapchain image after the game frame.
+// The port's overlay (Dear ImGui): the Options menu, the cheat panel, the game's save list and text dialogs, loading notes,
+// the frame counter and notices, drawn by the presenter into the swapchain image after the game frame.
 
 #pragma once
 
@@ -55,7 +55,7 @@ void RenderOpenGL(u32 width, u32 height);
 /// The window's display content scale (DPI).
 void SetDisplayScale(float scale);
 
-/// The Options menu or a game dialog is shown: the game's input is held neutral.
+/// A menu or a game dialog is shown: the game's input is held neutral.
 bool CapturesInput();
 
 /// The runtime's buttons (PS4 bits) that move and confirm the save list, polled every frame.

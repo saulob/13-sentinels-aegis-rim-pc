@@ -28,9 +28,9 @@ program, as on Windows: **Gameplay → Text Language → Português (Brasil)**, 
 Mods and other translations are the same as on Windows: the **Mods** page installs a translation's `.pkg`, its extracted folder or a
 mod folder into `user/mods` ([README](../README.md#mods-and-translations), [MODS.md](MODS.md)).
 
-Cheats are the same too: the launcher's **Cheats** page chooses what is on at every start, and the game's Options menu (F10, or
-F1 or L3 + R3) changes them for the session ([README](../README.md#cheats), [CHEATS.md](CHEATS.md)). On a Steam Deck the menu opens
-with both sticks pressed in, like on any controller.
+Cheats are the same too: the launcher's **Cheats** page chooses what is on at every start, and the game's cheat panel (F10) or
+Options menu (F1 or L3 + R3) changes them for the session ([README](../README.md#cheats), [CHEATS.md](CHEATS.md)). On a Steam
+Deck the Options menu opens with both sticks pressed in, like on any controller.
 
 Ultrawide and other aspect ratios are the same as well ([README](../README.md#ultrawide-and-aspect-ratios),
 [ULTRAWIDE.md](ULTRAWIDE.md)). For the 1280 × 800 screen of a Steam Deck, set **Aspect Ratio** to **16:10** and turn on

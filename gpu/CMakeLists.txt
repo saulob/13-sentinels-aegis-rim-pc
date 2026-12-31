@@ -140,3 +140,14 @@ else()
     find_package(Threads REQUIRED)
     target_link_libraries(tsrgpu PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 endif()
+
+# The overlay as the program compiles it, with renderer backends that draw nothing (CheatsMenuParity).
+add_library(tsr_overlay_headless OBJECT EXCLUDE_FROM_ALL shim/tsr_overlay.cpp
+    ../tests/cheats_menu_parity/overlay_backends.cpp)
+add_dependencies(tsr_overlay_headless host_shaders)
+foreach(property INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS)
+    get_target_property(value tsrgpu ${property})
+    set_property(TARGET tsr_overlay_headless PROPERTY ${property} "${value}")
+endforeach()
+target_link_libraries(tsr_overlay_headless PRIVATE Vulkan::Headers fmt::fmt Boost::headers magic_enum tsl::robin_map
+    VulkanMemoryAllocator PkgConfig::XXHASH SDL3::SDL3 PNG::PNG tsr_keys tsr_ui_text)

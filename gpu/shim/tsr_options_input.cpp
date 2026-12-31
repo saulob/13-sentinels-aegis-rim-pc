@@ -9,6 +9,7 @@
 #include <windows.h>
 #endif
 #include <SDL3/SDL.h>
+#include "tsr_cheat_panel.h"
 #include "tsr_menu_input.h"
 #include "tsr_options_menu.h"
 #include "tsr_options_ui.h"
@@ -18,8 +19,10 @@ namespace TsrOptionsInput {
 
 namespace {
 
-// Open, or closing and still holding the game's input until what the menu received is released.
-std::atomic<bool> open{false};
+// The F1 Options menu or the F10 cheat panel, never both: open, or closing and still holding the game's input until
+// what it received is released.
+enum class Menu { None, Options, Cheats };
+std::atomic<Menu> shown{Menu::None};
 tsr::menu::CloseGate closing;
 std::bitset<ImGuiKey_NamedKey_COUNT> held;
 
@@ -106,7 +109,7 @@ void TrackHeld() {
 }
 
 void Close() {
-    open = false;
+    const Menu closed = shown.exchange(Menu::None);
     closing = {};
     held.reset();
     ImGuiIO& io = ImGui::GetIO();
@@ -114,51 +117,48 @@ void Close() {
     io.ClearInputKeys();
     io.ClearInputMouse();
     io.MouseDrawCursor = false;
-    TsrOptionsUi::Reset();
+    if (closed == Menu::Cheats) {
+        TsrCheatPanel::CloseCheatMenu();
+    } else {
+        TsrOptionsUi::Reset();
+    }
 }
 
-void Apply(tsr::menu::ToggleAction action) {
-    switch (action) {
-    case tsr::menu::ToggleAction::Open: {
-        open = true;
-        closing = {};
-        held.reset();
+void Show(Menu menu) {
+    shown = menu;
+    closing = {};
+    held.reset();
+    if (menu == Menu::Cheats) {
+        TsrCheatPanel::OpenCheatMenu();
+    } else {
         TsrOptionsUi::Reset();
-        ImGuiIO& io = ImGui::GetIO();
-        io.MouseDrawCursor = true;
-        io.MouseDoubleClickTime = DoubleClickSeconds();
-        io.MouseSingleClickDelay = io.MouseDoubleClickTime + 0.1f; // Dear ImGui asserts that it is longer
-        break;
     }
+    ImGuiIO& io = ImGui::GetIO();
+    io.MouseDrawCursor = true;
+    io.MouseDoubleClickTime = DoubleClickSeconds();
+    io.MouseSingleClickDelay = io.MouseDoubleClickTime + 0.1f; // Dear ImGui asserts that it is longer
+}
+
+// A menu's key or chord. It opens nothing over the other menu or a game dialog.
+void Press(Menu menu, bool repeat, bool busy) {
+    switch (tsr::menu::TogglePress(repeat, shown == menu, busy || shown != Menu::None)) {
+    case tsr::menu::ToggleAction::Open: Show(menu); break;
     case tsr::menu::ToggleAction::Close: closing.Request(); break;
-    case tsr::menu::ToggleAction::Turn: TsrOptionsUi::ShowCheats(); break;
     case tsr::menu::ToggleAction::None: break;
     }
 }
 
-// F1 and the L3 + R3 chord open and close the menu; it stays away from the game's own dialogs.
-void Toggle(bool repeat, bool busy) {
-    Apply(tsr::menu::TogglePress(repeat, open, busy));
-}
-
-void ToggleCheats(bool repeat, bool busy) {
-    if (closing.requested()) {
-        return;
-    }
-    const tsr::menu::ToggleAction action = tsr::menu::PagePress(repeat, open, TsrOptionsUi::CheatsShown(), busy);
-    Apply(action);
-    if (action == tsr::menu::ToggleAction::Open) {
-        TsrOptionsUi::ShowCheats();
-    }
+bool CancelQuestion() {
+    return shown == Menu::Cheats ? TsrCheatPanel::CancelQuestion() : TsrOptionsUi::CancelQuestion();
 }
 
 } // namespace
 
 bool Open() {
-    return open;
+    return shown != Menu::None;
 }
 
-void Frame() {
+void Frame(const TsrCheatPanel::Surroundings& around) {
     TrackHeld();
     if (closing.requested()) {
         if (closing.Step(held.any(), ImGui::GetTime())) {
@@ -166,7 +166,9 @@ void Frame() {
         }
         return;
     }
-    if (TsrOptionsUi::Frame() == TsrOptionsUi::Result::Close) {
+    const bool close = shown == Menu::Cheats ? TsrCheatPanel::CheatMenu(around)
+                                             : TsrOptionsUi::Frame() == TsrOptionsUi::Result::Close;
+    if (close) {
         closing.Request();
     }
 }
@@ -179,21 +181,21 @@ bool HandleEvent(const SDL_Event& event, bool busy) {
         const bool down = event.type == SDL_EVENT_KEY_DOWN;
         if (event.key.scancode == TsrOptions::kKey) {
             if (down) {
-                Toggle(event.key.repeat, busy);
+                Press(Menu::Options, event.key.repeat, busy);
             }
             return true;
         }
         if (const int cheats_key = TsrSettings::Get().cheats_key; cheats_key != 0 && event.key.scancode == cheats_key) {
             if (down) {
-                ToggleCheats(event.key.repeat, busy);
+                Press(Menu::Cheats, event.key.repeat, busy);
             }
             return true;
         }
-        if (!open) {
+        if (!Open()) {
             return false;
         }
         if (event.key.key == SDLK_ESCAPE && down) {
-            if (!event.key.repeat && !TsrOptionsUi::CancelQuestion()) {
+            if (!event.key.repeat && !CancelQuestion()) {
                 closing.Request();
             }
             return true;
@@ -210,9 +212,9 @@ bool HandleEvent(const SDL_Event& event, bool busy) {
     case SDL_EVENT_GAMEPAD_BUTTON_UP: {
         const bool down = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
         if (TsrOptionsUi::TrackChord(event.gbutton.which, event.gbutton.button, down)) {
-            Toggle(false, busy);
+            Press(Menu::Options, false, busy);
         }
-        if (!open) {
+        if (!Open()) {
             return false;
         }
         if (const ImGuiKey key = KeyFromGamepad(event.gbutton.button); key != ImGuiKey_None) {
@@ -224,7 +226,7 @@ bool HandleEvent(const SDL_Event& event, bool busy) {
         TsrOptionsUi::ForgetPad(event.gdevice.which);
         return false;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
-        if (open && (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX || event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY)) {
+        if (Open() && (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX || event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY)) {
             constexpr float kStickDeadZone = 0.25f;
             const float amount = event.gaxis.value / 32767.0f;
             const bool vertical = event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY;
@@ -237,16 +239,16 @@ bool HandleEvent(const SDL_Event& event, bool busy) {
         return false;
     }
     case SDL_EVENT_TEXT_INPUT:
-        return open;
+        return Open();
     case SDL_EVENT_MOUSE_MOTION:
-        if (!open) {
+        if (!Open()) {
             return false;
         }
         AddMousePosition(event.motion.windowID, event.motion.x, event.motion.y);
         return true;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP: {
-        if (!open) {
+        if (!Open()) {
             return false;
         }
         const int button = event.button.button == SDL_BUTTON_LEFT    ? 0
@@ -260,13 +262,13 @@ bool HandleEvent(const SDL_Event& event, bool busy) {
         return true;
     }
     case SDL_EVENT_MOUSE_WHEEL:
-        if (!open) {
+        if (!Open()) {
             return false;
         }
         io.AddMouseWheelEvent(event.wheel.x, event.wheel.y);
         return true;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
-        if (open) {
+        if (Open()) {
             io.AddFocusEvent(false);
         }
         return false;

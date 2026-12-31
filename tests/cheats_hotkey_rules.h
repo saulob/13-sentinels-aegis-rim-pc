@@ -1,4 +1,4 @@
-// What the key of the Cheats menu has to do, asked of the real input, menu, settings and launcher page. A rule returns what is
+// What the key of the Cheats menu has to do, asked of the real input, panel, settings and launcher page. A rule returns what is
 // wrong, so that tsr-cheats-hotkey-counterproofs can ask the same of a defect. Nothing is shown.
 #pragma once
 
@@ -166,7 +166,20 @@ public:
         }
         return Tells(letters, part);
     }
-    bool OnCheats() { return open() && Shows(TsrOptions::PageNote(TsrOptions::Page::Cheats)); }
+    // Whether a window of that name is what the last frame drew.
+    bool Drawn(std::string_view name) const {
+        for (const ImGuiWindow* const window : ui_.context().Windows) {
+            if (window->Active && !window->Hidden && std::string_view(window->Name) == name) {
+                return true;
+            }
+        }
+        return false;
+    }
+    // The cheat panel, not the Options menu on whatever page.
+    bool OnPanel() {
+        DrawReadable([this] { Frames(1); });
+        return open() && Drawn("##tsr_cheat_menu") && !Drawn("##tsr_options_menu");
+    }
     int Menus() const {
         int count = 0;
         for (const ImGuiWindow* const window : ui_.context().Windows) {
@@ -174,11 +187,14 @@ public:
         }
         return count;
     }
+    // The panel's list ends at its first and last row.
     void GoTo(CheatId cheat) {
-        for (int i = 0; i < CHEAT_COUNT && !Shows(cheat_info(cheat)->description); ++i) {
+        for (int i = 0; i < CHEAT_COUNT; ++i) {
+            Tap(SDL_SCANCODE_UP);
+        }
+        for (int i = 0; i < int(cheat); ++i) {
             Tap(SDL_SCANCODE_DOWN);
         }
-        REQUIRE(Shows(cheat_info(cheat)->description));
     }
     const fs::path& ini() const { return ini_; }
 
@@ -216,11 +232,11 @@ inline Problems Opens() {
     Problems problems;
     if (play.Key(SDL_SCANCODE_F10, true)) problems.insert("the press reaches the game");
     play.Frames(2);
-    if (!play.OnCheats()) problems.insert("does not open");
+    if (!play.OnPanel()) problems.insert("does not open");
     if (play.Menus() != 1) problems.insert("not one menu");
     if (play.Key(SDL_SCANCODE_F10, false)) problems.insert("the release reaches the game");
     play.Frames(2);
-    if (!play.OnCheats()) problems.insert("closes when it is let go");
+    if (!play.OnPanel()) problems.insert("closes when it is let go");
     if (InEffect() != before || max_chips_state() != MAX_CHIPS_IDLE) problems.insert("changes a cheat");
     if (Read(folder.ini) != file) problems.insert("writes the settings");
     return problems;
@@ -281,13 +297,13 @@ inline Problems Stalled() {
     };
     bool reached = tap();
     play.Frames(2);
-    if (!play.OnCheats() || play.Menus() != 1) problems.insert("does not open");
+    if (!play.OnPanel() || play.Menus() != 1) problems.insert("does not open");
     play.Tap(SDL_SCANCODE_F10);
     for (int i = 0; i < 3; ++i) reached |= tap(); // opened, closed, and nothing more while it closes
     play.Frames(3);
     if (play.open()) problems.insert("does not close");
     play.Tap(SDL_SCANCODE_F10);
-    if (!play.OnCheats() || play.Menus() != 1) problems.insert("does not open afterwards");
+    if (!play.OnPanel() || play.Menus() != 1) problems.insert("does not open afterwards");
     if (reached) problems.insert("the key reaches the game");
     if (InEffect() != before || max_chips_state() != MAX_CHIPS_IDLE || Read(folder.ini) != file) problems.insert("changes a cheat");
     return problems;

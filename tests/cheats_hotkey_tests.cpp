@@ -1,4 +1,4 @@
-// The key of the Cheats menu, F10 unless the player chose another: from the settings file to the menu over the game and the
+// The key of the Cheats menu, F10 unless the player chose another: from the settings file to the panel over the game and the
 // text of the launcher's Cheats page. All real code with simulated events; the window that sends the real ones is not here.
 #include "cheats_hotkey_rules.h"
 
@@ -14,19 +14,20 @@ void Rule(Problems (*rule)()) {
     CHECK(problems.empty());
 }
 
-void FromAnotherPage() {
+void NeverBoth() {
     const Folder folder;
     Play play(folder.ini);
     play.Tap(SDL_SCANCODE_F1);
-    CHECK(play.open() && !play.OnCheats() && play.Menus() == 1);
-    CHECK(!play.Tap(SDL_SCANCODE_F10));
-    CHECK(play.OnCheats() && play.Menus() == 1);
-    CHECK(!play.Tap(SDL_SCANCODE_F10) && !play.open());
+    CHECK(play.open() && !play.OnPanel() && play.Menus() == 1);
+    CHECK(!play.Tap(SDL_SCANCODE_F10)); // the key is taken and does nothing
+    CHECK(play.open() && !play.OnPanel() && play.Menus() == 1);
+    CHECK(!play.Tap(SDL_SCANCODE_F1) && !play.open());
 
     play.Tap(SDL_SCANCODE_F10);
-    CHECK(play.OnCheats() && !play.Tap(SDL_SCANCODE_F1) && !play.open()); // F1 closes it as it always did
-    play.Tap(SDL_SCANCODE_F1);
-    CHECK(play.open() && !play.OnCheats());
+    CHECK(play.OnPanel() && !play.Tap(SDL_SCANCODE_F1) && play.OnPanel() && play.Menus() == 1);
+    play.Tap({SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_BUTTON_RIGHT_STICK});
+    CHECK(play.OnPanel() && play.Menus() == 1);
+    CHECK(!play.Tap(SDL_SCANCODE_F10) && !play.open());
 }
 void OtherKeys() {
     const Folder folder;
@@ -40,13 +41,12 @@ void Controller() {
     const Folder folder;
     Play play(folder.ini);
     play.Tap({SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_BUTTON_RIGHT_STICK});
-    CHECK(play.open() && !play.OnCheats());
+    CHECK(play.open() && !play.OnPanel());
     play.Tap({SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_BUTTON_RIGHT_STICK});
     CHECK(!play.open());
 
     play.Tap(SDL_SCANCODE_F10);
-    CHECK(play.Shows(cheat_info(CHEAT_INFINITE_HEALTH)->description));
-    CHECK(!play.Tap({SDL_GAMEPAD_BUTTON_DPAD_DOWN}) && play.Shows(cheat_info(CHEAT_INFINITE_EP)->description));
+    CHECK(!play.Tap({SDL_GAMEPAD_BUTTON_DPAD_DOWN}));
     CHECK(!play.Tap({SDL_GAMEPAD_BUTTON_SOUTH}) && cheat_value(CHEAT_INFINITE_EP) == 1);
     CHECK(!play.Tap({SDL_GAMEPAD_BUTTON_EAST}) && !play.open()); // B, whose press the game does not get
     CHECK(play.Tap({SDL_GAMEPAD_BUTTON_EAST}));
@@ -73,11 +73,11 @@ void Question() {
         CHECK(play.Shows(kQuestion) && max_chips_state() == MAX_CHIPS_IDLE);
         CHECK(!play.Tap(SDL_SCANCODE_F10) && !play.open() && max_chips_state() == MAX_CHIPS_IDLE); // the key is no answer
         play.Tap(SDL_SCANCODE_F10);
-        CHECK(play.OnCheats() && !play.Shows(kQuestion));
+        CHECK(play.OnPanel() && !play.Shows(kQuestion));
         play.GoTo(CHEAT_MAX_META_CHIPS);
         confirm();
         play.Tap(SDL_SCANCODE_ESCAPE);
-        CHECK(play.OnCheats() && !play.Shows(kQuestion) && max_chips_state() == MAX_CHIPS_IDLE);
+        CHECK(play.OnPanel() && !play.Shows(kQuestion) && max_chips_state() == MAX_CHIPS_IDLE);
     }
 }
 void EveryCheat() {
@@ -95,7 +95,7 @@ void EveryCheat() {
         }
         Stored expected = InEffect();
         expected[size_t(id)] = cheat_info(CheatId(id))->values[1];
-        play.Tap(SDL_SCANCODE_RIGHT);
+        play.Tap(SDL_SCANCODE_RETURN);
         CHECK(InEffect() == expected); // this one, and no other
     }
     CHECK(offered == 11);
@@ -103,7 +103,7 @@ void EveryCheat() {
     play.Tap(SDL_SCANCODE_F10);
     CHECK(!play.open() && InEffect() == chosen);
     play.Tap(SDL_SCANCODE_F10);
-    CHECK(play.OnCheats() && InEffect() == chosen && StoredIn(folder.ini) == Stored{});
+    CHECK(play.OnPanel() && InEffect() == chosen && StoredIn(folder.ini) == Stored{});
 }
 void Dialogs() {
     const Folder folder;
@@ -112,7 +112,7 @@ void Dialogs() {
     CHECK(!play.Tap(SDL_SCANCODE_F10) && !play.open());
     play.dialog = false;
     play.Tap(SDL_SCANCODE_F10);
-    CHECK(play.OnCheats());
+    CHECK(play.OnPanel());
     play.dialog = true; // one that comes while the menu is open does not lock the player in it
     CHECK(!play.Tap(SDL_SCANCODE_F10) && !play.open());
 }
@@ -123,7 +123,7 @@ void FocusLost() {
     play.Frames(2);
     play.Focus(false);
     play.Focus(true);
-    CHECK(play.OnCheats());
+    CHECK(play.OnPanel());
     CHECK(!play.Tap(SDL_SCANCODE_F10) && !play.open());
 
     play.Tap(SDL_SCANCODE_F10);
@@ -132,7 +132,8 @@ void FocusLost() {
     play.Focus(false);
     play.Focus(true);
     play.Frames(60);
-    CHECK(play.Shows(cheat_info(CHEAT_INFINITE_EP)->description)); // one step, not one for every repeat
+    play.Tap(SDL_SCANCODE_RETURN);
+    CHECK(cheat_value(CHEAT_INFINITE_EP) == 1 && cheat_value(CHEAT_INFINITE_TERMINAL_HEALTH) == 0); // one step, not one for every repeat
     play.Tap(SDL_SCANCODE_F10);
     CHECK(!play.open());
 }
@@ -146,7 +147,7 @@ void AnotherKey() {
         Play play(folder.ini);
         CHECK(play.Key(SDL_SCANCODE_F10, true) && play.Key(SDL_SCANCODE_F10, false) && !play.open());
         play.Tap(SDL_SCANCODE_F8);
-        CHECK(play.OnCheats() && play.Shows("F8 opens and closes this page.") && !play.Shows("F10"));
+        CHECK(play.OnPanel() && play.Shows("F8 Close") && !play.Shows("F10"));
         play.Tap(SDL_SCANCODE_F8);
         CHECK(!play.open());
     }
@@ -155,7 +156,7 @@ void AnotherKey() {
     Play play(folder.ini);
     CHECK(TsrSettings::Get().cheats_key == SDL_SCANCODE_F10);
     play.Tap(SDL_SCANCODE_F10);
-    CHECK(play.OnCheats() && play.Shows("F10 opens and closes this page."));
+    CHECK(play.OnPanel() && play.Shows("F10 Close"));
 }
 void OlderSettings() {
     // 0.1.0 wrote every key but this one.
@@ -171,7 +172,7 @@ void OlderSettings() {
         Play play(folder.ini);
         CHECK(TsrSettings::Get().cheats_key == SDL_SCANCODE_F10 && TsrSettings::Get().window_mode_key == SDL_SCANCODE_F11);
         play.Tap(SDL_SCANCODE_F10);
-        CHECK(play.OnCheats());
+        CHECK(play.OnPanel());
         CHECK(ini.empty() ? !Exists(folder.ini) : Read(folder.ini) == ini);
         const LauncherSettings settings(folder.ini);
         CHECK(SavedKey(settings, TSR_KEY_HOTKEY_CHEATS) == SDL_SCANCODE_F10 && KeyTakenBy(settings, TSR_KEY_HOTKEY_CHEATS).empty());
@@ -197,18 +198,19 @@ void Scales() {
         }
         Play play(folder.ini, scale);
         play.Tap(SDL_SCANCODE_F10);
-        CHECK(play.OnCheats() && play.Shows("F10 opens and closes this page."));
+        CHECK(play.OnPanel() && play.Shows("F10 Close"));
         for (int id = 0; id < CHEAT_COUNT; ++id) {
             play.GoTo(CheatId(id));
+            CHECK(play.Shows(cheat_info(CheatId(id))->name));
         }
     }
 }
 
 constexpr Scenario kScenarios[] = {
-    {801, "F10 opens the Cheats menu straight away and changes nothing", [] { Rule(Opens); }},
+    {801, "F10 opens the cheat panel straight away and changes nothing", [] { Rule(Opens); }},
     {802, "F10 closes it, and nothing pressed in it reaches the game", [] { Rule(Closes); }},
     {803, "a held key counts once", [] { Rule(HeldDown); }},
-    {804, "from another page, with F1, and never two menus", FromAnotherPage},
+    {804, "with F1 and L3 + R3, and never two menus", NeverBoth},
     {805, "F2, F11 and the game's keys pass", OtherKeys},
     {806, "L3 + R3 and the controller in the menu", Controller},
     {807, "Japanese Menu Buttons", JapaneseButtons},

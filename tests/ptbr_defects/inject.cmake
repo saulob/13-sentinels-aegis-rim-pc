@@ -1,5 +1,5 @@
 # Writes a copy of one of the port's sources with the defects of defects.cmake in it, each behind a switch:
-#   cmake -DSOURCE=<file> -DNAME=<path in the repository> -DOUTPUT=<file> -P inject.cmake
+#   cmake -DSOURCE=<file> -DNAME=<path in the repository> -DOUTPUT=<file> [-DDEFECTS=<folder of other defects>] -P inject.cmake
 # A place that is no longer there, or is there twice, is an error: the counterproof would prove nothing.
 file(READ "${SOURCE}" code)
 set(count 0)
@@ -17,8 +17,11 @@ function(inject name before after)
     set(code "${changed}" PARENT_SCOPE)
     set(count ${next} PARENT_SCOPE)
 endfunction()
-include(${CMAKE_CURRENT_LIST_DIR}/defects.cmake)
+if (NOT DEFINED DEFECTS)
+    set(DEFECTS ${CMAKE_CURRENT_LIST_DIR})
+endif()
+include(${DEFECTS}/defects.cmake)
 if (count EQUAL 0)
     message(FATAL_ERROR "no defect for ${NAME}")
 endif()
-file(WRITE "${OUTPUT}" "#include \"${CMAKE_CURRENT_LIST_DIR}/defects.h\"\n#line 1 \"${NAME}\"\n${code}")
+file(WRITE "${OUTPUT}" "#include \"${DEFECTS}/defects.h\"\n#line 1 \"${NAME}\"\n${code}")

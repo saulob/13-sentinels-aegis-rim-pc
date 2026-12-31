@@ -14,8 +14,6 @@ void SettingsLoaded();
 // When it opens and when it has closed.
 void Reset();
 Result Frame();
-bool CheatsShown();
-void ShowCheats();
 // Whether the menu was asking something, which this answers with Cancel.
 bool CancelQuestion();
 

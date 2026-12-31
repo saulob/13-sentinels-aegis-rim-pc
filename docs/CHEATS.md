@@ -22,10 +22,12 @@ player makes. The port writes no save itself.
 | The places in the code of each build, their signatures, and the installation | [cheat_sites.c](../src/cheat_sites.c), [guest_hook.c](../src/guest_hook.c) |
 | Settings in `user/tsr.ini` | [settings.cpp](../launcher/settings.cpp) |
 | The launcher's page | [cheats_page.cpp](../launcher/cheats_page.cpp) |
-| The page in the Options menu, and the menu's input | [tsr_options_menu.cpp](../gpu/shim/tsr_options_menu.cpp), [tsr_options_input.cpp](../gpu/shim/tsr_options_input.cpp) |
+| The F10 cheat panel, its size and list rules | [tsr_cheat_panel.cpp](../gpu/shim/tsr_cheat_panel.cpp), [tsr_cheat_menu.h](../gpu/shim/tsr_cheat_menu.h) |
+| What a press on a cheat does, for the panel and the Options menu | [tsr_cheat_actions.cpp](../gpu/shim/tsr_cheat_actions.cpp) |
+| The page in the Options menu, and the input of both menus | [tsr_options_menu.cpp](../gpu/shim/tsr_options_menu.cpp), [tsr_options_input.cpp](../gpu/shim/tsr_options_input.cpp) |
 | The report on an unknown version | [build_survey.cpp](../launcher/build_survey.cpp) |
 
-The launcher, the Options menu, the settings file, the log and the tests all read the same table, so a cheat is described in one
+The launcher, the panel, the Options menu, the settings file, the log and the tests all read the same table, so a cheat is described in one
 place only.
 
 ## Settings and session
@@ -33,8 +35,8 @@ place only.
 - The launcher keeps one `cheat_*` line per cheat in `tsr.ini`: `0`, `1` or the factor. Anything else, a value the cheat does
   not offer, a missing line or a missing file means Off, so older settings files work as they are.
 - The loader reads them once at the start (`tsr_cheats`, `cheats_start`), with or without the launcher window.
-- The Options menu changes the running session only (`cheat_choose`). It never writes `tsr.ini`, and the next start uses the
-  launcher's values again.
+- The panel and the Options menu change the running session only (`cheat_choose`). They never write `tsr.ini`, and the next
+  start uses the launcher's values again.
 - Each hook looks at the value when it runs, so a change counts from the next hit, cost or reward. Turning a cheat off puts no
   earlier value back.
 - **Turn off every cheat** and **Reset all settings** set all of them to `0`.
@@ -42,16 +44,19 @@ place only.
 
 ## In the game
 
-**F10** (`hotkey_cheats_menu` in `tsr.ini`, Controls page of the launcher) opens the Options menu on its Cheats page. Pressed
-again there it closes the menu; from another page it goes to the Cheats page. Holding it counts once, the game never gets the
-key, and it turns nothing on. When a settings file already gives F10 to something else, that keeps it and the Cheats key is off
-until it is set.
+**F10** (`hotkey_cheats_menu` in `tsr.ini`, Controls page of the launcher) opens the cheat panel in the top right corner, and
+closes it. It is the panel of Dragon's Crown Pro's port, with its size, colours and controls, showing the eleven cheats with
+their state: Up and Down (D-pad, left stick or arrows) choose, Cross or A, Enter, Space or a click change, Circle or B and
+Escape close. It never opens the Options menu, and while one of the two is shown the other one's key does nothing. Holding F10
+counts once, the game never gets the key, and it turns nothing on. When a settings file already gives F10 to something else,
+that keeps it and the panel's key is off until it is set. The panel is in Portuguese with the Portuguese (Brazil) text
+language, and in English otherwise.
 
 The Options menu (F1, or L3 + R3) has a **Cheats** page between Gameplay and Controls. It is the existing menu, with its input
 rules: the game gets no input while it is open, nor the button that closed it until it is released. Confirm and cancel follow
 Japanese Menu Buttons, and buttons are named for both controllers ("Cross (A)", "Circle (B)").
 
-Max Meta-Chips asks first, with **Cancel** selected. The menu then waits up to two seconds for the game to look at its
+Max Meta-Chips asks first, with **Cancel** selected, in the panel as on the page. The port then waits up to two seconds for the game to look at its
 Meta-Chips, and says what happened: given, already at the most, not readable, or not looked at because no save is loaded or the
 game shows none where it is. Closing the menu, changing the page or cancelling withdraws the request.
 
@@ -201,6 +206,7 @@ per frame. The cost has not been measured.
 | Program | What it covers |
 | --- | --- |
 | `tsr-cheats-tests` | settings, session, every cheat's rules, unit kinds, limits, damaged and foreign images, partial sets, other patches, diagnosis, and wrong implementations that must be noticed |
+| `tsr-cheats-menu-parity-tests` | F10 through the program's own overlay: the panel alone, compared vertex by vertex with Dragon's Crown Pro's, its controls, the question and Portuguese. `.\tools\test.ps1 -Group CheatsMenuParity`, with counterproofs and pictures in `build\cheats-menu-parity` |
 | `tsr-cheats-ui-tests` | the launcher's page and the Options menu by mouse, keyboard and controller, the question, held buttons, double clicks, lost focus, layout at 100, 125, 150 and 225% and in a window of 853x440. The frames are drawn without a window |
 
 The first runs the hooks inside the game's own instructions: on a made-up image written from the signatures, and on the real boot

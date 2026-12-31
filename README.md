@@ -223,9 +223,9 @@ turn them on.
 | Where | What it does |
 | --- | --- |
 | Launcher, **Cheats** page | chooses what is on each time the game starts. **Save** or **Play** keeps it |
-| In the game, **F10**, or **F1** or **L3 + R3** and then the **Cheats** page | changes a cheat at once, for this session only. The next start uses the launcher's choice again |
+| In the game, the **F10** cheat panel, or **F1** or **L3 + R3** and then the **Cheats** page | changes a cheat at once, for this session only. The next start uses the launcher's choice again |
 
-**F10** opens the Cheats page and closes it again. Choose another key under **Controls**, **Port hotkeys**, in the launcher.
+**F10** opens the cheat panel in the top right corner and closes it again. Choose another key under **Controls**, **Port hotkeys**, in the launcher.
 
 | Cheat | What it does |
 | --- | --- |
@@ -244,7 +244,7 @@ turn them on.
 \* **What you gain stays in your save**, also with the cheat off again. To be able to go back, copy the `user` folder before you
 use one of these.
 
-- **Max Meta-Chips** is only in the game's Options menu. Open it in a battle or in a menu that shows your Meta-Chips, choose
+- **Max Meta-Chips** is only in the game, in the cheat panel or the Options menu. Open it in a battle or in a menu that shows your Meta-Chips, choose
   the cheat and confirm. It is given once, and nothing happens if you cancel.
 - **Back to normal:** **Turn off every cheat** on the launcher's Cheats page, or **Reset all settings**. The game's own rules
   apply again from the next hit or reward.

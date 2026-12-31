@@ -299,30 +299,33 @@ target_link_libraries(tsr-menu-buttons-ui-tests PRIVATE tsr_launcher_core trg_la
 add_executable(tsr-launcher-no-vulkan-ui-tests EXCLUDE_FROM_ALL ../tests/launcher_no_vulkan_ui_tests.cpp graphics_card_row.cpp)
 target_link_libraries(tsr-launcher-no-vulkan-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
 target_include_directories(tsr-launcher-no-vulkan-ui-tests PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
+# The in-game menus: the Options menu and the cheat panel.
+set(TSR_MENU_SOURCES)
+foreach(source options_input options_menu cheat_panel cheat_actions settings)
+    list(APPEND TSR_MENU_SOURCES ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_${source}.cpp)
+endforeach()
 # The Cheats pages of the launcher and of the in-game Options menu.
 add_executable(tsr-cheats-ui-tests EXCLUDE_FROM_ALL ../tests/cheats_ui_tests.cpp cheats_page.cpp
-    ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_options_input.cpp ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_options_menu.cpp
-    ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_settings.cpp)
+    ${TSR_MENU_SOURCES})
 target_link_libraries(tsr-cheats-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
 target_include_directories(tsr-cheats-ui-tests PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
 # The Cheats key from the settings file to the page it opens; the counterproofs compile the port's files with one defect each.
 add_executable(tsr-cheats-hotkey-tests EXCLUDE_FROM_ALL ../tests/cheats_hotkey_tests.cpp cheats_page.cpp
-    ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_options_input.cpp ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_options_menu.cpp
-    ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_settings.cpp)
+    ${TSR_MENU_SOURCES})
 set(TSR_FAULTY_RULES)
 foreach(rule cheats_page tsr_options_input tsr_settings)
     list(APPEND TSR_FAULTY_RULES ../tests/cheats_window_ultrawide_defects/${rule}.cpp)
 endforeach()
 add_executable(tsr-cheats-hotkey-counterproofs EXCLUDE_FROM_ALL ../tests/cheats_hotkey_counterproofs.cpp
-    ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_options_menu.cpp ${TSR_FAULTY_RULES})
+    ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_options_menu.cpp ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_cheat_panel.cpp
+    ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_cheat_actions.cpp ${TSR_FAULTY_RULES})
 foreach(test tsr-cheats-hotkey-tests tsr-cheats-hotkey-counterproofs)
     target_link_libraries(${test} PRIVATE tsr_launcher_core trg_launcher_headless)
     target_include_directories(${test} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/gpu/shim)
 endforeach()
 # Aspect Ratio, True Ultrawide and True Aspect Ratio in the launcher and in the in-game Options menu.
 add_executable(tsr-ultrawide-ui-tests EXCLUDE_FROM_ALL ../tests/ultrawide_ui_tests.cpp aspect_rows.cpp
-    ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_options_input.cpp ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_options_menu.cpp
-    ${PROJECT_SOURCE_DIR}/gpu/shim/tsr_settings.cpp)
+    ${TSR_MENU_SOURCES})
 target_link_libraries(tsr-ultrawide-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
 target_include_directories(tsr-ultrawide-ui-tests PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
 # Mods: on made-up games, on the real Russian translation (only read, skipped without it), the localization tools with what

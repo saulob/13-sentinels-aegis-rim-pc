@@ -110,6 +110,8 @@ linux_tests=(
     tsr-cheats-ui-tests
     tsr-cheats-hotkey-tests
     tsr-cheats-hotkey-counterproofs
+    tsr-cheats-menu-parity-tests
+    tsr-cheats-menu-parity-counterproofs
     tsr-ultrawide-ui-tests
     tsr-mods-ui-tests
     tsr-bug-report-tests

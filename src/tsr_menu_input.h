@@ -61,7 +61,7 @@ private:
     bool armed_ = true;
 };
 
-enum class ToggleAction { None, Open, Close, Turn };
+enum class ToggleAction { None, Open, Close };
 
 // A menu's key or chord: a held key repeats and only the first press counts. `busy` is another menu or a game dialog
 // on screen, which the menu never opens over.
@@ -73,11 +73,6 @@ constexpr ToggleAction TogglePress(bool repeat, bool open, bool busy) {
         return ToggleAction::Close;
     }
     return busy ? ToggleAction::None : ToggleAction::Open;
-}
-
-// The key of one of the menu's pages: it also turns the open menu to that page from another one.
-constexpr ToggleAction PagePress(bool repeat, bool open, bool shown, bool busy) {
-    return !repeat && open && !shown ? ToggleAction::Turn : TogglePress(repeat, open, busy);
 }
 
 // The index one step away, wrapping around.

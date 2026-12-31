@@ -10,6 +10,7 @@
 #include <SDL3/SDL.h>
 #include "cheats.h"
 #include "tsr_accent.h"
+#include "tsr_cheat_actions.h"
 #include "tsr_options_menu.h"
 #include "localization/ui_text.h"
 #include "imgui.h"
@@ -30,15 +31,6 @@ constexpr int kMinVisibleRows = 4;
 constexpr float kFooterOptionalLines = 2.0f;
 constexpr char kArrowLeft[] = "\xE2\x80\xB9";
 constexpr char kArrowRight[] = "\xE2\x80\xBA";
-
-constexpr double kMaxChipsWaitSeconds = 2.0;
-constexpr char kUnavailable[] = "Unavailable";
-constexpr char kMaxChipsQuestion[] =
-    "Your Meta-Chips become 999,999,999. This cannot be undone, and it stays in your save when you save the game.";
-constexpr char kMaxChipsDone[] = "You have 999,999,999 Meta-Chips now.";
-constexpr char kMaxChipsAlready[] = "You already have the most Meta-Chips.";
-constexpr char kMaxChipsRefused[] = "Nothing changed: your Meta-Chips could not be read.";
-constexpr char kMaxChipsNowhere[] = "Nothing changed: go where the game shows your Meta-Chips first.";
 
 const ImVec4 kPanel(0.03f, 0.04f, 0.09f, 0.94f);
 const ImVec4 kDim(0.64f, 0.66f, 0.76f, 1.0f);
@@ -139,7 +131,7 @@ std::string Label(const RowRef& row) {
     switch (row.kind) {
     case Kind::Setting: return tsr::Tr(TsrOptions::kSettings[row.index].label);
     case Kind::Cheat: return tsr::Tr(cheat_info(CheatId(row.index))->name);
-    case Kind::Answer: return tsr::Tr(row.index == kTakeMaxChips ? "Give me the most Meta-Chips" : "Cancel");
+    case Kind::Answer: return tsr::Tr(row.index == kTakeMaxChips ? TsrCheatActions::kGiveMaxChips : TsrCheatActions::kCancel);
     case Kind::Info: return Hotkeys()[row.index].label;
     }
     return {};
@@ -162,7 +154,7 @@ std::string Help(const RowRef& row) {
                (cheat.kind == CHEAT_ACTION ? std::string(" ") + tsr::Tr("Works in a battle or in a menu that shows your Meta-Chips.") : "") +
                (cheat.permanent ? std::string(" ") + tsr::Tr("What you gain stays in your save.") : "");
     }
-    case Kind::Answer: return tsr::Tr(kMaxChipsQuestion);
+    case Kind::Answer: return tsr::Tr(TsrCheatActions::kMaxChipsQuestion);
     case Kind::Info: return {};
     }
     return {};
@@ -171,7 +163,7 @@ std::string Help(const RowRef& row) {
 std::string NoteOf(Page page) {
     const std::string note = tsr::Tr(TsrOptions::PageNote(page));
     const int cheats_key = TsrSettings::Get().cheats_key;
-    return page == Page::Cheats && cheats_key != 0 ? note + " " + KeyName(cheats_key) + tsr::Tr(" opens and closes this page.") : note;
+    return page == Page::Cheats && cheats_key != 0 ? note + " " + KeyName(cheats_key) + tsr::Tr(" opens and closes the cheat panel.") : note;
 }
 
 float RowHeight(float em) {
@@ -187,25 +179,6 @@ void CloseQuestion() {
     state.row = CHEAT_MAX_META_CHIPS;
 }
 
-void ChangeCheat(CheatId id, int direction) {
-    const CheatInfo& cheat = *cheat_info(id);
-    if (cheat_unavailable(id)) {
-        return;
-    }
-    if (cheat.kind == CHEAT_ACTION) {
-        if (direction == 0 && max_chips_state() == MAX_CHIPS_IDLE) {
-            state.asking = true;
-            state.row = kKeepChips;
-        }
-        return;
-    }
-    const int* const end = cheat.values + cheat.value_count;
-    const int current = int(std::find(cheat.values, end, cheat_value(id)) - cheat.values);
-    const int next = direction == 0 ? tsr::menu::NextChoiceWrapping(current, cheat.value_count)
-                                    : tsr::menu::StepChoice(current, cheat.value_count, direction);
-    cheat_choose(id, cheat.values[next]);
-}
-
 void AnswerQuestion(size_t answer) {
     CloseQuestion();
     if (answer == kTakeMaxChips && max_chips_request()) {
@@ -215,22 +188,7 @@ void AnswerQuestion(size_t answer) {
 
 // Turns the outcome of a request into the status line, and takes back one the game did not get to.
 void WatchMaxChips() {
-    const char* outcome = nullptr;
-    switch (max_chips_state()) {
-    case MAX_CHIPS_IDLE:
-    case MAX_CHIPS_RUNNING: return;
-    case MAX_CHIPS_WAITING:
-        if (ImGui::GetTime() - state.requested_at < kMaxChipsWaitSeconds) {
-            return;
-        }
-        outcome = kMaxChipsNowhere;
-        break;
-    case MAX_CHIPS_DONE: outcome = kMaxChipsDone; break;
-    case MAX_CHIPS_ALREADY: outcome = kMaxChipsAlready; break;
-    case MAX_CHIPS_REFUSED: outcome = kMaxChipsRefused; break;
-    }
-    max_chips_dismiss();
-    if (max_chips_state() == MAX_CHIPS_IDLE) {
+    if (const char* outcome = TsrCheatActions::TakeMaxChipsOutcome(ImGui::GetTime() - state.requested_at)) {
         state.status = outcome;
     }
 }
@@ -244,7 +202,12 @@ void Change(const RowRef& row, int direction) {
         state.status = outcome.changed && !outcome.saved ? "Could not save the settings." : std::string();
         break;
     }
-    case Kind::Cheat: ChangeCheat(CheatId(row.index), direction); break;
+    case Kind::Cheat:
+        if (TsrCheatActions::Activate(CheatId(row.index), direction)) {
+            state.asking = true;
+            state.row = kKeepChips;
+        }
+        break;
     case Kind::Answer:
         if (direction == 0) {
             AnswerQuestion(row.index);
@@ -408,7 +371,7 @@ std::optional<RowClick> DrawRows(const std::vector<RowRef>& rows, int visible, c
         case Kind::Cheat: {
             const CheatInfo& cheat = *cheat_info(CheatId(row.index));
             if (cheat_unavailable(cheat.id)) {
-                value = tsr::Tr(kUnavailable);
+                value = tsr::Tr(TsrCheatActions::kUnavailable);
                 lit = false;
             } else if (cheat.kind == CHEAT_ACTION) {
                 value = max_chips_state() == MAX_CHIPS_IDLE ? kArrowRight : "...";
@@ -595,14 +558,6 @@ void SettingsLoaded() {
 void Reset() {
     state = {};
     max_chips_dismiss();
-}
-
-bool CheatsShown() {
-    return state.page == Page::Cheats;
-}
-
-void ShowCheats() {
-    SelectPage(Page::Cheats);
 }
 
 bool CancelQuestion() {

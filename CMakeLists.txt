@@ -277,6 +277,33 @@ foreach(test tsr-ptbr-runtime-tests tsr-ptbr-real-tests tsr-ptbr-t01-tests tsr-p
 endforeach()
 find_package(PNG REQUIRED)
 find_package(fmt REQUIRED)
+# F10's cheat panel through the program's own overlay, compared with Dragon's Crown Pro's; the counterproofs build copies
+# of the menu sources with one defect each.
+set(TSR_PARITY_MENUS)
+foreach(source options_input options_menu cheat_panel)
+    list(APPEND TSR_PARITY_MENUS gpu/shim/tsr_${source}.cpp)
+endforeach()
+set(TSR_PARITY_FAULTY)
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/cheats-menu-defects")
+foreach(source ${TSR_PARITY_MENUS})
+    get_filename_component(file ${source} NAME)
+    set(copy "${CMAKE_BINARY_DIR}/cheats-menu-defects/${file}")
+    add_custom_command(OUTPUT "${copy}"
+        COMMAND ${CMAKE_COMMAND} -DSOURCE=${CMAKE_SOURCE_DIR}/${source} -DNAME=${source} -DOUTPUT=${copy}
+            -DDEFECTS=${CMAKE_SOURCE_DIR}/tests/cheats_menu_parity -P ${CMAKE_SOURCE_DIR}/tests/ptbr_defects/inject.cmake
+        DEPENDS ${source} tests/ptbr_defects/inject.cmake tests/cheats_menu_parity/defects.cmake
+            tests/cheats_menu_parity/defects.h VERBATIM)
+    list(APPEND TSR_PARITY_FAULTY "${copy}")
+endforeach()
+tsr_add_test(tsr-cheats-menu-parity-tests tests/cheats_menu_parity_tests.cpp ${TSR_PARITY_MENUS}
+    gpu/shim/tsr_cheat_actions.cpp gpu/shim/tsr_settings.cpp)
+tsr_add_test(tsr-cheats-menu-parity-counterproofs tests/cheats_menu_parity_counterproofs.cpp ${TSR_PARITY_FAULTY}
+    gpu/shim/tsr_cheat_actions.cpp gpu/shim/tsr_settings.cpp)
+foreach(test tsr-cheats-menu-parity-tests tsr-cheats-menu-parity-counterproofs)
+    target_link_libraries(${test} PRIVATE tsr_overlay_headless tsr_launcher_core trg_launcher_headless PNG::PNG
+        ${TSR_TEST_SYSTEM_LIBS})
+    target_compile_definitions(${test} PRIVATE TSR_PROOF_DIR="${CMAKE_SOURCE_DIR}/build/cheats-menu-parity")
+endforeach()
 tsr_add_test(tsr-save-image-tests tests/save_image_tests.c tests/png_bridge.cpp gpu/shim/tsr_png.cpp src/runtime_file.c
     ${TSR_TEST_COMPAT_SOURCES} ${TSR_TEST_UTF8_PATHS})
 target_compile_definitions(tsr-save-image-tests PRIVATE TSR_SAVE_IMAGE_TEST_ROOT="${CMAKE_BINARY_DIR}/save-image-tests")

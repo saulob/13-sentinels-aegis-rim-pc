@@ -622,7 +622,9 @@ void BuildFrame(u32 width, u32 height, void (*new_frame)()) {
         LoadingScreen();
     }
     if (TsrOptionsInput::Open()) {
-        TsrOptionsInput::Frame();
+        const bool counter_on_right = FpsCounterShown() && TsrSettings::Get().overlay_corner == 1;
+        TsrOptionsInput::Frame(
+            {display_scale, counter_on_right ? FpsCounterBox(OverlayText().c_str()).box.rect.y1 : 0.0f});
     }
     if (TsrSettings::Get().show_fps) {
         FpsCounter();

@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The Options menu's input, from the key or chord that opens it until what was pressed in it is let go. The overlay holds
-// its ImGui lock while it calls HandleEvent and Frame.
+// The input of the Options menu (F1, L3 + R3) and of the cheat panel (F10), from the key or chord that opens one until
+// what was pressed in it is let go. The overlay holds its ImGui lock while it calls HandleEvent and Frame.
 #pragma once
 
 #include <SDL3/SDL_events.h>
 
+#include "tsr_cheat_panel.h"
+
 namespace TsrOptionsInput {
 
-// The game gets no input while it is.
+// Whether one of the two is shown; the game gets no input while it is.
 bool Open();
-// Whether the menu takes the event. `busy`: a game dialog is on screen, which the menu never opens over.
+// Whether a menu takes the event. `busy`: a game dialog is on screen, which neither ever opens over.
 bool HandleEvent(const SDL_Event& event, bool busy);
-// Once per overlay frame while it is open.
-void Frame();
+// Once per overlay frame while one is open.
+void Frame(const TsrCheatPanel::Surroundings& around = {});
 
 } // namespace TsrOptionsInput
