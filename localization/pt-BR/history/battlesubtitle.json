@@ -3,7 +3,7 @@
  "table": "fms/battlesubtitle.fms",
  "entries": {
   "battlesubtitle-361f47f849-0": [{"text":"Não pode ser... A gente perdeu...? O que vai acontecer com a gente? Ei-kun... Ei, Ei-kun...!","state":"translated"},{"text":"Não pode ser... A gente perdeu...? O que vai acontecer com a gente?\nEi-kun... Ei, Ei-kun...!","state":"translated"}],
-  "battlesubtitle-3927812ac4-0": [{"text":"Impossível... Como pudemos perder? O que aconteceu? Onde foi que erramos!?","state":"translated"}],
+  "battlesubtitle-3927812ac4-0": [{"text":"Impossível... Como pudemos perder? O que aconteceu? Onde foi que erramos!?","state":"translated"},{"text":"Impossível... Como perdemos? O que aconteceu? Onde foi que erramos!?","state":"reviewed","why_changed":"B7E4C9: passava da coluna que o jogo reserva (610 na tela de registros, 500 na nuvem) ou do maior texto oficial com as fontes do Japão e da Ásia."}],
   "battlesubtitle-1b527055e5-0": [{"text":"Sentinela nº 10: sinal encerrado.","state":"translated"}],
   "battlesubtitle-d95a6dcd40-0": [{"text":"Sentinela nº 11: sinal encerrado.","state":"translated"}],
   "battlesubtitle-ef13a6f9b0-0": [{"text":"Sentinela nº 12: sinal encerrado.","state":"translated"}],
@@ -55,6 +55,8 @@
   "battlesubtitle-e0926b57da-0": [{"text":"Tá, qual é o plano?","state":"reviewed","why_changed":"releitura global dos cinco lotes: nomes de telas e armas iguais em todo o jogo, portal, comprimidos, apóstrofo de Yuki e Ogata, ajuda na terceira pessoa"}],
   "battlesubtitle-ad5b64145d-0": [{"text":"Já tô no bagaço aqui...","state":"reviewed","why_changed":"releitura global dos cinco lotes: nomes de telas e armas iguais em todo o jogo, portal, comprimidos, apóstrofo de Yuki e Ogata, ajuda na terceira pessoa"}],
   "battlesubtitle-4557b9a54f-0": [{"text":"Ei, se segura aí! Tá chegando minha voz, né...? Alguém responde!","state":"reviewed","why_changed":"releitura global dos cinco lotes: nomes de telas e armas iguais em todo o jogo, portal, comprimidos, apóstrofo de Yuki e Ogata, ajuda na terceira pessoa"}],
-  "battlesubtitle-b61a981c1c-0": [{"text":"Estão destruindo tudo...! Droga!","state":"reviewed","why_changed":"O script de combate informa quem fala: genero, tratamento e registro do piloto comprovado"}]
+  "battlesubtitle-b61a981c1c-0": [{"text":"Estão destruindo tudo...! Droga!","state":"reviewed","why_changed":"O script de combate informa quem fala: genero, tratamento e registro do piloto comprovado"}],
+  "battlesubtitle-3e169f7b6a-0": [{"text":"A gente conseguiu mesmo... Um pouco mais difícil que um videogame, hein?","state":"reviewed","why_changed":"B7E4C9: passava da coluna que o jogo reserva (610 na tela de registros, 500 na nuvem) ou do maior texto oficial com as fontes do Japão e da Ásia."}],
+  "battlesubtitle-f7123e2010-0": [{"text":"O que está acontecendo? Pessoal...? Cadê vocês? Respondam! Por favor!","state":"reviewed","why_changed":"B7E4C9: passava da coluna que o jogo reserva (610 na tela de registros, 500 na nuvem) ou do maior texto oficial com as fontes do Japão e da Ásia."}]
  }
 }

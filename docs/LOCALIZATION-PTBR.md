@@ -200,28 +200,65 @@ Four places in `context/` keep what somebody read, without a text of the game:
 `parity --write` puts the links and `own` in `sources/sources-<language>.json`, with the ids nobody linked in `unlinked`. A
 table named `table@records` holds links for the version whose table has that many records. `editions.json` counts, for each
 edition and batch, the texts translated, kept, of a later batch, refused and without a link; they add up to its texts. Its
-`refused` names each text that the fonts or the marks of that edition would not take, with the reason.
+`refused` names each text that the fonts or the marks of that edition would not take, with the reason. `sources/owners.json` has the
+batch of every text and why a kept one stays, for the log; `parity --write` makes it too.
 
 ## The log
 
 With Portuguese (Brazil) chosen the run log has `PTBR_` lines and one `PTBR SUMMARY`. Each kind of event is printed once
 for each subject and then counted; the counts come at the end. A summary is also written at most once a minute while new
-files are read, so a crash leaves one. `TSR_PTBR_LOG=detail` prints every event, `TSR_PTBR_LOG=1` also logs a session in
-another language. Texts of the game, personal paths and saves never appear, and nothing is sent; a bug report takes the
+files are read, so a crash leaves one. `TSR_PTBR_LOG=detail` prints every event, `TSR_PTBR_LOG=1` keeps the log also
+where a version does not offer the translation. In an official language nothing is logged or watched. Texts of the game, personal paths and saves never appear, and nothing is sent; a bug report takes the
 lines as it takes the `Mods:` ones, without the list of files read.
 
-The port also watches the ten places where the game takes a text out of a table. They are watched only while such a log is
-kept, each costs a look through the open tables and one bit, and nothing is written until the summary.
+The port also watches three places of the game's code: where it takes a text out of a table, where a text element is given
+its text, and the end of the function that draws one. They are watched only while such a log is kept. A text is known by its
+content, so every screen counts, and only numbers are written. The memory for this has a limit; `WatchBytes`
+is what is in use, and texts beyond the limit are counted in `LostTexts`.
 
 | Field | Meaning |
 | --- | --- |
 | `ReadRecords` | Texts in table files that were read |
+| `ReviewedRecords` | Translations in use that were reviewed; older logs call it `ValidatedRecords` and leave most of them out |
+| `OtherVersionRecords` | Translations of texts this version does not have; `UnknownRecords` in older logs |
 | `MissingRecords` | Texts left in the original: `KeptRecords` on purpose, `PendingRecords` of a later batch, `UnlinkedRecords` without a known English text |
-| `RequestedRecords`, `RequestedUntranslated` | Texts the game asked for, and those of them without a translation |
+| `RequestedRecords` | Texts the game asked for: `RequestedTranslated`, `RequestedKept` in the original on purpose, `RequestedEmpty`, and `RequestedUntranslated`, which should be 0 |
 | `VisualsMade`, `VisualBytesMade`, `VisualReads`, `VisualBytesKept` | Pictures redrawn in memory, their bytes, how often the game read them, and what is in memory now; all 0 in another language |
 | `VisualsRead`, `VisualsApplied`, `VisualsRejected` | Pictures with a pack that the game read, those it got redrawn, and those that stayed the game's own |
-| `ObservedRecords` | Texts it gave to a text element of a screen; `unknown` when no request matched a table |
-| `UnknownRequests` | Requests of a table that was not recognised, or of one of two tables with the same size and count |
+| `GivenRecords` | Those of them that a text element was given |
+| `ObservedRecords` | Those of them that the draw queue took; `unknown` when no request matched a table |
+| `UnknownRequests` | Requests of a table that was not recognised; `PTBR_REQUEST_UNKNOWN` tells its size, records, the code that asked, frames and scene |
+
+`PTBR_PRESENTED` counts the different texts that were drawn, by what they are. `OriginalLanguage` is its short answer:
+
+| Value | Meaning |
+| --- | --- |
+| `seen` | A text in the game's own language was drawn where Portuguese was to be; each has a `PTBR_TEXT_OBSERVED` line |
+| `possible` | A text of no table was drawn and reads like the game's own language |
+| `none-identified` | None is known, but some drawn texts are in no table (`PTBR_TEXT_UNKNOWN`) or could not be noted |
+| `none-seen` | Every text that was drawn is known, and none is such a text |
+| `not-observed` | Nothing drawn was noticed, so nothing can be said |
+
+| Class | Meaning |
+| --- | --- |
+| `PT_BR_TRANSLATED`, `PT_BR_EMPTY` | As they say |
+| `PT_BR_DYNAMIC` | Put together from known texts and values |
+| `PT_BR_PROPER_NAME`, `PT_BR_SYMBOL`, `PT_BR_TECHNICAL`, `PT_BR_INTENTIONAL_ORIGINAL` | Stays on purpose, by the decision in `KEPT.json`; never guessed from the text |
+| `PT_BR_UNKNOWN` | In no table |
+| `PT_BR_UNTRANSLATED` | Problem: has no translation |
+| `PT_BR_REFUSED` | Problem: its translation did not pass the checks of this version |
+| `PT_BR_FALLBACK` | Problem: the whole table stayed the game's |
+| `PT_BR_OTHER_VERSION` | Problem: nobody linked this version's text to an English one |
+| `PT_BR_RENDERED_ORIGINAL` | Problem: the original of a text that has a translation |
+| `PT_BR_PARTIAL` | Problem: part Portuguese, part original |
+| `PT_BR_FOREIGN_SCRIPT` | Problem: in no table, with Japanese or Chinese letters |
+
+A line has the id, table, index, batch, reason, version, hash, how often it was given and drawn, the first and last frame
+and the last script read before each, never the text. `telemetry` adds the category and the character from the records.
+`RequestedUntranslated` and `Problems` add up the problems; `RequestedKept` adds up what stays on purpose.
+
+`stage` is the furthest step a text reached: `asked`, `given`, `transparent`, `dropped` (the game left it out of its draw
+queue, as in a frame it skips), `drawn` (the queue took it) or `presented` (and a frame was presented after that).
 
 `PTBR_CORPUS` has `texts_sha256` and `pictures_sha256`, the translation the program was built with. `telemetry` compares them
 with the repository's, so a log of an older build is recognised, and the package scripts refuse a program built with
@@ -234,10 +271,15 @@ Portuguese, the original art that the Spanish version keeps as well, without wor
 that must not happen: a Portuguese picture in another language, one redrawn without need, or the original in place of a
 Portuguese one.
 
-A text given to a screen element was not necessarily seen: the element may be hidden. `PTBR_TEXT_CLIPPED` is an estimate
-too, from the widest line and the most lines the game itself has in that table and language. The Chinese and Japanese texts
-are shorter, so a translation in their place is told there although it has no more lines than the English table; `quality`
-compares with the official western languages.
+The queue and the next frame are the last steps the port knows: a text may still be outside of the screen, cut by its edge
+or behind something, so `OutsideOfThePicture` and `ProvenCuts` are `not-measured`. Words inside pictures and videos are not
+observed.
+
+`PTBR_TEXT_OVERFLOW` compares the widest line with the official western texts of the same place (`text_widths.inc`, made by
+`fits --write`), and is an estimate: the game wraps a long text and cuts none. A thought cloud is the exception: its 465 is
+where every version starts to shrink the text. `PTBR_TEXT_CLIPPED` is one
+too, from the most lines the game itself has in that table; in Japanese and Chinese, whose texts are shorter, the lines of
+the official western texts count besides. A table that only one version has is measured as the one its English texts are from.
 
 ## Tests
 
@@ -247,6 +289,10 @@ compares with the official western languages.
 .\tools\test.ps1 -Group PtBrRun087Fixes           # what failed in run_087 and what its fixes touch
 .\tools\test.ps1 -Group PtBrRun088Fixes           # the seven executions of run_088 that failed, affected scenarios only
 .\tools\test.ps1 -Group PtBrRun091Fixes           # the four programs of run_091 that failed, affected scenarios only, on both platforms
+.\tools\test.ps1 -Group PtBrRuntimeObservation    # which texts reach the screen, in which language, and what shares that code
+.\tools\test.ps1 -Group PtBrRun093Fixes           # the six programs of run_093 that failed, affected scenarios only, and the official languages
+.\tools\test.ps1 -Group PtBrRun094Fixes           # the two programs of run_094 that failed, with all nine builds
+.\tools\test.ps1 -Group PtBrTitleAlignment        # the three rows of the title menu, with pictures in build\ptbr-title-alignment
 .\tools\test.ps1 -Group PtBrT01,PtBrT05           # some batches, from PtBrT01 to PtBrT05; each group also works alone
 .\tools\test.ps1 -Group PtBrInfrastructure        # everything
 .\tools\test.ps1 -Group PtBrInfrastructureFixes   # without the Russian translation, the mods, the text watch and the parity suite
@@ -256,7 +302,7 @@ compares with the official western languages.
 | --- | --- |
 | `tsr-ptbr-runtime-tests` | From the settings file to the bytes the game reads, on made-up games |
 | `tsr-descriptor-reads-tests` | One descriptor read by several threads |
-| `tsr-text-watch-tests` | The places where the game takes a text, in the nine builds' code, and their hooks |
+| `tsr-text-watch-tests` | The places where the game takes, gives and draws a text, in the nine builds' code, and the game's own routines run with the hooks |
 | `tsr-ptbr-counterproofs` | The same rules with a defect in a copy of the port's sources (`tests/ptbr_defects`) |
 | `tsr-ptbr-tools-tests` | `tests/ptbr_tests.py`, defects in the tools, and the same letters, ids and verdicts in the port |
 | `tsr-ptbr-real-tests` | Your own files, only read. A version that is not here is SKIPPED |

@@ -554,7 +554,7 @@
   "scripttext-6a3b2ab771-0": [{"text":"Sou a Takamiya.\nDa SIU. Imagino que já\nouviu falar de mim.","state":"reviewed","why_changed":"Quebras refeitas em duas linhas, na largura que um texto oficial do mesmo registro ja usa"}],
   "scripttext-5776b40deb-0": [{"text":"Hum, umas plaquinhas\ncom nome...","state":"reviewed"}],
   "scripttext-b0eef2eca0-0": [{"text":"O vestiário do prédio\nde atletismo.","state":"reviewed","why_changed":"部室棟 é o prédio de esportes nos quatro lotes; 森村博士 é doutora Morimura, e a professora Morimura é a do colégio (先生)"}],
-  "scripttext-b352dd87f0-0": [{"text":"Pensar no...\n＞Que aconteceu no prédio antigo\n＞Agora não","state":"translated"}],
+  "scripttext-b352dd87f0-0": [{"text":"Pensar no...\n＞Que aconteceu no prédio antigo\n＞Agora não","state":"translated"},{"text":"Pensar...\n＞No que aconteceu no prédio antigo\n＞Agora não","state":"reviewed","why_changed":"B7E4C9: passava da coluna que o jogo reserva (610 na tela de registros, 500 na nuvem) ou do maior texto oficial com as fontes do Japão e da Ásia."}],
   "scripttext-fced3fb4cf-0": [{"text":"Aquele projetor que\neu escondi também\nparece uma caixa.","state":"reviewed","why_changed":"Quebras refeitas em duas linhas, na largura que um texto oficial do mesmo registro ja usa"}],
   "scripttext-430c4bd4f3-0": [{"text":"'Tá fugindo daqueles\nhomens de preto.\nO nome é Sekigahara.","state":"reviewed","why_changed":"Quebras refeitas em duas linhas, na largura que um texto oficial do mesmo registro ja usa"}],
   "scripttext-b4eff799a0-29": [{"text":"Hum?","state":"reviewed"}],
@@ -1090,6 +1090,8 @@
   "scripttext-be0c7c0409-0": [{"text":"Eu já sabia que você não\ntinha jeito para encontros,\nmas isto é triste.","state":"reviewed","why_changed":"Quebras refeitas em duas linhas, na largura que um texto oficial do mesmo registro ja usa"}],
   "scripttext-d9f80ed0bc-0": [{"text":"Desta você não deve\nse lembrar, então\nvou dizer de novo.","state":"reviewed","why_changed":"Quebras refeitas em duas linhas, na largura que um texto oficial do mesmo registro ja usa"}],
   "scripttext-5bb22efab2-0": [{"text":"Ele vai lhes\ndar os conhecimentos\nvitais para o dia a dia e o\ndesenvolvimento futuro.","state":"reviewed","why_changed":"Quatro linhas passam a tres, a maior altura comum dos textos oficiais"}],
-  "scripttext-96083cec41-0": [{"text":"Afinal, o que nos torna\nhumanos é a transmissão\ne a evolução da nossa cultura\ne do nosso conhecimento.","state":"reviewed","why_changed":"Quatro linhas passam a tres, a maior altura comum dos textos oficiais"}]
+  "scripttext-96083cec41-0": [{"text":"Afinal, o que nos torna\nhumanos é a transmissão\ne a evolução da nossa cultura\ne do nosso conhecimento.","state":"reviewed","why_changed":"Quatro linhas passam a tres, a maior altura comum dos textos oficiais"}],
+  "scripttext-d353737752-0": [{"text":"Tenho tudo de que preciso. Que mandem seus enxames de máquinas\ne suas bestas de quatro patas. Derrubo todos sozinho.","state":"reviewed","why_changed":"B7E4C9: passava da coluna que o jogo reserva (610 na tela de registros, 500 na nuvem) ou do maior texto oficial com as fontes do Japão e da Ásia."}],
+  "scripttext-f76cbf7178-0": [{"text":"<<Ontem à noite, a empolgação e a ansiedade não me deixaram dormir.>>","state":"reviewed","why_changed":"B7E4C9: passava da coluna que o jogo reserva (610 na tela de registros, 500 na nuvem) ou do maior texto oficial com as fontes do Japão e da Ásia."}]
  }
 }

@@ -1,7 +1,9 @@
 #include "localization/game_translation.h"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <optional>
 #include <set>
@@ -80,13 +82,36 @@ std::vector<uint8_t> PictureFor(const mods::LanguageArchive& archive, const CpkE
     return installed ? archive.installed.Read(*installed) : own;
 }
 
+struct TableWidth {
+    std::string_view table;
+    int width, lines;
+};
+struct PlaceWidth {
+    uint64_t id; // PlaceKey
+    int width;
+};
+#include "localization/text_widths.inc"
+
+// The 40 bits of an id's hash, then which of the equal texts it is; 0 for no id. As key() of tools/localization/text_widths.py.
+uint64_t PlaceKey(std::string_view id) {
+    const size_t which = id.rfind('-');
+    if (which == std::string_view::npos || which < 11) return 0;
+    uint64_t digest = 0, number = 0;
+    const std::string_view hash = id.substr(which - 10, 10), count = id.substr(which + 1);
+    if (std::from_chars(hash.data(), hash.data() + hash.size(), digest, 16).ptr != hash.data() + hash.size()) return 0;
+    if (std::from_chars(count.data(), count.data() + count.size(), number).ptr != count.data() + count.size()) return 0;
+    return digest << 16 | number;
+}
+
 struct OpenTable {
     const CorpusTable* texts = nullptr;
     std::string path;
     std::vector<std::string> records, ids; // ids are the corpus's, empty for a record it cannot name
+    std::vector<std::string> named;        // the ids of the texts themselves
     bool shares_texts = false;             // another table's texts, whose unused ones are counted there
     std::unordered_map<size_t, const CorpusText*> own; // the records English does not have
     std::set<size_t> unlinked;                         // the records whose English text nobody knows
+    int widest = 0;                                    // of its lines, once it was needed
 };
 
 std::string StampOf(std::string_view stamp) { return std::string(stamp.substr(stamp.rfind(' ') + 1)); }
@@ -177,13 +202,24 @@ private:
         for (const auto& [path, texts] : source_.corpus.texts) {
             if (OpenOne(path, texts, false)) continue;
             log_.Add(PtbrEvent::kSource, path, {{"path", path}, {"found", "no"}, {"build", key_}});
-            counts_.unknown_records += texts.size();
+            counts_.other_version_records += texts.size();
         }
         const auto links = source_.corpus.sources.find(std::string(source_.language.key));
         if (source_.language.key == kSourceLanguage || links == source_.corpus.sources.end()) return;
         for (const auto& [path, records] : links->second) {
             if (source_.corpus.texts.contains(path)) continue;
             if (const CorpusTable* home = HomeOf(records)) OpenOne(path, *home, true);
+        }
+        OpenTablesOfTheirOwn(links->second);
+    }
+
+    // Of a version whose texts English has nowhere.
+    void OpenTablesOfTheirOwn(const std::map<std::string, std::unordered_map<std::string, std::string>>& linked) {
+        static const CorpusTable none;
+        const auto own = source_.corpus.own.find(std::string(source_.language.key));
+        if (own == source_.corpus.own.end()) return;
+        for (const auto& [path, texts] : own->second) {
+            if (!source_.corpus.texts.contains(path) && !linked.contains(path)) OpenOne(path, none, true);
         }
     }
 
@@ -212,8 +248,8 @@ private:
             const std::optional<std::vector<uint32_t>> codes = CodePoints(VisibleText(record));
             if (codes) shown_.insert(codes->begin(), codes->end());
         }
-        OpenTable table{&texts, path, std::move(*records), {}, shares_texts, {}, {}};
-        table.ids = RecordIds(path, table.records);
+        OpenTable table{&texts, path, std::move(*records), {}, {}, shares_texts, {}, {}};
+        table.named = table.ids = RecordIds(path, table.records);
         if (source_.language.key != kSourceLanguage) MapIds(table);
         tables_.push_back(std::move(table));
         return true;
@@ -267,13 +303,16 @@ private:
         return drawn.page.empty() ? kFullWidth : LetterWidth(drawn.page, drawn.code);
     }
 
+    // As width() of tools/localization/markup.py.
     int WidestLine(std::string_view text) const {
-        int widest = 0, line = 0;
-        for (const uint32_t code : CodePoints(VisibleText(text)).value_or(std::vector<uint32_t>())) {
-            line = code == '\n' ? 0 : line + Advance(code);
-            widest = std::max(widest, line);
+        double widest = 0, line = 0;
+        for (const SizedText& part : SizedTexts(text)) {
+            for (const uint32_t code : CodePoints(part.visible).value_or(std::vector<uint32_t>())) {
+                line = code == '\n' ? 0 : line + Advance(code) * part.size;
+                widest = std::max(widest, line);
+            }
         }
-        return widest;
+        return int(std::ceil(widest - 1e-6));
     }
 
     void Reject(const std::string& table, const std::string& id, size_t index, const TextProblem& problem) {
@@ -292,6 +331,43 @@ private:
         return IsKeptState(entry->state) ? kKept : kHeld;
     }
 
+    // What a text that has no translation in use is. `linked`: the decision was made for the English text it stands for, so it
+    // is none for Japanese or Chinese letters.
+    static TextClass ClassWithout(std::string_view why, const CorpusText* entry, const std::string& text, bool linked) {
+        const bool other_script = ScriptOf(text) != nullptr;
+        if (!other_script && !HasLatinLetters(text)) return TextClass::kSymbol;
+        if (why == kUnlinked) return TextClass::kOtherVersion;
+        if (why != kKept || (linked && other_script)) return TextClass::kUntranslated;
+        if (entry->kept == "name" || entry->kept == "credit") return TextClass::kProperName;
+        if (entry->kept == "unused" || other_script) return TextClass::kTechnical;
+        return entry->kept == "symbol" ? TextClass::kSymbol : TextClass::kIntentionalOriginal;
+    }
+
+    static bool HasLatinLetters(const std::string& text) {
+        const std::vector<uint32_t> codes = CodePoints(VisibleText(text)).value_or(std::vector<uint32_t>());
+        return std::any_of(codes.begin(), codes.end(), [](uint32_t code) { return (code >= 'A' && code <= 'Z') || (code >= 'a' && code <= 'z') || (code >= 0xC0 && code < 0x250); });
+    }
+
+    // The official sizes of the table whose English texts these are: a version may keep them in another table.
+    const TableWidth* SizesOf(const OpenTable& table) const {
+        const auto home = std::find_if(source_.corpus.texts.begin(), source_.corpus.texts.end(), [&](const auto& held) { return &held.second == table.texts; });
+        const std::string_view path = home == source_.corpus.texts.end() ? std::string_view(table.path) : std::string_view(home->first);
+        const auto sizes = std::find_if(std::begin(kTableWidths), std::end(kTableWidths), [&](const TableWidth& held) { return held.table == path; });
+        return sizes == std::end(kTableWidths) ? nullptr : sizes;
+    }
+
+    // The widest line the game's official texts have in the record's place, or in its own table when the place is not known.
+    int WidestKnown(OpenTable& table, size_t record, const TableWidth* common) const {
+        const uint64_t key = PlaceKey(table.ids[record]);
+        const auto place = std::lower_bound(std::begin(kPlaceWidths), std::end(kPlaceWidths), key, [](const PlaceWidth& held, uint64_t wanted) { return held.id < wanted; });
+        if (key && place != std::end(kPlaceWidths) && place->id == key) return place->width;
+        if (common) return common->width;
+        if (!table.widest) {
+            for (const std::string& text : table.records) table.widest = std::max(table.widest, WidestLine(text));
+        }
+        return table.widest;
+    }
+
     void TranslateTables() {
         TextRules rules;
         rules.drawable = [this](uint32_t code) { return Drawable(code); };
@@ -300,17 +376,22 @@ private:
             const bool taken = TakenByMod(table.path);
             std::unordered_set<std::string_view> met;
             std::vector<std::string> records = table.records;
-            std::vector<bool> changed(records.size());
+            std::vector<TextClass> classes(records.size(), TextClass::kUntranslated);
+            std::vector<uint8_t> batches(records.size());
             uint64_t translated = 0, missing = 0;
             std::map<std::string_view, uint64_t> without;
-            int widest = 0;
             std::ptrdiff_t most_lines = 0;
             for (const std::string& record : table.records) {
-                widest = std::max(widest, WidestLine(record));
                 most_lines = std::max(most_lines, std::count(record.begin(), record.end(), '\n'));
             }
+            const TableWidth* const sizes = SizesOf(table);
+            // Japanese and Chinese say in one line what the official western texts have more lines for in the same place.
+            if (sizes && source_.language.key != kSourceLanguage) most_lines = std::max<std::ptrdiff_t>(most_lines, sizes->lines - 1);
             for (size_t i = 0; i < records.size(); ++i) {
-                if (table.records[i].empty()) continue;
+                if (table.records[i].empty()) {
+                    classes[i] = TextClass::kEmpty;
+                    continue;
+                }
                 ++counts_.source_records;
                 const CorpusText* entry = nullptr;
                 if (const auto own = table.own.find(i); own != table.own.end()) {
@@ -319,49 +400,60 @@ private:
                     met.insert(held->first);
                     entry = &held->second;
                 }
+                if (entry) batches[i] = entry->batch;
                 if (!entry || !IsShownState(entry->state)) {
                     ++missing;
                     const std::string_view why = WhyMissing(entry, table.unlinked.contains(i));
                     ++without[why];
+                    classes[i] = ClassWithout(why, entry, table.records[i], source_.language.key != kSourceLanguage && !table.own.contains(i));
                     if (log_.detail()) log_.Add(PtbrEvent::kTextMissing, table.path, {{"table", table.path}, {"id", table.ids[i]}, {"index", std::to_string(i)}, {"reason", std::string(why)}});
                     continue;
                 }
                 ++counts_.translated_records;
-                counts_.validated_records += entry->state == "validated" || entry->state == "approved";
+                classes[i] = TextClass::kFallback;
+                counts_.reviewed_records += IsReviewedState(entry->state);
                 const std::string text = Composed(entry->For(key_));
                 if (const std::optional<TextProblem> problem = CheckText(table.records[i], text, rules)) {
+                    classes[i] = TextClass::kRefused;
                     Reject(table.path, table.ids[i], i, *problem);
                     continue;
                 }
                 if (taken) continue;
                 records[i] = text;
-                changed[i] = true;
+                classes[i] = TextClass::kTranslated;
                 ++translated;
                 Need(text);
-                if (WidestLine(text) > widest) {
-                    log_.Add(PtbrEvent::kTextOverflow, table.path, {{"table", table.path}, {"id", table.ids[i]}, {"reason", "wider than every line of the game's table, an estimate"}});
+                const int width = WidestLine(text), known = std::max(WidestKnown(table, i, sizes), WidestLine(table.records[i]));
+                if (width > known) {
+                    log_.Add(PtbrEvent::kTextOverflow, table.path + " " + table.ids[i], {{"table", table.path}, {"id", table.ids[i]}, {"index", std::to_string(i)}, {"width", std::to_string(width)}, {"known", std::to_string(known)},
+                                                                                          {"reason", "wider than every official text known in its place, an estimate"}});
                 }
                 if (std::count(text.begin(), text.end(), '\n') > most_lines) {
-                    log_.Add(PtbrEvent::kTextClipped, table.path, {{"table", table.path}, {"id", table.ids[i]}, {"reason", "more lines than every text of the game's table, an estimate"}});
+                    log_.Add(PtbrEvent::kTextClipped, table.path, {{"table", table.path}, {"id", table.ids[i]}, {"reason", "more lines than every official text known in its table, an estimate"}});
                 }
             }
             counts_.missing_records += missing;
-            if (!table.shares_texts) counts_.unknown_records += table.texts->size() - met.size();
+            if (!table.shares_texts) counts_.other_version_records += table.texts->size() - met.size();
             for (const auto& [why, count] : without) {
                 (why == kKept ? counts_.kept_records : why == kPending ? counts_.pending_records : why == kUnlinked ? counts_.unlinked_records : counts_.held_records) += count;
                 if (!log_.detail()) log_.Add(PtbrEvent::kTextMissing, table.path + " " + std::string(why), {{"table", table.path}, {"reason", std::string(why)}, {"action", "the game's text is used"}}, count);
+            }
+            TableRecords& told = out_.tables[table.path] = {std::move(classes), std::move(table.named), std::move(batches)};
+            for (size_t i = 0; i < told.ids.size(); ++i) {
+                if (!table.ids[i].empty()) told.ids[i] = table.ids[i];
             }
             if (!translated) continue;
             std::vector<uint8_t> bytes = mods::BuildTextTable(records);
             const std::optional<std::vector<std::string>> read_back = mods::ParseTextTable(bytes);
             if (!read_back || *read_back != records) {
                 ++counts_.fallbacks;
+                std::replace(told.classes.begin(), told.classes.end(), TextClass::kTranslated, TextClass::kFallback);
                 log_.Add(PtbrEvent::kFallback, table.path, {{"path", table.path}, {"reason", "the new table does not read back"}});
                 continue;
             }
             counts_.prepared_records += translated;
             log_.Add(PtbrEvent::kTextHit, table.path, {{"table", table.path}, {"prepared", std::to_string(translated)}, {"bytes", std::to_string(bytes.size())}});
-            out_.files.push_back({table.path, std::move(bytes), nullptr, translated, std::move(changed)});
+            out_.files.push_back({table.path, std::move(bytes), nullptr, translated});
         }
     }
 
@@ -387,7 +479,7 @@ private:
             }
             if (!choice.added) continue;
             for (const auto& [code, record] : choice.added->records) out_.letters.push_back({font.place.address + size_t(code) * mods::kGlyphRecordSize, record});
-            out_.files.push_back({texture, std::move(choice.added->texture), nullptr, 0, {}});
+            out_.files.push_back({texture, std::move(choice.added->texture), nullptr, 0});
         }
         return true;
     }
@@ -433,7 +525,7 @@ private:
                 return PictureFor(*archive, entry, file, icons, log);
             });
             ++counts_.visual_replacements;
-            out_.files.push_back({pack->path, {}, std::move(generated), 0, {}});
+            out_.files.push_back({pack->path, {}, std::move(generated), 0});
         }
     }
 

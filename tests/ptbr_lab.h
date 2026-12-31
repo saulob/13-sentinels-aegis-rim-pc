@@ -234,7 +234,9 @@ class Corpus {
 public:
     struct Entry {
         std::string text, state = "translated";
-        std::map<std::string, std::string> builds;
+        std::map<std::string, std::string> builds = {};
+        std::string kept = {}; // why it stays, in owners.json
+        int batch = 0;
     };
     std::map<std::string, std::map<std::string, Entry>> texts;
     std::map<std::string, std::map<std::string, std::map<std::string, std::string>>> sources; // language, table, id, English id
@@ -266,6 +268,7 @@ public:
             }
             files.emplace_back("sources-" + language + ".json", "{\"format\": 1, \"language\": " + Json(language) + ", \"tables\": {" + body + "}" + rest + "}");
         }
+        if (const std::string owners = Owners(); !owners.empty()) files.emplace_back("owners.json", owners);
         files.insert(files.end(), more.begin(), more.end());
         return files;
     }
@@ -277,11 +280,25 @@ public:
     }
 
 private:
+    std::string Owners() const {
+        std::string tables;
+        std::map<std::string, std::string> kept;
+        for (const auto& [table, entries] : texts) {
+            std::string digits;
+            for (const auto& [id, entry] : entries) {
+                digits += char('0' + entry.batch);
+                if (!entry.kept.empty()) kept[id] = entry.kept;
+            }
+            if (digits.find_first_not_of('0') != std::string::npos) tables += (tables.empty() ? "" : ", ") + Json(table) + ": " + Json(digits);
+        }
+        return tables.empty() && kept.empty() ? std::string() : "{\"format\": 1, \"tables\": {" + tables + "}, \"kept\": " + Object(kept) + "}";
+    }
     static std::string Entries(const std::map<std::string, Entry>& entries) {
         std::string body;
         for (const auto& [id, entry] : entries) {
             body += (body.empty() ? "" : ", ") + Json(id) + ": {\"text\": " + Json(entry.text) + ", \"state\": " + Json(entry.state);
             if (!entry.builds.empty()) body += ", \"builds\": " + Object(entry.builds);
+            if (entry.batch) body += ", \"batch\": " + std::to_string(entry.batch);
             body += "}";
         }
         return "{" + body + "}";

@@ -1,6 +1,7 @@
 // Each rule of the Portuguese (Brazil) translation holds, fails with the defect it is there for and holds again without it.
 // The defects are in ptbr_defects/. They run in a process of their own, where a crash is a failure and proves nothing.
 #include "ptbr_font_rules.h"
+#include "ptbr_observation_rules.h"
 #include "ptbr_rules.h"
 
 #include "ptbr_defects/defects.h"
@@ -139,7 +140,7 @@ constexpr Scenario kScenarios[] = {
     {144, "too many lines not told", Detects<PTBR_LINES_NOT_COUNTED, LargeTextsAreTold>},
     {145, "texts claimed as observed without the hooks", Detects<PTBR_OBSERVED_CLAIMED, RequestsAreTold>},
     {146, "untranslated requests hidden", Detects<PTBR_UNTRANSLATED_HIDDEN, RequestsAreTold>},
-    {147, "requests given to one of two alike tables", Detects<PTBR_TWINS_KEPT, RequestsOfTwinsAreUnknown>},
+    {147, "requests given to one of two alike tables", Detects<PTBR_TWINS_KEPT, AlikeTablesAreOne>},
     {148, "the title's layout taken from the port", Detects<PTBR_LAYOUT_REPLACED, TitleStaysThePorts>},
     {149, "the other Chinese taken for the chosen one", Detects<PTBR_OTHER_CHINESE, BothChineseKeepTheirPlace>},
     {150, "the language offered to developers alone", Detects<PTBR_ONLY_IN_DEVELOPMENT, OfferedAsDistributed>},
@@ -177,6 +178,38 @@ constexpr Scenario kScenarios[] = {
     {182, "an exception is no detection", ExceptionsProveNothing},
     {184, "files that could not be laid over the game's kept and watched", Detects<PTBR_FAILED_OVERLAY_KEPT, NoRoomForOverlays>},
     {185, "a start that ends because its log cannot read a file", DetectsBecause<PTBR_WATCH_STOPS_THE_START, LogFailuresChangeNothing, kSlot>},
+    {186, "requests counted as observed", Detects<PTBR_REQUESTED_AS_OBSERVED, RequestsAreNotDrawn>},
+    {187, "empty texts counted as untranslated", Detects<PTBR_EMPTY_AS_UNTRANSLATED, StartedGamesAreObserved>},
+    {188, "a name that stays told as untranslated", Detects<PTBR_KEPT_AS_UNTRANSLATED, StartedGamesAreObserved>},
+    {189, "a refused text told as translated", Detects<PTBR_REFUSED_AS_TRANSLATED, FallbacksAreTold>},
+    {190, "English on the screen told as translated", Detects<PTBR_ENGLISH_AS_TRANSLATED, EnglishOnTheScreenIsTold>},
+    {191, "Portuguese taken for the English of another record", Detects<PTBR_ENGLISH_BEFORE_PORTUGUESE, EqualTextsAreNoFalseAlarm>},
+    {192, "filled-in texts not explained", Detects<PTBR_FILLED_IN_UNKNOWN, FilledInTextsAreKnown>},
+    {193, "English in a filled-in value missed", Detects<PTBR_VALUES_NOT_READ, FilledInTextsAreKnown>},
+    {194, "texts of no table hidden", Detects<PTBR_STRANGE_TEXTS_HIDDEN, StrangeTextsAreUnknown>},
+    {195, "the scene of a text not noted", Detects<PTBR_SCENE_NOT_NOTED, UnknownRequestsAreIdentified>},
+    {196, "unknown requests only counted", Detects<PTBR_REQUESTS_NOT_IDENTIFIED, UnknownRequestsAreIdentified>},
+    {197, "problems lost in a crash", Detects<PTBR_PROBLEMS_ONLY_AT_THE_END, ProblemsAreToldBeforeTheEnd>},
+    {198, "a report without an end", Detects<PTBR_REPORT_WITHOUT_END, TheReportHasAnEnd>},
+    {199, "another language told as untranslated", Detects<PTBR_OTHER_LANGUAGES_TOLD, OtherLanguagesHaveNoProblems>},
+    {200, "the battles' tables not watched", Detects<PTBR_ONE_FOLDER_WATCHED, StartedGamesAreObserved>},
+    {201, "the false width alerts of session 094", Detects<PTBR_WIDTH_OF_ONE_TABLE, WidthsAreMeasuredInTheirPlace>},
+    {202, "letters of another size measured as whole ones", Detects<PTBR_SIZES_NOT_MEASURED, WidthsAreMeasuredInTheirPlace>},
+    {203, "a part in the original missed", Detects<PTBR_PARTS_NOT_READ, PartsOfTextsAreKnown>},
+    {204, "Japanese letters taken for any text", Detects<PTBR_SCRIPTS_NOT_READ, OtherScriptsAreTold>},
+    {205, "texts the queue left out told as drawn", Detects<PTBR_DROPPED_AS_DRAWN, StagesAreTold>},
+    {206, "lost texts taken for success", Detects<PTBR_LOST_IS_SUCCESS, LostTextsAreNoSuccess>},
+    {207, "names, signs and technical texts in one class", Detects<PTBR_DECISIONS_IN_ONE, DecisionsAreToldApart>},
+    {208, "a name in Japanese letters taken for one that stays", Detects<PTBR_ENGLISH_DECISION_FOR_JAPANESE, DecisionsAreToldApart>},
+    {209, "the batch of a text not told", Detects<PTBR_BATCH_NOT_TOLD, DecisionsAreToldApart>},
+    {210, "the texts of one version left out", Detects<PTBR_ONLY_LINKED_TABLES, TablesOfOneVersionAreTranslated>},
+    {211, "the translation refused for an old list of batches", Detects<PTBR_OLD_OWNERS_STOP, OwnersOfTextsAreRead>},
+    {212, "every drawn text told as presented", Detects<PTBR_PRESENTED_BY_DEFAULT, StagesAreTold>},
+    {213, "nothing drawn told as no original seen", Detects<PTBR_NOTHING_DRAWN_AS_CLEAN, LostTextsAreNoSuccess>},
+    {214, "drawn records not counted, as in session 094", Detects<PTBR_DRAWS_NOT_COUNTED, Session094IsExplained>},
+    {215, "an official language watched for its log", Detects<PTBR_LOG_IN_ANY_LANGUAGE, OtherLanguagesHaveNoProblems>},
+    {216, "a table of Japan alone measured by its own texts", Detects<PTBR_WIDTH_OF_THE_REGION, RegionsAreMeasuredByTheirPlace>},
+    {217, "the lines of a place counted in Japanese", Detects<PTBR_LINES_OF_THE_REGION, RegionsAreMeasuredByTheirPlace>},
     {139, "sound again after them", SoundAgain},
 };
 

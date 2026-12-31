@@ -1,0 +1,7 @@
+{
+ "format": 1,
+ "table": "fms/transcloud.fms",
+ "entries": {
+  "transcloud-9d2025cf7c-0": [{"text":"Desbloqueou todos os armamentos e funções do terminal e aprimorou as funções.","state":"reviewed","why_changed":"B7E4C9: passava da coluna que o jogo reserva (610 na tela de registros, 500 na nuvem) ou do maior texto oficial com as fontes do Japão e da Ásia."}]
+ }
+}

@@ -19,9 +19,12 @@ struct CorpusText {
     std::string text;
     std::string state;                                        // translated, reviewed, validated...
     std::vector<std::pair<std::string, std::string>> builds;  // another text for a build, by BuildKey
+    std::string kept = {};                                    // why it stays as the game has it: name, symbol...
+    uint8_t batch = 0;                                        // that owns it, 1 to 5
     const std::string& For(std::string_view build) const;
 };
 bool IsShownState(std::string_view state);
+bool IsReviewedState(std::string_view state); // read again by someone after it was translated
 bool IsKeptState(std::string_view state); // decided to stay as the game has it
 
 using CorpusTable = std::unordered_map<std::string, CorpusText>; // by record id

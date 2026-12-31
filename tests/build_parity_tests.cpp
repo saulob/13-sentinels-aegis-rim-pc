@@ -355,10 +355,10 @@ void TestRealImages() {
                 ranges.push_back({"True Ultrawide", {site.offset, site.offset + site.length}});
             }
         }
-        uint32_t texts[TEXT_WATCH_SITES];
+        TextWatchSite texts[TEXT_WATCH_SITES];
         const bool watched = text_watch_locate(image.bytes.data(), image.size, code.c_str(), texts);
         CHECK(watched);
-        for (int i = 0; watched && i < TEXT_WATCH_SITES; ++i) ranges.push_back({"Text requests", {texts[i], texts[i] + TEXT_WATCH_LENGTH}});
+        for (int i = 0; watched && i < TEXT_WATCH_SITES; ++i) ranges.push_back({"Text watch", {texts[i].offset, texts[i].offset + texts[i].length}});
         for (const TsrResolutionSite& site : build.resolution_sites) {
             ranges.push_back({"Render resolution", {site.offset, site.offset + site.opcode_length + 4}});
         }

@@ -79,6 +79,7 @@ struct Register {
     const char* name;
     uint64_t value;
 };
+inline void (*tell_more)(uintptr_t at, uintptr_t stack) = nullptr; // of the program itself
 inline void Tell(unsigned long code, const char* access, uintptr_t address, uintptr_t at, uintptr_t stack, std::span<const Register> registers) {
     std::printf("\nCRASH code 0x%08lX, %s 0x%" PRIxPTR "\n  in ", code, access, address);
     for (const Surrounding& outer : surroundings) std::printf("%s > ", outer.what.c_str());
@@ -95,6 +96,7 @@ inline void Tell(unsigned long code, const char* access, uintptr_t address, uint
         if (*from.name) std::printf("%s %s+0x%" PRIx64, told++ % 4 ? "," : "\n   ", from.name, word - from.start);
     }
     std::printf("\n");
+    if (tell_more) tell_more(at, stack);
     std::fflush(stdout);
 }
 
@@ -111,6 +113,15 @@ inline LONG WINAPI Seen(EXCEPTION_POINTERS* pointers) {
     return EXCEPTION_CONTINUE_SEARCH;
 }
 inline void Watch() { SetUnhandledExceptionFilter(Seen); }
+// Before any frame is looked for: guest code has no unwind data, and a crash in it may never reach the filter above.
+inline LONG WINAPI SeenFirst(EXCEPTION_POINTERS* pointers) {
+    const DWORD code = pointers->ExceptionRecord->ExceptionCode;
+    if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_PRIV_INSTRUCTION) return EXCEPTION_CONTINUE_SEARCH;
+    Seen(pointers);
+    TerminateProcess(GetCurrentProcess(), code);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+inline void WatchFirst() { AddVectoredExceptionHandler(1, SeenFirst); }
 #else
 inline void Seen(int number, siginfo_t* info, void* context) {
     const greg_t* const r = static_cast<const ucontext_t*>(context)->uc_mcontext.gregs;
@@ -138,6 +149,7 @@ inline void Watch() {
     action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
     for (const int number : {SIGSEGV, SIGBUS, SIGILL, SIGFPE}) sigaction(number, &action, nullptr);
 }
+inline void WatchFirst() { Watch(); }
 #endif
 
 } // namespace fixture::crash

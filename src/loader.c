@@ -1009,6 +1009,7 @@ int main(int argc, char **argv) {
         hook_stubs+skip_intro_stub_bytes()+exit_game_stub_bytes()+lzcnt_stub_bytes+capture_readback_stub_bytes(),
         cheat_sites_stub_bytes());
     const TextWatchList *watched_texts=tsr_ptbr_texts();
+    if (watched_texts && gpu_enabled) text_watch_count_frames(tsrgpu_presented_frames());
     if (watched_texts)
         tsr_ptbr_texts_watched(text_watch_install(image,size,entry,verified_build,
             hook_stubs+hook_bytes-text_watch_stub_bytes(),text_watch_stub_bytes(),watched_texts));

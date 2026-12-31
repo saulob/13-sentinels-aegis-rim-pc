@@ -16,6 +16,10 @@ PROBLEMS = ('PTBR_CORPUS_INVALID', 'PTBR_OVERLAY_FAILED', 'PTBR_TEXT_REJECTED', 
             'PTBR_INVALID_TOKEN', 'PTBR_INVALID_ARGUMENT', 'PTBR_UNKNOWN_FORMAT', 'PTBR_MISSING_GLYPH', 'PTBR_FONT_FAILED', 'PTBR_FONT_LEFT_OUT', 'PTBR_ATLAS_FULL',
             'PTBR_TEXT_OVERFLOW', 'PTBR_TEXT_CLIPPED', 'PTBR_VISUAL_MISSING', 'PTBR_VISUAL_REJECTED', 'PTBR_MOD_CONFLICT', 'PTBR_REGION_MISMATCH', 'PTBR_FALLBACK')
 MOST_RECORDS = 65536
+READ_IN_ENGLISH = ('PT_BR_UNTRANSLATED', 'PT_BR_REFUSED', 'PT_BR_OTHER_VERSION', 'PT_BR_PARTIAL', 'PT_BR_FOREIGN_SCRIPT', 'PT_BR_FALLBACK', 'PT_BR_RENDERED_ORIGINAL')
+KEPT_COUNTS = ('IntentionalOriginal', 'ProperName', 'Symbol', 'Technical')
+ENGLISH_COUNTS = ('Untranslated', 'Fallback', 'RenderedOriginal', 'Refused', 'OtherVersion', 'Partial', 'ForeignScript')
+TELLS_TEXTS = {'PTBR_TEXT_OBSERVED': 'texts', 'PTBR_TEXT_UNKNOWN': 'unknown_texts', 'PTBR_REQUEST_UNKNOWN': 'unknown_requests'}
 ORIGINAL = 'original art kept'
 SUBJECT = ('id', 'path', 'table', 'font', 'mod', 'reason')
 
@@ -139,8 +143,29 @@ def requested(session):
     out = {}
     for event, held in session['lines']:
         if event == 'PTBR_TEXT_REQUESTED' and held.get('table'):
-            out.setdefault(held['table'], set()).update(_numbers(held.get('asked')) | _numbers(held.get('given')))
+            out.setdefault(held['table'], set()).update(_numbers(held.get('asked')) | _numbers(held.get('given')) | _numbers(held.get('drawn')))
     return out
+
+
+def presented(session, records=None):
+    """What the session tells of the texts that were drawn: its last count, and each text and request it names. A text has the
+    category and the character of its record; the lines of an earlier, partial summary are replaced by later ones of the same text."""
+    out = {'counts': {}, 'texts': {}, 'unknown_texts': {}, 'unknown_requests': {}}
+    for event, held in session['lines']:
+        if event == 'PTBR_PRESENTED':
+            out['counts'] = held
+        elif event in TELLS_TEXTS and 'more' not in held:
+            one = dict(held)
+            record = (records or {}).get(held.get('id'))
+            if record:
+                one.update({name: record[name] for name in ('category', 'subcategory', 'character', 'event') if record.get(name)})
+            out[TELLS_TEXTS[event]][tuple(held.get(name) for name in ('id', 'table', 'index', 'hash', 'bytes', 'records', 'caller'))] = one
+    return {'counts': out['counts'], **{name: list(out[name].values()) for name in TELLS_TEXTS.values()}}
+
+
+def original_language(shown):
+    """Whether the player read the game's own language: only a session that watched the drawing can tell."""
+    return shown['counts'].get('OriginalLanguage', 'not-observed')
 
 
 def analyse(found, records=None, own=None, decisions=None):
@@ -156,7 +181,7 @@ def analyse(found, records=None, own=None, decisions=None):
         if earlier:
             now, before = set(problems(last)), set().union(*(problems(session) for session in earlier))
             regressions, fixed = sorted(now - before), sorted(before - now)
-    out = {'format': 1, 'sessions': [{'log': s['log'], 'build': s['build'], 'complete': s['complete'], 'summary': s['summary'], 'files_read': len(files_read(s)), 'requested': sum(map(len, requested(s).values())), 'pictures': pictures(s), 'picture_kinds': kinds_of_pictures(s, decisions or {}), 'fonts': fonts_used(s), 'translation': translation_of(s, own)} for s in found],
+    out = {'format': 1, 'sessions': [{'log': s['log'], 'build': s['build'], 'complete': s['complete'], 'summary': s['summary'], 'files_read': len(files_read(s)), 'requested': sum(map(len, requested(s).values())), 'pictures': pictures(s), 'picture_kinds': kinds_of_pictures(s, decisions or {}), 'fonts': fonts_used(s), 'translation': translation_of(s, own), 'presented': presented(s, records)} for s in found],
            'problems': [{'event': event, 'subject': subject, 'count': count, 'first_log': first[event, subject]} for (event, subject), count in sorted(total.items())],
            'new_in_the_last': [list(p) for p in regressions], 'gone_in_the_last': [list(p) for p in fixed], 'work': []}
     if records is not None:
@@ -194,6 +219,23 @@ def work_list(found, records):
     return work
 
 
+def _texts_as_markdown(sessions):
+    lines = ['', '## Texts that were drawn', '', '| Log | The game\'s own language | Different texts drawn | Translated | Kept on purpose | Filled in | In the game\'s language | Of no table | Unknown requests |', '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |']
+    for one in sessions:
+        shown, number = one['presented'], lambda *names: sum(int(shown['counts'].get(name, '0')) for name in names)
+        if not shown['counts']:
+            lines.append('| %s | not-observed | | | | | | | |' % one['log'])
+            continue
+        lines.append('| %s | %s | %d | %d | %d | %d | %d | %d | %d |' % (one['log'], original_language(shown), number('DrawnTexts'), number('Translated'), number(*KEPT_COUNTS), number('Dynamic'),
+                                                                        number(*ENGLISH_COUNTS), number('Unknown'), sum(int(row.get('requests', '0')) for row in shown['unknown_requests'])))
+    english = [(one['log'], text) for one in sessions for text in one['presented']['texts'] + one['presented']['unknown_texts'] if text.get('class') in READ_IN_ENGLISH]
+    if english:
+        lines += ['', '| Log | Class | Stage | Batch | Text | Record | Category | Character | Times drawn | Frames | Scene |', '| --- | --- | --- | --- | --- | --- | --- | --- | ---: | --- | --- |']
+        lines += ['| %s | %s | %s | %s | %s | %s %s | %s | %s | %s | %s-%s | %s |' % (log, text['class'], text.get('stage', ''), text.get('batch', 'unknown'), text.get('id') or text.get('hash', ''), text.get('table', '').replace('|', '/'), text.get('index', ''), text.get('subcategory', 'unknown'),
+                                                                              text.get('character', 'unknown'), text.get('drawn', '0'), text.get('first_frame', ''), text.get('last_frame', ''), text.get('first_scene', 'none')) for log, text in english]
+    return lines
+
+
 def as_markdown(report):
     lines = ['# Portuguese (Brazil) in the logs', '', '| Log | Version | Ended | Files read | Prepared | Missing | Rejected | Pictures ready, read, applied, refused | Fonts of mods used, left out | Its translation |', '| --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- |']
     for one in report['sessions']:
@@ -204,6 +246,7 @@ def as_markdown(report):
                                                               sum(font['used'] for font in one['fonts']), sum(not font['used'] for font in one['fonts']), one['translation']))
     kinds = sum((Counter(one['picture_kinds']) for one in report['sessions']), Counter())
     lines += ['', '## Pictures the game read', ''] + (['- %s: %d' % kind for kind in sorted(kinds.items())] or ['None told.'])
+    lines += _texts_as_markdown(report['sessions'])
     lines += ['', '## Problems', '', '| Event | Subject | Count | First log |', '| --- | --- | ---: | --- |']
     lines += ['| %s | %s | %d | %s |' % (p['event'], p['subject'].replace('|', '/'), p['count'], p['first_log']) for p in report['problems']]
     for title, name in (('New in the last session', 'new_in_the_last'), ('Gone in the last session', 'gone_in_the_last')):

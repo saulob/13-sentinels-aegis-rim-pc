@@ -1,4 +1,5 @@
 """What a translated text has to keep: the values the game fills in, its own markup, and characters its fonts can draw."""
+import math
 import re
 import unicodedata
 from collections import Counter
@@ -7,6 +8,8 @@ from collections import Counter
 FORMAT = re.compile(r'%(?:%|[-+#0]*\d*(?:\.\d*)?[lh]{0,2}[diouxXcsfFeEgG])')
 # @c(14)..@/c colour, @s(0.95)..@/s size, @X(-3) position, @i..@/i italics, @#(2) button picture, ##(POW) filled-in number.
 MARKUP = re.compile(r'@(?:[#csXY]\([^()]*\)|/[a-zA-Z]|[a-zA-Z])|##\([A-Za-z0-9_]+\)')
+
+SCALE = re.compile(r'@s\((\d+(?:\.\d+)?)\)')
 
 ERROR, WARNING = 'error', 'warning'
 FULL_WIDTH = 44  # how far an ideograph moves the next character
@@ -26,12 +29,22 @@ def visible(text):
 
 
 def width(text, widths):
-    """The widest line of a text; an accented letter the font lacks is as wide as the letter it is composed on."""
+    """The widest line of a text, with the sizes its @s(..) give it; an accented letter the font lacks is as wide as the letter
+    it is composed on. launcher/localization/game_translation.cpp measures the same way."""
     def of(letter):
-        if unicodedata.east_asian_width(letter) in 'WF':
-            return FULL_WIDTH
+        if letter > '\xff':
+            return FULL_WIDTH if unicodedata.east_asian_width(letter) in 'WF' else widths.get(letter) or FULL_WIDTH
         return widths.get(letter) or widths.get(unicodedata.normalize('NFD', letter)[0], 0)
-    return max(sum(map(of, line)) for line in visible(text).split('\n'))
+    widest, line, scale, at = 0, 0, 1, 0
+    for mark in list(MARKUP.finditer(text)) + [None]:
+        for letter in text[at:mark.start() if mark else len(text)]:
+            line = 0 if letter == '\n' else line + of(letter) * scale
+            widest = max(widest, line)
+        if mark:
+            at = mark.end()
+            size = SCALE.fullmatch(mark.group(0))
+            scale = 1 if mark.group(0) == '@/s' else float(size.group(1)) if size else scale
+    return math.ceil(widest - 1e-6)
 
 
 def unbalanced(tokens):

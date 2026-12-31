@@ -134,7 +134,6 @@ class Language:
         self.tex = next(t for t in ftex.textures(self.ftx) if t['name'] == TEXT_ATLAS)
         self.W, self.H = self.tex['width'], self.tex['height']
         self.segments = {}
-        self.rhythm_of = None  # the title whose write-on the label follows, when its letters were redrawn
 
     @property
     def name(self):
@@ -275,12 +274,13 @@ def join_with_game(word, game, word_rect, game_rect):
     return out, x0
 
 
-def used_texels(lang):
+def used_texels(lang, but=()):
+    """The atlas space the layout samples, except through the UV records in `but`."""
     used = np.zeros((lang.H, lang.W), bool)
     lay = lang.layout
     for i in range(lay.count(tl.SPRITES)):
         s = lay.sprite(i)
-        if s['kind'] == tl.TEXTURED and s['tex'] == TEXT_TEXTURE:
+        if s['kind'] == tl.TEXTURED and s['tex'] == TEXT_TEXTURE and s['uv'] not in but:
             x0, y0, x1, y1 = lang.uv_rect(s['uv'])
             used[max(0, y0 - 8):y1 + 8, max(0, x0 - 8):x1 + 8] = True
     return used
@@ -416,7 +416,7 @@ def label_art(lang, pools, own):
     """The label of one layout of a language: its art and where the third row draws it."""
     lay = lang.layout
     geo = geometry(lay)
-    rhythm = native_rhythm(lang.rhythm_of or lang, lay)
+    rhythm = native_rhythm(lang, lay)
     bold, thin, word_uv, plate = compose(lang, pools, own, geo)
     row2 = geo['rows'][1][word_uv]
     main_r = lay.bounds(tl.POSITIONS, row2['main']['pos'])

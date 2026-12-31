@@ -45,10 +45,14 @@ python scripts/exit_game/build_exit_game.py <USA 1.00> --patch2 <USA 1.02> --jap
 ```
 
 `portuguese.py` makes the title menu of the port's Brazilian Portuguese: it redraws NEW GAME, LOAD GAME and PRESS ANY BUTTON
-as NOVO JOGO, CARREGAR JOGO and APERTE UM BOTÃO from the title's own letters, inside the sprites the layout has, and writes
-the changed blocks to `localization/pt-BR/visual/gui-title.pic`. Its four entries of `title-labels.bin` fit that redrawn
-picture only. They come first in the file, and their layout edits also widen the write-on strokes to the new letters. The
-other entries keep their bytes. Run it after `build_exit_game.py`, which writes the file without them:
+as NOVO JOGO, CARREGAR JOGO and APERTE UM BOTÃO from the title's own letters. The menu's words keep the size of those
+letters: they get sprites of their own in free places of the picture, every row is centred on the screen by its visible
+letters, and the light strokes are laid out again letter by letter in the rhythm of the original word. The game turns each
+sprite of a light keyframe into the one with the same number in the next (keyframe byte 0x11), so every keyframe has to list
+the same strokes in the same order. It draws the plates and the light on black and adds the result to the picture (byte 0x12).
+The changed blocks go to
+`localization/pt-BR/visual/gui-title.pic`. Its four entries of `title-labels.bin` fit that redrawn picture only and come first
+in the file. The other entries keep their bytes. Run it after `build_exit_game.py`, which writes the file without them:
 
 ```
 python scripts/exit_game/portuguese.py <USA 1.00> --japan <JP 1.00> --japan-update <JP 1.04> --asia <Asia 1.00>

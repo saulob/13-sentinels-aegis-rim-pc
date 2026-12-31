@@ -76,23 +76,28 @@ inline int RunSupervised(const fs::path& program, std::vector<int> numbers, cons
     return crashes;
 }
 
-// Every scenario in a process that starts again after a crash; with numbers on the command line, those in this process.
-template <const auto& scenarios> int RunIsolated(const char* program, int argc, char** argv) {
+// Every scenario in a process that starts again after a crash, or each in its own; with numbers on the command line, those in
+// this process.
+template <const auto& scenarios> int RunIsolated(const char* program, int argc, char** argv, bool each_alone = false) {
     if (argc > 1) return RunAnnounced<scenarios>(program, argc, argv);
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     crash::Watch();
-    std::vector<int> numbers;
-    for (const Scenario& scenario : scenarios) numbers.push_back(scenario.number);
+    std::vector<std::vector<int>> processes(each_alone ? 0 : 1);
+    for (const Scenario& scenario : scenarios) {
+        if (each_alone) processes.emplace_back();
+        processes.back().push_back(scenario.number);
+    }
     const std::string total = std::string(program) + ": %d checks, %d failed";
     int all_checks = 0, failed = 0;
-    failed += RunSupervised(tsr::PathFromUtf8(argv[0]), numbers, [&](const std::string& line) {
+    const auto seen = [&](const std::string& line) {
         int checked = 0, wrong = 0;
         if (line.rfind(program, 0) == 0 && std::sscanf(line.c_str(), total.c_str(), &checked, &wrong) == 2) {
             all_checks += checked, failed += wrong;
             return;
         }
-        if (!line.starts_with("only ")) std::printf("%s\n", line.c_str());
-    });
+        if (!line.starts_with("only ") && !(each_alone && line.starts_with("filtered: "))) std::printf("%s\n", line.c_str());
+    };
+    for (const std::vector<int>& numbers : processes) failed += RunSupervised(tsr::PathFromUtf8(argv[0]), numbers, seen);
     std::printf("%s: %d checks, %d failed\n", program, all_checks, failed);
     return failed ? 1 : 0;
 }

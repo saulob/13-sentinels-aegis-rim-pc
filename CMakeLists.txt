@@ -220,8 +220,8 @@ set(TSR_TEST_STACK_SOURCES $<$<NOT:$<BOOL:${WIN32}>>:src/runtime_memory.c>)
 tsr_add_test(tsr-game-hook-tests tests/game_hook_tests.c ${TSR_HOOK_SOURCES})
 target_link_libraries(tsr-game-hook-tests PRIVATE tsr_cheats)
 # Which texts the game asks its tables for.
-tsr_add_test(tsr-text-watch-tests tests/text_watch_tests.c ${TSR_HOOK_SOURCES})
-target_link_libraries(tsr-text-watch-tests PRIVATE tsr_cheats ${TSR_TEST_SYSTEM_LIBS})
+tsr_add_test(tsr-text-watch-tests tests/text_watch_scenarios.cpp tests/text_watch_tests.c ${TSR_HOOK_SOURCES})
+target_link_libraries(tsr-text-watch-tests PRIVATE tsr_cheats tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
 tsr_add_test(tsr-exit-game-tests tests/exit_game_tests.c tests/exit_game_catalog.cpp ${TSR_HOOK_SOURCES})
 target_link_libraries(tsr-exit-game-tests PRIVATE tsr_cheats tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
 tsr_add_test(tsr-isa-tests tests/isa_tests.c src/isa_emulate.c src/lzcnt_compat.c)
@@ -256,7 +256,7 @@ tsr_add_test(tsr-ptbr-storage-tests tests/ptbr_storage_tests.cpp tests/text_pack
 set(TSR_PTBR_INJECTED)
 foreach(source launcher/localization/game_translation.cpp launcher/localization/font_choice.cpp launcher/localization/text_corpus.cpp launcher/localization/text_rules.cpp
         launcher/localization/latin_letters.cpp launcher/localization/picture_pack.cpp launcher/localization/text_requests.cpp launcher/localization/translation_log.cpp
-        launcher/localization/ui_text.cpp launcher/mods/generated_file.cpp launcher/mods/text_table.cpp launcher/mods/mod_game.cpp launcher/mods/mod_runtime.cpp src/runtime_file.c)
+        launcher/localization/translation_session.cpp launcher/localization/ui_text.cpp launcher/mods/generated_file.cpp launcher/mods/text_table.cpp launcher/mods/mod_game.cpp launcher/mods/mod_runtime.cpp src/runtime_file.c)
     set(injected "${CMAKE_BINARY_DIR}/ptbr-defects/${source}")
     get_filename_component(injected_folder "${injected}" DIRECTORY)
     file(MAKE_DIRECTORY "${injected_folder}")
@@ -295,6 +295,9 @@ tsr_add_test(tsr-graphics-tests tests/graphics_tests.cpp)
 target_link_libraries(tsr-graphics-tests PRIVATE tsr_launcher_core)
 tsr_add_test(tsr-build-parity-tests tests/build_parity_tests.cpp ${TSR_HOOK_SOURCES} src/lzcnt_compat.c src/isa_emulate.c)
 target_link_libraries(tsr-build-parity-tests PRIVATE tsr_launcher_core)
+# The game's own line breaking over the Portuguese texts.
+tsr_add_test(tsr-text-layout-tests tests/text_layout_tests.cpp)
+target_link_libraries(tsr-text-layout-tests PRIVATE tsr_launcher_core tsr_hooks ${TSR_TEST_SYSTEM_LIBS})
 tsr_add_test(tsr-executable-identity-tests tests/executable_identity_tests.cpp ${TSR_HOOK_SOURCES} src/lzcnt_compat.c
     src/isa_emulate.c)
 target_link_libraries(tsr-executable-identity-tests PRIVATE tsr_launcher_core)
@@ -336,13 +339,18 @@ tsr_add_test(tsr-ultrawide-title-counterproofs tests/ultrawide_title_counterproo
     tests/cheats_window_ultrawide_defects/wide_view.c tests/cheat_guest.c)
 target_include_directories(tsr-ultrawide-title-counterproofs PRIVATE gpu/shadps4)
 target_link_libraries(tsr-ultrawide-title-counterproofs PRIVATE tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
+# The three rows of the title menu in Brazilian Portuguese, measured on the title files of the nine builds.
+tsr_add_test(tsr-ptbr-title-alignment-tests tests/ptbr_title_alignment_tests.cpp tests/cheat_guest.c)
+target_include_directories(tsr-ptbr-title-alignment-tests PRIVATE gpu/shadps4)
+target_link_libraries(tsr-ptbr-title-alignment-tests PRIVATE tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
 # These layouts lie in the guest's memory, as the game's do.
-foreach(test title-tests title-card-tests title-counterproofs scenes-tests)
-    target_sources(tsr-ultrawide-${test} PRIVATE src/runtime_memory.c tests/guest_card.c)
+foreach(test ultrawide-title-tests ultrawide-title-card-tests ultrawide-title-counterproofs ultrawide-scenes-tests
+        ptbr-title-alignment-tests)
+    target_sources(tsr-${test} PRIVATE src/runtime_memory.c tests/guest_card.c)
     if (WIN32)
-        target_compile_definitions(tsr-ultrawide-${test} PRIVATE _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000007)
-        target_link_libraries(tsr-ultrawide-${test} PRIVATE onecore)
-        target_link_options(tsr-ultrawide-${test} PRIVATE -Wl,--disable-high-entropy-va)
+        target_compile_definitions(tsr-${test} PRIVATE _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000007)
+        target_link_libraries(tsr-${test} PRIVATE onecore)
+        target_link_options(tsr-${test} PRIVATE -Wl,--disable-high-entropy-va)
     endif()
 endforeach()
 # The presenters' commands carried out without a graphics card.

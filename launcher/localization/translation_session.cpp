@@ -33,8 +33,42 @@ std::string Lower(std::string text) {
     return text;
 }
 
+// Where the game's code reads tables from in the language it runs in; the other languages of an archive have folders of their own.
+constexpr std::string_view kTableFolders[] = {"fms", "battlescript", "battlestagedata", "dramascript", "mobscript", "roundscript"};
+
+bool IsTableInUse(std::string_view path) {
+    const std::string_view folder = path.substr(0, path.find('/'));
+    return path.ends_with(".fms") && std::find(std::begin(kTableFolders), std::end(kTableFolders), folder) != std::end(kTableFolders);
+}
+
+// The records as they stand one after the other, also of a table with a longer end than the text tables have.
+std::vector<std::string> RecordsOf(const std::vector<uint8_t>& table, uint32_t count) {
+    std::vector<std::string> records;
+    size_t at = 0x20 + size_t(count) * 8;
+    while (records.size() < count && at < table.size()) {
+        const auto end = std::find(table.begin() + std::ptrdiff_t(at), table.end(), uint8_t(0));
+        records.emplace_back(table.begin() + std::ptrdiff_t(at), end);
+        at = size_t(end - table.begin()) + 1;
+    }
+    return records;
+}
+
+void Describe(RequestedTable& table, const TranslationInUse& translation) {
+    const auto told = translation.tables.find(table.path);
+    if (translation.used && told != translation.tables.end() && told->second.classes.size() == table.records) {
+        table.classes = told->second.classes;
+        table.ids = told->second.ids;
+        table.batches = told->second.batches;
+        return;
+    }
+    if (std::any_of(table.shown.begin(), table.shown.end(), [](const std::string& text) { return !text.empty(); })) table.ids = RecordIds(table.path, table.shown);
+    for (const std::string& text : table.shown) {
+        table.classes.push_back(text.empty() ? TextClass::kEmpty : translation.wanted && !translation.used ? TextClass::kFallback : TextClass::kUntranslated);
+    }
+}
+
 // Every text table as the game will read it: the translation's, a mod's or its own.
-std::vector<RequestedTable> TablesInUse(const mods::LanguageArchives& game, const mods::ModOverlay& overlay, const std::map<std::string, TranslatedFile>& translated) {
+std::vector<RequestedTable> TablesInUse(const mods::LanguageArchives& game, const mods::ModOverlay& overlay, const TranslationInUse& translation) {
     std::map<std::string, const std::vector<uint8_t>*> laid; // null: a file of a mod
     for (const mods::ArchiveReplacement& archive : overlay.archives) {
         for (const mods::OverlayPiece& piece : archive.pieces) {
@@ -46,14 +80,18 @@ std::vector<RequestedTable> TablesInUse(const mods::LanguageArchives& game, cons
     for (const mods::LanguageArchive& archive : game.archives()) {
         for (const CpkEntry& entry : archive.original.entries()) {
             const std::string path = Lower(entry.path);
-            if (!path.ends_with(".fms") || !(path.starts_with("fms/") || path.starts_with("battlescript/")) || !met.insert(path).second) continue;
+            if (!IsTableInUse(path) || !met.insert(path).second) continue;
             const auto own = laid.find(path);
             const mods::LanguageArchives::Entry last = game.Find(path);
             RequestedTable table;
             table.path = path;
             if (own != laid.end() && !own->second) continue; // its requests are counted as unknown
-            if (!ReadTableHead(own != laid.end() ? *own->second : last.archive->original.Read(*last.entry), table)) continue;
-            if (const auto done = translated.find(path); done != translated.end()) table.translated = done->second.translated;
+            const std::vector<uint8_t> original = last.archive->original.Read(*last.entry);
+            const std::vector<uint8_t>& used = own != laid.end() ? *own->second : original;
+            if (!ReadTableHead(used, table)) continue;
+            table.shown = RecordsOf(used, table.records);
+            table.originals = RecordsOf(original, table.records);
+            Describe(table, translation);
             tables.push_back(std::move(table));
         }
     }
@@ -75,7 +113,7 @@ TranslationLog& StartSessionLog(const GameBuild& build, std::string_view rendere
 TranslationLog* SessionLog() { return session.get(); }
 void EndSessionLog() { session.reset(); }
 
-void WatchGameFiles(TranslationLog& log, const mods::LanguageArchives& game, const mods::ModOverlay& overlay, const std::map<std::string, TranslatedFile>& translated) {
+void WatchGameFiles(TranslationLog& log, const mods::LanguageArchives& game, const mods::ModOverlay& overlay, const TranslationInUse& translation) {
     std::vector<WatchedFile> files;
     for (const mods::LanguageArchive& archive : game.archives()) {
         std::set<std::string> replaced;
@@ -84,9 +122,9 @@ void WatchGameFiles(TranslationLog& log, const mods::LanguageArchives& game, con
             for (const mods::OverlayPiece& piece : replacement.pieces) {
                 if (piece.path.empty()) continue;
                 const std::string path = Lower(piece.path);
-                const auto own = translated.find(path);
+                const auto own = translation.files.find(path);
                 replaced.insert(path);
-                files.push_back({archive.name, path, piece.offset, piece.size, own == translated.end() ? 0 : own->second.records, own != translated.end()});
+                files.push_back({archive.name, path, piece.offset, piece.size, own == translation.files.end() ? 0 : own->second, own != translation.files.end()});
             }
         }
         for (const CpkEntry& entry : archive.installed.entries()) {
@@ -96,7 +134,7 @@ void WatchGameFiles(TranslationLog& log, const mods::LanguageArchives& game, con
         }
     }
     log.Watch(std::move(files));
-    log.WatchTexts(TablesInUse(game, overlay, translated));
+    log.WatchTexts(TablesInUse(game, overlay, translation), translation.wanted);
 }
 
 } // namespace tsr::localization

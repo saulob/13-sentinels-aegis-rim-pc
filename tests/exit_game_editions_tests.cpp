@@ -306,8 +306,9 @@ Box LabelBox(const ExitGameRegion& region) {
     return {double(region.bx * 4), double(region.by * 4), double((region.bx + region.bw) * 4), double((region.by + region.bh) * 4)};
 }
 
-// The parts with the light that writes New Game and Load Game, which the translation redraws with longer words.
-constexpr std::array<const char*, 6> kRewritten{"title_00", "title_02", "NEW_GAME_00", "NEW_GAME_01", "LOAD_GAME_00", "LOAD_GAME_01"};
+// The prompt's parts, whose light the translation makes longer, and the menu's, whose words and light it sets anew.
+constexpr std::array<const char*, 2> kPrompt{"title_00", "title_02"};
+constexpr std::array<const char*, 4> kMenu{"NEW_GAME_00", "NEW_GAME_01", "LOAD_GAME_00", "LOAD_GAME_01"};
 constexpr const char* kTableNames[kTables] = {"colour", "uv", "position", "", "sprite", "", "element", "transform", "keyframe", "part", "layer"};
 
 // The first place where two layouts differ, and how many others do.
@@ -345,19 +346,19 @@ bool Grown(const Drawing& before, const Drawing& after) {
     const auto& [sprite, place, uv] = before;
     return before == after || (sprite == std::get<0>(after) && uv == std::get<2>(after) && sprite.kind != kTextured && Inside(BoundsOf(place), BoundsOf(std::get<1>(after))));
 }
-// The light of the redrawn words that stays on a plate of the atlas which its own frame draws.
-std::set<size_t> LightOnPlates(const SpriteLayout& before, const SpriteLayout& after, const std::set<size_t>& parts) {
+// The light of the redrawn words that stays on a plate of the atlas which its own frame draws, as `plates_of` has it.
+std::set<size_t> LightOnPlates(const SpriteLayout& plates_of, const SpriteLayout& after, const std::set<size_t>& parts) {
     constexpr double kRounding = 1e-3;
     std::set<size_t> elements, light;
     for (const size_t part : parts) {
-        for (const size_t layer : before.LayersOf(part)) elements.merge(before.ElementsOf(layer));
+        for (const size_t layer : plates_of.LayersOf(part)) elements.merge(plates_of.ElementsOf(layer));
     }
     for (const size_t element : elements) {
         std::vector<Box> plates;
-        const std::vector<SpriteRecord> sprites = before.SpritesOf(element);
+        const std::vector<SpriteRecord> sprites = plates_of.SpritesOf(element);
         for (const SpriteRecord& sprite : sprites) {
             if (sprite.kind != kTextured || sprite.texture != kAtlas) continue;
-            const Box box = before.Bounds(kPositions, sprite.position);
+            const Box box = plates_of.Bounds(kPositions, sprite.position);
             plates.push_back({box.x0 - kRounding, box.y0 - kRounding, box.x1 + kRounding, box.y1 + kRounding});
         }
         for (const SpriteRecord& sprite : sprites) {
@@ -367,23 +368,40 @@ std::set<size_t> LightOnPlates(const SpriteLayout& before, const SpriteLayout& a
     }
     return light;
 }
-// What is another in the parts that are not the three-row menu. `longer_words`: the light of the redrawn words may grow.
+// The menu's words may have another place and picture, and its light is made of fewer of the frame's own sprites: whether a
+// changed sprite is no more than that.
+bool SetAnew(const SpriteLayout& before, const SpriteLayout& after, size_t index, const std::set<size_t>& light) {
+    const SpriteRecord own = before.Sprite(index), now = after.Sprite(index);
+    if (own.kind == kTextured) return own == now && own.texture == kAtlas;
+    return light.contains(index) && own.kind == now.kind && own.info == now.info && own.uv == now.uv && own.texture == now.texture;
+}
+// A frame of the menu's light: the end of the sprites it had, in the plates' new bounds.
+bool FewerSprites(const SpriteLayout& before, const SpriteLayout& after, size_t element) {
+    const size_t at = before.At(kElements, element);
+    const auto end = [at](const SpriteLayout& layout) { return layout.Value<uint32_t>(at + 16) + layout.Value<uint16_t>(at + 22); };
+    return end(before) == end(after) && before.Value<uint32_t>(at + 16) <= after.Value<uint32_t>(at + 16) && after.Value<uint16_t>(at + 22) > 0 &&
+           before.Value<uint16_t>(at + 20) == after.Value<uint16_t>(at + 20) && before.Value<uint32_t>(at + 24) == after.Value<uint32_t>(at + 24);
+}
+// What is another in the parts that are not the three-row menu. `longer_words`: the prompt's light may
+// grow, and the menu's words and light are others.
 Problems OtherPartsProblems(const SpriteLayout& before, const SpriteLayout& after, bool longer_words) {
     if (before.bytes().size() != after.bytes().size() || before.offsets() != after.offsets()) return {"the tables are in other places"};
-    std::set<size_t> others, fixed, rewritten;
+    std::set<size_t> others, fixed, prompt, menu;
     for (size_t part = 0; part < before.Count(kParts); ++part) {
         const std::string name = before.PartName(part);
         if (std::ranges::find(kThreeRows, name) != kThreeRows.end()) continue;
         others.insert(part);
-        (longer_words && std::ranges::find(kRewritten, name) != kRewritten.end() ? rewritten : fixed).insert(part);
+        const auto among = [&](const auto& names) { return longer_words && std::ranges::find(names, name) != names.end(); };
+        (among(kPrompt) ? prompt : among(kMenu) ? menu : fixed).insert(part);
     }
     Problems problems;
     ChangedPlaces drawn, records;
     for (const Table table : {kColours, kTransforms, kParts}) {
         for (size_t i = 0; i < before.Count(table); ++i) records.Compare<uint8_t>(before, after, table, i);
     }
-    std::set<size_t> elements;
+    std::set<size_t> elements, written;
     for (const size_t part : others) {
+        if (menu.contains(part)) written.merge(before.ElementsOf(before.LayersOf(part).at(1)));
         for (const size_t layer : before.LayersOf(part)) {
             records.Compare<uint8_t>(before, after, kLayers, layer);
             const size_t at = before.At(kLayers, layer), first = before.Value<uint16_t>(at), count = before.Value<uint16_t>(at + 2);
@@ -391,15 +409,19 @@ Problems OtherPartsProblems(const SpriteLayout& before, const SpriteLayout& afte
             elements.merge(before.ElementsOf(layer));
         }
     }
-    for (const size_t element : elements) records.Compare<uint8_t>(before, after, kElements, element);
+    for (const size_t element : elements) {
+        if (!written.contains(element) || !FewerSprites(before, after, element)) records.Compare<uint8_t>(before, after, kElements, element);
+    }
     records.Tell(problems, "a record of the rest of the title changed");
     if (records.count) return problems; // what is drawn follows from them
 
-    const std::set<size_t> light = LightOnPlates(before, after, rewritten), unchanging = SpritesOfParts(before, fixed);
-    for (const size_t index : SpritesOfParts(before, others)) {
+    const std::set<size_t> light = LightOnPlates(before, after, prompt), unchanging = SpritesOfParts(before, fixed);
+    const std::set<size_t> menu_light = LightOnPlates(after, after, menu), menu_sprites = SpritesOfParts(after, menu);
+    for (const size_t index : SpritesOfParts(after, others)) {
         const SpriteRecord sprite = before.Sprite(index);
         const Drawing own = DrawingOf(before, sprite), now = DrawingOf(after, after.Sprite(index));
         if (own == now || (light.contains(index) && !unchanging.contains(index) && Grown(own, now))) continue;
+        if (menu_sprites.contains(index) && !unchanging.contains(index) && SetAnew(before, after, index, menu_light)) continue;
         const std::string names = "sprite " + std::to_string(index) + ", ";
         if (drawn.Compare<uint8_t>(before, after, kSprites, index)) continue;
         if (!drawn.Compare<float>(before, after, kPositions, sprite.position, names)) drawn.Compare<float>(before, after, kUvs, size_t(sprite.uv), names);
@@ -408,9 +430,87 @@ Problems OtherPartsProblems(const SpriteLayout& before, const SpriteLayout& afte
     return problems;
 }
 
+// Black or white all over, else nothing.
+std::optional<bool> White(const SpriteLayout& layout, const SpriteRecord& sprite) {
+    const uint8_t* const colour = &layout.bytes()[layout.At(kColours, size_t(sprite.colour))];
+    const int first = colour[0];
+    for (size_t i = 0; i < 24; ++i) {
+        if (colour[i] != (i % 4 == 3 ? 0xff : first)) return std::nullopt;
+    }
+    return first == 0xff ? std::optional(true) : first == 0 ? std::optional(false) : std::nullopt;
+}
+// The light of a Portuguese row: every moment lists a white stroke a letter, then a black one, and so on, the letters in their
+// order, and a stroke covers no, one, two, three or four quarters of its own letter from the left.
+Problems LightProblems(const SpriteLayout& after) {
+    constexpr double kRounding = 1e-2;
+    Problems problems;
+    std::vector<const char*> parts(kThreeRows.begin(), kThreeRows.end());
+    parts.insert(parts.end(), kMenu.begin(), kMenu.end());
+    struct Letters {
+        std::vector<Box> boxes;
+        std::vector<std::vector<Box>> strokes;
+    };
+    std::map<std::string, Letters> rows; // by the first word of the parts' names: chosen or not, the letters are the same
+    const std::string told = "light that is not on its letter in ";
+    for (const std::string part : parts) {
+        const std::string what = told + part + ": ";
+        Letters& row = rows[part.substr(0, part.find('_'))];
+        std::vector<Box>& letters = row.boxes;
+        size_t moment = 0;
+        for (const auto& [element, transform, duration] : after.Moments(after.LayersOf(after.Part(part)).at(1))) {
+            const std::string where = what + "moment " + std::to_string(moment++) + ", ";
+            std::vector<Box> strokes, plates;
+            std::vector<bool> white;
+            for (const SpriteRecord& sprite : after.SpritesOf(element)) {
+                (sprite.kind == kTextured ? plates : strokes).push_back(after.Bounds(kPositions, sprite.position));
+                if (sprite.kind == kTextured) continue;
+                const std::optional<bool> colour = White(after, sprite);
+                if (!colour || !plates.empty()) problems.insert(where + "a stroke of another colour or over the plates");
+                white.push_back(colour.value_or(false));
+            }
+            if (letters.empty()) letters.assign(strokes.begin(), strokes.begin() + (std::ranges::find(white, false) - white.begin()));
+            if (letters.empty() || strokes.size() % letters.size() || strokes.empty()) {
+                problems.insert(where + "not a stroke a letter");
+                continue;
+            }
+            for (size_t i = 0; i < strokes.size(); ++i) {
+                Box& letter = letters[i % letters.size()];
+                const Box& stroke = strokes[i];
+                if (white[i] != (i / letters.size() % 2 == 0)) problems.insert(where + "white and black not in turn");
+                if (std::abs(stroke.x0 - letter.x0) > kRounding || std::abs(stroke.y0 - letter.y0) > kRounding || std::abs(stroke.y1 - letter.y1) > kRounding) {
+                    problems.insert(where + "stroke " + std::to_string(i) + " beside its letter");
+                }
+                letter.x1 = std::max(letter.x1, stroke.x1);
+                const auto holds = [&](const Box& plate) {
+                    return Inside(stroke, {plate.x0 - kRounding, plate.y0 - kRounding, plate.x1 + kRounding, plate.y1 + kRounding});
+                };
+                if (std::ranges::none_of(plates, holds)) problems.insert(where + "stroke " + std::to_string(i) + " past its plate");
+            }
+            row.strokes.push_back(strokes);
+        }
+    }
+    for (const auto& [name, row] : rows) {
+        const std::vector<Box>& letters = row.boxes;
+        const std::string what = told + name + ": ";
+        for (size_t i = 0; i < letters.size(); ++i) {
+            if (letters[i].x1 <= letters[i].x0 || (i && letters[i].x0 < letters[i - 1].x1)) problems.insert(what + "letter " + std::to_string(i) + " unlit or over another");
+        }
+        if (!letters.empty() && std::abs(letters.front().x0 + letters.back().x1) > 1) problems.insert(what + "off the middle of the screen");
+        for (const std::vector<Box>& strokes : row.strokes) {
+            for (size_t i = 0; i < strokes.size(); ++i) {
+                const Box& letter = letters[i % letters.size()];
+                const double quarters = 4 * (strokes[i].x1 - strokes[i].x0) / (letter.x1 - letter.x0);
+                if (std::abs(quarters - std::round(quarters)) > 0.02) problems.insert(what + "a stroke of another width");
+            }
+        }
+    }
+    return problems;
+}
+
 // The menu with three rows: where they are, which the plate marks, and that nothing else of the title is another.
 Problems MenuProblems(const SpriteLayout& before, const SpriteLayout& after, const ExitGameLabels& labels, bool longer_words = false) {
     Problems problems = OtherPartsProblems(before, after, longer_words);
+    if (longer_words) problems.merge(LightProblems(after));
     const auto middle = [](const Drawn& drawn) { return (drawn.at.y0 + drawn.at.y1) / 2; };
     double top = 1e9, bottom = -1e9;
     for (const auto& frame : FramesOf(before, "NEW_GAME_00", 0)) {
@@ -461,17 +561,19 @@ Problems MenuProblems(const SpriteLayout& before, const SpriteLayout& after, con
 }
 
 // Every moment of the three-row parts: how long, what each sprite samples, and the light that writes the third row.
-// `longer_words`: the first two rows were redrawn with longer ones, so the light that writes them may only grow.
+// `longer_words`: the first two rows have sprites and light of their own, which tsr-ptbr-title-alignment-tests measures.
 Problems AnimationProblems(const SpriteLayout& before, const SpriteLayout& after, const ExitGameLabels& labels, size_t& lit_frames, bool longer_words = false) {
     Problems problems;
     std::vector<Box> label;
     for (uint32_t i = 0; i < labels.region_count; ++i) label.push_back(LabelBox(labels.regions[i]));
     if (label.size() > 1 && Overlap(label[0], label[1])) problems.insert("the label's regions overlap");
-    for (size_t i = 0; i < before.Count(kSprites); ++i) {
-        const SpriteRecord sprite = before.Sprite(i);
-        if (sprite.kind == kTextured && sprite.texture == kAtlas && std::ranges::any_of(label, [&](const Box& box) { return Overlap(box, Texels(before, sprite, labels)); })) {
-            problems.insert("the label lies on artwork the title uses");
-        }
+    const SpriteLayout& used = longer_words ? after : before;
+    for (size_t i = 0; i < used.Count(kSprites); ++i) {
+        const SpriteRecord sprite = used.Sprite(i);
+        if (sprite.kind != kTextured || sprite.texture != kAtlas) continue;
+        const Box texels = Texels(used, sprite, labels);
+        const auto taken = [&](const Box& box) { return Overlap(box, texels) && !(longer_words && box.x0 == texels.x0 && box.y0 == texels.y0); };
+        if (std::ranges::any_of(label, taken)) problems.insert("the label lies on artwork the title uses");
     }
     const auto durations = [](const SpriteLayout& layout, const char* part) {
         std::vector<std::vector<int>> all;
@@ -492,9 +594,9 @@ Problems AnimationProblems(const SpriteLayout& before, const SpriteLayout& after
         if (durations(before, like) != durations(after, like)) problems.insert("the second row's own time changed");
     }
     std::set<Box> own_rows;
-    for (const size_t index : SpritesOfParts(before, {before.Part("NEW_GAME_00"), before.Part("LOAD_GAME_00")})) {
-        const SpriteRecord sprite = before.Sprite(index);
-        if (sprite.kind == kTextured && sprite.texture == kAtlas) own_rows.insert(Texels(before, sprite, labels));
+    for (const size_t index : SpritesOfParts(used, {used.Part("NEW_GAME_00"), used.Part("LOAD_GAME_00")})) {
+        const SpriteRecord sprite = used.Sprite(index);
+        if (sprite.kind == kTextured && sprite.texture == kAtlas) own_rows.insert(Texels(used, sprite, labels));
     }
     for (const char* const part : kThreeRows) {
         for (const size_t layer : after.LayersOf(after.Part(part))) {
@@ -521,8 +623,9 @@ Problems AnimationProblems(const SpriteLayout& before, const SpriteLayout& after
             }
             return all;
         };
-        const std::vector<Drawing> own = drawings(before), now = drawings(after);
-        if (own.size() != now.size() || !std::ranges::equal(own, now, [&](const Drawing& a, const Drawing& b) { return longer_words ? Grown(a, b) : a == b; })) {
+        if (longer_words) {
+            if (durations(before, part) != durations(after, part)) problems.insert("the first two rows are written on at another time");
+        } else if (drawings(before) != drawings(after)) {
             problems.insert("the first two rows are written on in another way");
         }
     }
@@ -545,8 +648,8 @@ Problems AnimationProblems(const SpriteLayout& before, const SpriteLayout& after
                 if (!after.Visible(stroke)) continue;
                 ++lit;
                 const Box light = after.Bounds(kPositions, stroke.position);
-                const size_t colour = after.At(kColours, size_t(stroke.colour));
-                if (!Inside(light, plate) || !std::all_of(&after.bytes()[colour], &after.bytes()[colour] + 24, [](uint8_t byte) { return byte == 0xff; })) {
+                const std::optional<bool> white = White(after, stroke);
+                if (!Inside(light, plate) || !white || !(*white || longer_words)) {
                     problems.insert("a stroke that is not white or not on the plate");
                     continue;
                 }
@@ -931,7 +1034,7 @@ void MenuDefects() {
     CHECK(AnimationProblems(before, SpriteLayout(longer), labels, lit).contains("the third row keeps other time than the second"));
 }
 
-// The light of the redrawn words may grow on its plate; each other change of the title is told with its place.
+// The prompt's light may grow on its plate and the menu's has to stay on its own; each other change is told with its place.
 void PortugueseTitleDefects() {
     const Title* const title = TitleHere("CUSA19610-1.00", "english");
     if (!title) return;
@@ -952,10 +1055,16 @@ void PortugueseTitleDefects() {
         }
         throw Unprepared("the title draws such a sprite");
     };
-    const SpriteRecord light = drawn_by({"NEW_GAME_00"}, [&](const SpriteRecord& sprite) {
+    const SpriteRecord light = drawn_by({"title_00", "title_02"}, [&](const SpriteRecord& sprite) {
         return sprite.kind != kTextured && before.Visible(sprite) && before.Points(kPositions, sprite.position) != after.Points(kPositions, sprite.position);
     });
-    const SpriteRecord word = drawn_by({"NEW_GAME_00"}, [&](const SpriteRecord& sprite) { return sprite.kind == kTextured && sprite.texture == kAtlas && before.Visible(sprite); });
+    const SpriteRecord menu_light = [&] {
+        for (const SpriteRecord& sprite : after.SpritesOf(after.Moments(after.LayersOf(after.Part("LOAD_GAME_01")).at(1)).at(0).element)) {
+            if (sprite.kind != kTextured && after.Visible(sprite)) return sprite;
+        }
+        throw Unprepared("Load Game has light when it is chosen");
+    }();
+    const size_t written = after.Moments(after.LayersOf(after.Part("NEW_GAME_00")).at(1)).at(4).element;
     const SpriteRecord elsewhere = drawn_by({"title_01"}, [&](const SpriteRecord& sprite) { return sprite.kind != kTextured; });
     const size_t frame = before.Value<uint16_t>(before.At(kLayers, before.LayersOf(before.Part("NEW_GAME_00")).at(0)));
 
@@ -986,8 +1095,33 @@ void PortugueseTitleDefects() {
     };
     told("light that shrank", scaled(light, 0.5f), kPositions, light.position);
     told("light past its plate", scaled(light, 1000), kPositions, light.position);
-    told("a word that moved", moved(kPositions, word.position, 3), kPositions, word.position);
-    told("a word with another picture", moved(kUvs, size_t(word.uv), 0.01f), kUvs, size_t(word.uv));
+    const auto light_told = [&](const std::string& what, const std::vector<uint8_t>& bytes) {
+        const Problems problems = MenuProblems(before, SpriteLayout(bytes), labels, true);
+        const About about(what + ": " + Shown(problems));
+        CHECK(std::ranges::any_of(problems, [](const std::string& problem) { return problem.starts_with("light that is not on its letter"); }));
+    };
+    // By 100 it lies on another letter of the same plate, by 1000 on none.
+    for (const float by : {0.1f, 1.f, -7.f, 100.f, -100.f, 1000.f}) light_told("light moved by " + std::to_string(by), moved(kPositions, menu_light.position, by));
+    for (const char* const part : {"NEW_GAME_00", "LOAD_GAME_00", "NEW_GAME_P00", "LOAD_GAME_P00", "EXTRA_GAME_P00", "NEW_GAME_01", "LOAD_GAME_P01", "EXTRA_GAME_P01"}) {
+        const About about(part);
+        const auto moments = after.Moments(after.LayersOf(after.Part(part)).at(1));
+        const size_t element = moments.at(moments.size() / 2).element;
+        const std::vector<SpriteRecord> sprites = after.SpritesOf(element);
+        const auto lit = std::ranges::find_if(sprites, [&](const SpriteRecord& sprite) { return sprite.kind != kTextured && after.Visible(sprite); });
+        REQUIRE(lit != sprites.end() && sprites.size() > 4);
+        light_told("a stroke moved to another letter", moved(kPositions, lit->position, 100));
+        const SpriteRecord& other = sprites[lit == sprites.begin() ? 1 : 0];
+        std::vector<uint8_t> bytes = good;
+        std::memcpy(&bytes[after.At(kSprites, lit->index) + 16], &other.position, sizeof(other.position));
+        light_told("a stroke with the place of another", bytes);
+        bytes = good;
+        const uint32_t first = uint32_t(sprites[1].index);
+        const uint16_t count = uint16_t(sprites.size() - 1);
+        std::memcpy(&bytes[after.At(kElements, element) + 16], &first, sizeof(first));
+        std::memcpy(&bytes[after.At(kElements, element) + 22], &count, sizeof(count));
+        light_told("a moment with a stroke less", bytes);
+    }
+    told("a frame of the menu with other sprites", raised(kElements, written, 16), kElements, written);
     told("light of another colour", raised(kSprites, light.index, 14), kSprites, light.index);
     told("a colour that changed", raised(kColours, size_t(light.colour), 0), kColours, size_t(light.colour));
     told("a moment with another time", raised(kKeyframes, frame, 6), kKeyframes, frame);
@@ -1033,7 +1167,7 @@ constexpr Scenario kScenarios[] = {
     {924, "counterproof: the label of another language", WrongLanguage},
     {925, "counterproof: a layout or an atlas that is not the expected one", DamagedFiles},
     {926, "counterproof: a third row that is missing, misplaced, with old text or another time", MenuDefects},
-    {930, "counterproof: the title in Brazilian Portuguese with a change that is not the longer light of its words", PortugueseTitleDefects},
+    {930, "counterproof: the title in Brazilian Portuguese with a change that is not of its words or their light, or light that is not on its letter", PortugueseTitleDefects},
     {927, "counterproof: a file that is not here", MissingFiles},
     {928, "counterproof: builds counted without a proof of their own", HonestCount},
 };

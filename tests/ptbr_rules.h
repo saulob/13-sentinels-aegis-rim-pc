@@ -197,7 +197,7 @@ inline std::string UnknownTextsChangeNothing() {
     corpus.Add("fms/absent.fms", "x", "y");
     game.Start(corpus);
     WANT(game.Texts(kTips) == With(Tips("English"), {{0, "Dica com @c(10)cor@/c"}}));
-    WANT(FieldOf(SummaryOf(game.Report()), "UnknownRecords") == "2");
+    WANT(FieldOf(SummaryOf(game.Report()), "OtherVersionRecords") == "2");
     return {};
 }
 // Another region's texts take the translation of the English text they are linked to, and only those.
@@ -437,7 +437,7 @@ inline std::string StatesDecideWhatIsShown() {
     for (const auto& [state, shown] : std::map<std::string, bool>{{"pending", false}, {"translated", true}, {"needs_review", true}, {"reviewed", true}, {"validated", true}, {"approved", true},
                                                                   {"stale", false}, {"rejected", false}, {"blocked", false}, {"ignored", false}, {"unsupported", false}}) {
         const auto wrong = [&state](const std::string& what) { return "a " + state + " text: " + what; };
-        const std::string validated = state == "validated" || state == "approved" ? "1" : "0";
+        const std::string reviewed = state == "reviewed" || state == "validated" || state == "approved" ? "1" : "0";
         const std::vector<std::string> tips = shown ? With(Tips("English"), {{0, text}}) : Tips("English");
         Corpus alone;
         alone.Add(kTips, Tips("English")[0], text);
@@ -449,12 +449,12 @@ inline std::string StatesDecideWhatIsShown() {
         game.Start(beside);
         if (game.Texts(kTips) != tips || game.Texts(kMessages) != With(Messages("English"), {{0, other}})) return wrong("other texts than those of its state, beside a shown one");
         const std::string summary = SummaryOf(game.Report());
-        if (FieldOf(summary, "ValidatedRecords") != validated || FieldOf(summary, "PreparedRecords") != (shown ? "2" : "1")) return wrong("counted wrongly: " + summary);
+        if (FieldOf(summary, "ReviewedRecords") != reviewed || FieldOf(summary, "PreparedRecords") != (shown ? "2" : "1")) return wrong("counted wrongly: " + summary);
 
         const int slot = game.Start(alone);
         if (game.Texts(kTips) != tips) return wrong("other texts than those of its state, alone");
         if (shown) {
-            if (FieldOf(SummaryOf(game.Report()), "ValidatedRecords") != validated) return wrong("counted wrongly, alone");
+            if (FieldOf(SummaryOf(game.Report()), "ReviewedRecords") != reviewed) return wrong("counted wrongly, alone");
         } else if (slot != -1 || game.observed() || !laid.empty() || LinesOf(game.log, "PTBR_DISABLED").size() != 1 || !LinesOf(game.Report(), "PTBR").empty()) {
             return wrong("a translation with nothing to show was started");
         }
@@ -900,8 +900,7 @@ inline std::string ReadsAreLoggedOnce() {
     WANT(std::set<std::string>(lines.begin(), lines.end()).size() == lines.size());
     return {};
 }
-// The records the game's code asks for, as src/text_watch.c marks them: what was asked, what was given to the screen, and
-// which of it is not translated. Without the hooks nothing is claimed.
+// The records the game's code asks for, as src/text_watch.c marks them, by what each one is. Without the hooks nothing is claimed.
 inline std::string RequestsAreTold() {
     Game game;
     Corpus corpus;
@@ -919,26 +918,26 @@ inline std::string RequestsAreTold() {
     const auto number = [&](size_t at) { return uint32_t(uint8_t(file[at]) | uint8_t(file[at + 1]) << 8 | uint8_t(file[at + 2]) << 16); };
     const TextWatchTable* tips = std::find_if(list->tables, list->tables + list->count, [&](const TextWatchTable& t) { return t.bytes == number(4) && t.records == number(0x14); });
     WANT(tips != list->tables + list->count);
-    tips->asked[0] = 0b1101;
-    tips->given[0] = 0b0001;
-    *list->unknown = 5;
+    tips->asked[0] = 0b1111;
+    list->counts->unknown_asked = 5;
     const std::string all = game.Report();
     report = SummaryOf(all);
-    WANT(FieldOf(report, "RequestedRecords") == "3" && FieldOf(report, "RequestedUntranslated") == "2" && FieldOf(report, "ObservedRecords") == "1" && FieldOf(report, "UnknownRequests") == "5");
+    WANT(FieldOf(report, "RequestedRecords") == "4" && FieldOf(report, "RequestedTranslated") == "1" && FieldOf(report, "RequestedEmpty") == "1");
+    WANT(FieldOf(report, "RequestedUntranslated") == "2" && FieldOf(report, "ObservedRecords") == "0" && FieldOf(report, "UnknownRequests") == "5");
     const std::vector<std::string> lines = LinesOf(all, "PTBR_TEXT_REQUESTED");
-    WANT(lines.size() == 2 && FieldOf(lines[0], "table") == kTips && FieldOf(lines[0], "asked") == "0,2-3" && FieldOf(lines[1], "given") == "0");
+    WANT(lines.size() == 1 && FieldOf(lines[0], "table") == kTips && FieldOf(lines[0], "asked") == "0-3");
     return {};
 }
-// Two tables whose heads are the same say nothing about either; long lists take several lines that a log can hold.
-inline std::string RequestsOfTwinsAreUnknown() {
-    TextRequests requests({{"a", 64, 9, {}}, {"b", 64, 9, {}}, {"c", 64, 200, std::vector<bool>(200, true)}});
-    WANT(requests.list()->count == 1 && requests.indistinct() == 2 && requests.list()->tables[0].records == 200);
+// Long lists take several lines that a log can hold.
+inline std::string LongListsAreWhole() {
+    const std::vector<std::string> records(200, "again");
+    const TextRequests requests({RequestedTable{"c", 64, 200, std::vector<TextClass>(200, TextClass::kTranslated), {}, records, records}});
     for (int word = 0; word < 4; ++word) requests.list()->tables[0].asked[word] = word < 3 ? 0x5555555555555555u : 0x55;
-    const TextRequests::Counts counts = requests.Count();
-    WANT(counts.asked == 100 && counts.given == 0 && counts.untranslated == 0);
+    const TextRequests::Counts counts = requests.Look().records;
+    WANT(counts.asked == 100 && !counts.given && !counts.drawn && counts.Asked(TextClass::kTranslated) == 100);
     std::string joined;
     for (const TextRequests::Asked& item : requests.Ranges()) {
-        WANT(item.path == "c" && item.asked.size() <= 160 && item.given.empty());
+        WANT(item.path == "c" && item.asked.size() <= 160 && item.drawn.empty());
         joined += item.asked + ",";
     }
     std::string wanted;

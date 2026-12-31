@@ -2,9 +2,11 @@
 // the running game reads, on made-up games of every region. Without a graphics card, a window or the game.
 #include "game_text.h"
 #include "ptbr_font_rules.h"
+#include "ptbr_observation_rules.h"
 #include "ptbr_rules.h"
 
 #include "announced.h"
+#include "exit_game_assets.h"
 #include "supervised.h"
 #include "incident_report.h"
 #include "mods/mod_import.h"
@@ -345,7 +347,7 @@ void Decomposed() {
     CHECK(game.Texts(kTips)[3] == "Não: @#(2)");
 }
 
-// A text of any length is laid, and one that is wider than every line of its table is noted.
+// A text of any length is laid, and each one that is wider than every official text of its place is noted.
 void Lengths() {
     Game game;
     for (const double share : {0.0, 0.10, 0.25, 0.50, 1.00, 20.0}) {
@@ -359,7 +361,7 @@ void Lengths() {
         }
         game.Start(corpus);
         CHECK(game.Texts(kMessages) == With(own, texts));
-        CHECK(share < 1 || LinesOf(game.log, "PTBR_TEXT_OVERFLOW").size() == 1);
+        CHECK(share < 20 || LinesOf(game.log, "PTBR_TEXT_OVERFLOW").size() == texts.size());
     }
 }
 
@@ -399,21 +401,81 @@ void ChangingTheLanguage() {
     CHECK(LauncherSettings(game.settings_file()).Get(kTextLanguageKey) != "klingon");
 }
 
-// Turned on in any language, the log tells which files the game reads and changes nothing.
-void LogWithoutTranslation() {
+// Asked for in detail, the log tells each file the game reads once and whose it is; of an official language it tells nothing.
+void LogOfEveryRead() {
     const Environment asked(kLogVariable, "detail");
     Game game;
-    CHECK(game.Start(CorpusFor(), {{kTextLanguageKey, "english"}}) == -1);
+    game.Start(CorpusFor());
     CHECK(game.observed());
     // A file is told once, so the first reads are the ones to look at.
     std::string shown;
-    const std::string first = game.LogOf([&] { shown = ShowsOwnGame(game); }), again = game.LogOf([&] { game.Entry(kStory); });
+    const std::string first = game.LogOf([&] { shown = ShowsTranslation(game, "English"); }), again = game.LogOf([&] { game.Entry(kStory); });
     const std::vector<std::string> reads = LinesOf(first, "PTBR_RESOURCE_READ");
     const About about(first);
     CHECK(shown.empty() && reads.size() >= 6);
-    CHECK(std::ranges::all_of(reads, [](const std::string& line) { return FieldOf(line, "from") == "game" && FieldOf(line, "records") == "0"; }));
+    CHECK(std::ranges::all_of(reads, [](const std::string& line) { return FieldOf(line, "from") == "translation" || FieldOf(line, "records") == "0"; }));
     CHECK(std::set<std::string>(reads.begin(), reads.end()).size() == reads.size() && LinesOf(again, "PTBR_RESOURCE_READ").empty());
-    CHECK(FieldOf(SummaryOf(game.Report()), "EffectiveLanguage") == "english");
+    CHECK(FieldOf(SummaryOf(game.Report()), "EffectiveLanguage") == "portuguese_brazil");
+    CHECK(game.Start(CorpusFor(), {{kTextLanguageKey, "english"}}) == -1);
+    CHECK(!game.observed() && LinesOf(game.log, "PTBR").empty());
+}
+
+// Every official language of every version, chosen after Portuguese (Brazil) and with its log asked for: the game's files,
+// letters and code are as they were, nothing watches it, and the port's texts and the title's own labels did not change.
+void OfficialLanguagesAreLeftAlone() {
+    const Environment asked(kLogVariable, "detail");
+    const Corpus corpus = CorpusFor();
+    size_t languages = 0;
+    for (const GameBuild& build : SupportedBuilds()) {
+        Game game(BuildKey(build));
+        const std::string ini = Utf8(game.settings_file());
+        for (const TextLanguage& language : build.text_languages) {
+            const About about(BuildKey(build) + " " + std::string(language.key));
+            game.Start(corpus);
+            CHECK(SessionLog() != nullptr);
+            CHECK(game.Start(corpus, {{kTextLanguageKey, std::string(language.key)}, {kReplacedLanguageKey, ""}}) == -1);
+            tsr_ui_language_start(ini.c_str());
+            CHECK(laid.empty() && !game.observed() && !SessionLog() && !tsr_ptbr_texts() && LinesOf(game.log, "PTBR").empty());
+            CHECK(game.image == game.fonts.image && game.ArchivesAsOnDisk() && game.FilesIntact());
+            CHECK(!PortugueseBrazilSelected() && std::string_view(Tr("Text Language")) == "Text Language");
+            CHECK(GameLanguagePreference(LauncherSettings(game.settings_file())) == language.key);
+            ++languages;
+        }
+    }
+    CHECK(languages >= 5 * 5 + 3 + 2);
+    // The labels of the eight official languages, as they were before the translation: the end of the file but its checksum.
+    constexpr size_t kOfficialLabels = 621336, kChecksum = 4;
+    size_t size = 0;
+    const uint8_t* const labels = exit_game_embedded_asset(&size);
+    REQUIRE(labels && size > kOfficialLabels + kChecksum);
+    CHECK(Sha256Hex(std::span(labels + size - kChecksum - kOfficialLabels, kOfficialLabels)) == "7bb1de9122e01597c31bde1c0d86bbe08eb64f8ad730df87e9ab3cc8800601e5");
+}
+
+// The report is made in the middle of a game when it is a partial one, so it has to be a matter of milliseconds.
+void CostOfTheReport() {
+    std::vector<std::string> own;
+    std::map<size_t, std::string> translated;
+    for (size_t i = 0; i < 32000; ++i) {
+        const std::string number = std::to_string(i);
+        own.push_back("English text " + number + (i % 20 ? "" : " with %d values"));
+        translated[i] = "Texto em português " + number + (i % 20 ? "" : " com %d valores");
+    }
+    const TextRequests requests({MadeTable(kStory, own, translated)});
+    for (uint32_t i = 0; i < own.size(); i += 2) Ask(requests, 0, i), Show(requests, i % 20 ? translated[i] : "Texto em português " + std::to_string(i) + " com 7 valores");
+    const auto from = std::chrono::steady_clock::now();
+    const TextRequests::Presented seen = requests.Look();
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - from).count();
+    std::printf("note: a report on %zu texts takes %lld ms, with %zu KB of at most %zu\n", own.size(), static_cast<long long>(took), requests.memory() >> 10, requests.most_memory() >> 10);
+    CHECK(requests.list()->counts->strangers_lost == own.size() / 20 - requests.list()->stranger_places); // more texts with values than are kept
+    CHECK(seen.records.asked == own.size() / 2 && seen.records.drawn > own.size() / 2 - 1600 && seen.lines.empty());
+    CHECK(took < 2000 && requests.memory() < 5u << 20 && requests.most_memory() < 7u << 20);
+    const TextRequests full({MadeTable(kStory, own, translated)});
+    for (int i = 0; i < 1000; ++i) Show(full, "um texto comprido que nenhuma tabela do jogo tem, com muitas palavras diferentes para procurar em cada uma delas, de número " + std::to_string(i));
+    const auto again = std::chrono::steady_clock::now();
+    CHECK(full.Look().Drawn(TextClass::kUnknown) == 1000);
+    const auto slowest = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - again).count();
+    std::printf("note: a report with 1000 long texts of no table takes %lld ms\n", static_cast<long long>(slowest));
+    CHECK(slowest < 4000);
 }
 
 // The end of the log is missing after a crash; what was printed before tells the same.
@@ -558,7 +620,7 @@ constexpr Scenario kScenarios[] = {
     {36, "texts of any length", Lengths},
     {37, "the nine builds", EveryBuild},
     {38, "another language and back", ChangingTheLanguage},
-    {39, "the log without the translation", LogWithoutTranslation},
+    {39, "every read in the log, and none in an official language", LogOfEveryRead},
     {40, "a run that ends abruptly", AbruptEnd},
     {41, "counting from many threads", CountsFromManyThreads},
     {42, "the lines in a report", InAReport},
@@ -568,7 +630,7 @@ constexpr Scenario kScenarios[] = {
     {46, "a table that only one version has, with texts of another", Holds<TablesOnlyOneVersionHas>},
     {47, "texts of more lines than the game's", Holds<LargeTextsAreTold>},
     {48, "the texts the game asks for", Holds<RequestsAreTold>},
-    {49, "tables that cannot be told apart, and long lists", Holds<RequestsOfTwinsAreUnknown>},
+    {49, "long lists of requests", Holds<LongListsAreWhole>},
     {50, "started and ended many times", Holds<ManyStartsLeaveNothing>},
     {51, "either Chinese in the place of the one chosen before", Holds<BothChineseKeepTheirPlace>},
     {52, "offered as it is distributed", Holds<OfferedAsDistributed>},
@@ -610,6 +672,37 @@ constexpr Scenario kScenarios[] = {
     {90, "tables the log cannot read", Holds<UnreadableTablesChangeNothing>},
     {91, "archives that cannot be read before the translation is in place", Holds<UnreadableGamesAreNotTranslated>},
     {89, "the lines of the mods in a report", ModsInAReport},
+    {92, "texts asked for and not drawn", Holds<RequestsAreNotDrawn>},
+    {93, "texts that were drawn", Holds<DrawnTextsAreObserved>},
+    {94, "names, signs and empty texts", Holds<KeptAndEmptyTextsAreNoProblem>},
+    {95, "English on the screen", Holds<EnglishOnTheScreenIsTold>},
+    {96, "untranslated texts on the screen", Holds<UntranslatedTextsAreTold>},
+    {97, "texts with values", Holds<FilledInTextsAreKnown>},
+    {98, "texts of no table", Holds<StrangeTextsAreUnknown>},
+    {99, "the same words in two records", Holds<EqualTextsAreNoFalseAlarm>},
+    {100, "tables that cannot be told apart", Holds<AlikeTablesAreOne>},
+    {101, "the numbers of session 094", Holds<Session094IsExplained>},
+    {102, "unknown requests, by table, code and scene", Holds<UnknownRequestsAreIdentified>},
+    {103, "problems before the end of a session", Holds<ProblemsAreToldBeforeTheEnd>},
+    {104, "a report of thousands of texts", Holds<TheReportHasAnEnd>},
+    {105, "no text in the report", Holds<TheReportHoldsNoTexts>},
+    {106, "the tables of a started game", Holds<StartedGamesAreObserved>},
+    {107, "the texts of another region", Holds<RegionsAreObserved>},
+    {108, "refused texts and a refused translation", Holds<FallbacksAreTold>},
+    {109, "another language is no problem", Holds<OtherLanguagesHaveNoProblems>},
+    {110, "nothing claimed without the hooks", Holds<NothingIsClaimedWithoutHooks>},
+    {111, "widths against the official texts of the place", Holds<WidthsAreMeasuredInTheirPlace>},
+    {112, "the cost of a report on every text of the game", CostOfTheReport},
+    {113, "texts put together from others", Holds<PartsOfTextsAreKnown>},
+    {114, "Japanese and Chinese letters", Holds<OtherScriptsAreTold>},
+    {115, "transparent, dropped and presented texts", Holds<StagesAreTold>},
+    {116, "lost texts are no success", Holds<LostTextsAreNoSuccess>},
+    {117, "ids kept as numbers", Holds<IdsAreWhole>},
+    {118, "names, signs, technical texts and those of one version", Holds<DecisionsAreToldApart>},
+    {119, "a table of one version", Holds<TablesOfOneVersionAreTranslated>},
+    {120, "the batch of each text", Holds<OwnersOfTextsAreRead>},
+    {121, "the official languages of the nine versions", OfficialLanguagesAreLeftAlone},
+    {122, "the sizes of Japanese and Chinese places", Holds<RegionsAreMeasuredByTheirPlace>},
     {88, "reads while the process exits", ReadsOutliveTheDestructors},
 };
 

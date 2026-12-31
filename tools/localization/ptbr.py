@@ -21,7 +21,7 @@ translations, answers and notes go to localization/pt-BR.
     ptbr.py glossary | glossary show TEXT | approve ID | revise ID TEXT       with --why
     ptbr.py characters [ID]                who speaks how much, and the sheet of one
     ptbr.py continuity | continuity show TEXT | approve ID | revise ID TEXT   decisions, relations and story; --write
-    ptbr.py fits [--write]                 how large the game's official western texts are in each place
+    ptbr.py fits [--write]                 how large the game's official western texts are in each place; the port's list of them
     ptbr.py quality                        broken rules, and places to look at
     ptbr.py review | review settle ID --why TEXT | review ask ID TEXT         the queue; --write keeps it
     ptbr.py readings | readings read FILE  which texts were read whole as they are now; FILE has the ids that somebody has just read
@@ -61,6 +61,7 @@ import readings  # noqa: E402
 import session  # noqa: E402
 import storage  # noqa: E402
 import telemetry  # noqa: E402
+import text_widths  # noqa: E402
 import picture_pack  # noqa: E402
 import visual  # noqa: E402
 from game import Game, GameError, ROOT, sha256  # noqa: E402
@@ -283,6 +284,8 @@ def validate(run):
                 found += [(level, name, code, why) for level, code, why in
                           markup.check(records[name]['source'], text, drawable)]
                 estimates += [(markup.WARNING, name, code, why) for code, why in quality.too_large(records[name], text, widths, most)]
+                why = widths and text_widths.outside(records[name], text, widths)
+                found += [(markup.ERROR, name, 'box', why)] if why else []
         if run.args.mark_stale:
             cat.write_translations(run.language, table, entries)
     errors = [one for one in found if one[0] == markup.ERROR]
@@ -362,7 +365,7 @@ def parity(run):
     for language, tables in sorted(links.items()):
         proven = {table: {native: english for native, (english, how) in sorted(held.items()) if how in context.APPLIED and how != context.OWN} for table, held in sorted(tables.items())}
         proven.update((table, held) for table, held in read.get(language, {}).get('links', {}).items() if '@' in table)
-        own = {table: {name: {'text': entry['text'], 'state': 'reviewed' if entry['text'] else 'ignored'} for name, entry in held.items() if entry['text'] or entry['batch'] in done}
+        own = {table: {name: {'text': entry['text'], 'state': 'reviewed' if entry['text'] else 'ignored', 'batch': planner.IDS.index(entry['batch']) + 1} for name, entry in held.items() if entry['text'] or entry['batch'] in done}
                for table, held in read.get(language, {}).get('own', {}).items()}
         own, unlinked = {'own': {table: held for table, held in own.items() if held}} if own else {}, lk.unlinked(run.scans()[0], links, language)
         own.update({'unlinked': unlinked} if unlinked else {})
@@ -376,10 +379,26 @@ def parity(run):
             if lost and (absent or run.args.build):
                 raise Failed('%d proven links of %s come from versions that are not here, and writing would lose them' % (lost, language))
             cat.write_json(run.language / 'sources' / ('sources-%s.json' % language), dict({'format': 1, 'language': language, 'tables': kept}, **own))
+    owners = _owners(run)
+    run.write('sources/owners.json', owners)
+    if run.args.write:
+        cat.write_json(run.language / 'sources' / 'owners.json', owners)
     run.write('editions.json', {'format': 1, 'what': 'what the port shows of each edition, by the batch that owns the text', 'rows': editions, 'refused': refusals})
     run.write_text('parity.md', _parity_markdown(rows, refused) + _editions_markdown(editions))
     print('parity: %d tables of other regions, %d of %d texts with a proven English one, %d left out as ambiguous or conflicting' % (
         len(rows), sum(row['linked'] for row in rows), sum(row['texts'] for row in rows), len(refused)))
+
+
+def _owners(run):
+    """What the log says of a text besides its id: the batch that owns it, a digit for each in the order of the ids or one for a
+    whole table, and why it stays as the game has it."""
+    file = run.context / 'KEPT.json'
+    records, reasons, tables, kept = run.game_records(), cat.read_json(file)['records'] if file.is_file() else {}, {}, {}
+    for table, entries in sorted(run.translations().items()):
+        digits = ''.join(str(planner.IDS.index(planner.owner(records[name])) + 1) if name in records else str(len(planner.IDS)) for name in sorted(entries))
+        tables[table] = digits[0] if len(set(digits)) == 1 else digits
+        kept.update((name, reasons[name]) for name, entry in entries.items() if entry['state'] == 'ignored' and name in reasons)
+    return {'format': 1, 'tables': tables, 'kept': dict(sorted(kept.items()))}
 
 
 def _links_lost(file, kept, needed):
@@ -854,6 +873,10 @@ def fits(run):
     run.write('fits.json', held)
     if run.args.write and whole:
         cat.write_json(run.context / FITS, held)
+        if Path(run.language).resolve() == LANGUAGE.resolve():
+            largest = quality.largest(run.game_records(), widths, held)
+            found = text_widths.limits(run.game_records(), run.translations(), widths, largest)
+            storage.write(ROOT / text_widths.FILE, text_widths.as_source(found, text_widths.most_lines(largest)).encode('utf-8'))
     print('fits: %d places of %d tables' % (sum(map(len, places.values())), len(places)))
 
 
@@ -1132,7 +1155,7 @@ def main(argv=None):
             return 1
     try:
         run = Run(args)
-        storage.start([run.out, run.cache, run.language])
+        storage.start([run.out, run.cache, run.language] + [(ROOT / text_widths.FILE).parent] * (args.command == 'fits' and args.write))
         for name in {'all': ALL, 'reports': BRIEF}.get(args.command, (args.command,)):
             began = time.perf_counter()
             COMMANDS[name](run)

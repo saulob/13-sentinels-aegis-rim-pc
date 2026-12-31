@@ -33,6 +33,8 @@ void tsrgpu_set_picture_size(uint32_t width, uint32_t height);
 /* Covers with black what that picture shows outside its middle part of this shape, 0 for nothing, until told otherwise.
  * Any thread. */
 void tsrgpu_cover_outside(float kept);
+/* The count of presented game frames, which only grows. */
+const uint64_t *tsrgpu_presented_frames(void);
 /* Function for an imported NID ("NID#lib"), or 0 when the video core does not provide it. */
 uintptr_t tsrgpu_resolve(const char *scoped_nid);
 /* Called first by the loader's fault handler: 1 when a GPU page-tracking fault was handled. */

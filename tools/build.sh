@@ -64,6 +64,7 @@ linux_tests=(
     tsr-localization-tests
     tsr-descriptor-reads-tests
     tsr-text-watch-tests
+    tsr-text-layout-tests
     tsr-ptbr-runtime-tests
     tsr-ptbr-counterproofs
     tsr-ptbr-tools-tests
@@ -132,6 +133,7 @@ linux_tests=(
     tsr-ultrawide-title-counterproofs
     tsr-skip-intro-scene-tests
     tsr-exit-game-editions-tests
+    tsr-ptbr-title-alignment-tests
     tsr-window-flow-tests
     tsr-exit-game-tests
     tsr-game-feature-tests

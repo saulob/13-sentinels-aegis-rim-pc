@@ -34,7 +34,8 @@ Japan 1.00 has 129 records of battle tutorials and objectives in 40 tables `batt
 else. The same function shows the same step in both, in the same order; that links them to the texts of `scripttext`.
 
 The game takes every text out of a table by `mov rax|rsi, [table + number * 8 + 0x20]`, right after it compares the number
-with the count, at ten places per version. Seven of them pass it on to a text element.
+with the count, at ten places per version. Only one of them runs, `GetText`; nothing calls the
+functions of the others.
 
 ## Scripts: `RSC` and `RSF`
 
@@ -95,8 +96,28 @@ From the code of `CUSA19610-1.00`; addresses are of that version.
 | Automatic break (0x66fe60) | Only in an element with a width at +0x1c0; at the last space that fits, at most 32 of them. A word is never split |
 | Limit of characters | Only in an element with one at +0x1cc |
 
-An element's width is set by the code that makes it, not by a file, so a table does not tell the width of its box.
-`quality` therefore compares each translation with the texts the game itself has in the same place, in any official
+`CUSA19610-1.02` has the width at +0x1d4 and also breaks after a hyphen that follows a space. An element's width is set by
+the code that makes it, mostly out of an entry of `dbreg/dbreg.drg` whose number differs between versions.
+
+| Place | Width | Where the code applies it | Held by |
+| --- | --- | --- | --- |
+| Thought cloud (`cloudfixname`, `cloudthink`) | 465, by shrinking the text | All nine builds | `text_widths.py`, `validate` |
+| Added line of a thought cloud | 500, one break | `CUSA19610`, `CUSA19620`, and only for a text without its own | the line above is narrower |
+| Name of a place in the records (`stagename`, field 4 of `historylist`) | 610, one break | `CUSA19610`, `CUSA19620`, and only in French, Spanish, German and Italian | `text_widths.py`, `validate` |
+| Description in the archive | 1270 | | nothing: the text wraps |
+| Message box | 852, one break | | the official texts |
+| Help of a skill | 1170, 1709 or 536 | | the official texts |
+
+The slot the translation runs in (English, Japanese or Chinese) is never given the column of the places: 610 is held there
+as the width of the same screen, an estimate. `CUSA10602-1.00` and `CUSA18093-1.00` have no entry of 610 or of 500 at all, and
+`CUSA10602-1.03` and `1.04` read 610 behind a language test that always says no.
+
+Those two first versions of Japan and Asia break a text while they lay its letters out (0x6030a0 and 0x675990), at the
+first space after the width; no code of theirs gives a cloud such a width.
+
+`tests/text_layout_tests.cpp` runs each build's own routines over the clouds and places of its own tables. Names of characters,
+titles, tutorials and the battle's bonuses and plans have no width: they are drawn on one line as they are. For those
+`quality` compares each translation with the texts the game itself has in the same place, in any official
 western language: the widest line and the most lines there. `tests/game_text.h` lays texts out by these rules.
 
 ## Fonts
@@ -116,10 +137,24 @@ U+2013 is missing in Japan and Asia and U+2014 in Japan; the port draws `-` and 
 The marks of the western fonts are taken from their own letters; the others get drawn ones. The records are in the
 executable, one address per version.
 
+## Tables without a reader
+
+Read from the code of all nine versions; `tests/text_watch_tests.c` checks the calls.
+
+| Tables | Shown to the player |
+| --- | --- |
+| `battlecustumdescript`, `buffname`, `chartname`, `chartexp`, `shotname`, `skillname`, `battlerankhelp`, `battlerankname` | Never: not loaded |
+| `dramaname`, `battlestagename`, `battlestagetime`, `battlecustumname` | Never: loaded, and nothing calls what reads them |
+| `battlebonushelp`, `unitname`, `weaponname` of enemies | No use on a screen was found |
+| `saveplacelist` | Empty |
+| `cloudthink` | In Japan alone, below number 1300; the rest are tests |
+
 ## What is not known
 
-- The size of each box. A text that is larger than every official one in its place is an alert, not a proven fault.
-- What the player sees. The port knows which texts are given to a screen element, not whether that element is shown.
+- How much of the screen a text without a width may take. One larger than every official one there is an alert, not a
+  proven fault.
+- What the player sees. The port knows which texts the game's draw queue took, not where they end up: the camera, what
+  covers them and the edge of the screen are decided later, on another thread.
 - The names of the other battle script commands, the second value of a command, and the 16 values of a function.
 - What the marks on many signs, screens and papers of the scenery would say: they cannot be read in the original either.
   [PICTURES.json](../localization/pt-BR/context/PICTURES.json) has what was decided about every picture.

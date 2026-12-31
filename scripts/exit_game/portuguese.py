@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """The title menu in Brazilian Portuguese: NOVO JOGO, CARREGAR JOGO, SAIR DO JOGO and APERTE UM BOTÃO.
 
-The words are set from the title's own letters inside the sprites each version's title already has, so the result works
-with the game's own layout. Exit Game's row and the write-on strokes that show through the new letters are entries of
-assets/exit_game/title-labels.bin, tried before the original languages' ones.
+The words are set from the title's own letters at their own size. NOVO, CARREGAR and SAIR DO JOGO have sprites as wide as
+they are, in atlas space the title does not sample; the layout edits that draw them, each phrase centred on the menu's
+axis, are entries of assets/exit_game/title-labels.bin, tried before the original languages' ones. The bold
+sprites of NEW and LOAD and the thin NEW keep words that fit them, for a title.mbs those entries do not know.
 
     portuguese.py <USA 1.00 folder> --japan DIR --japan-update DIR... --asia DIR [--cache DIR] [--asset FILE] [--pack FILE]
 """
 import argparse
 import copy
+import math
 import struct
 import sys
 import zlib
@@ -30,11 +32,16 @@ import picture_pack  # noqa: E402
 import title_layout as tl  # noqa: E402
 
 WORDS = {'NEW': 'NOVO', 'LOAD': 'CARREGAR', 'GAME': 'JOGO', 'PRESS ANY BUTTON': 'APERTE UM BOTÃO'}
-EXIT_WORD = 'SAIR DO'
+EXIT_LABEL = 'SAIR DO JOGO'
 KEY = 'ptbr-'
 STROKE = {lb.BOLD: 15, lb.THIN: 5.5}
 WIDENED = {lb.BOLD: .38, lb.THIN: .8}  # how much of a squeezed letter's lost stroke is given back
 LETTER_EDGE = 3
+THIN_MARGIN, PLATE_MARGIN, PLATE_OVERLAP = 6, 28, 2
+SHADOW = 1.0  # layout units right and down
+ROWS = {'NEW': 0, 'LOAD': 1}
+LIGHT_STEPS = 4  # places a letter's light stops at between two frames of the layout
+LIGHT_FRAMES, LOOP_START = 17, 4
 
 
 def resized(cover, width, height):
@@ -116,24 +123,6 @@ def redrawn_row(crop, kind, text, pools):
     return lb.to_rgba(plate * (1 - letters))
 
 
-def redraw(lang, pools):
-    """(the atlas, the whole texture file) with the rows in Portuguese."""
-    atlas, data = lang.rgba.copy(), bytearray(lang.ftx)
-    for uv, (kind, text) in lang.sources.items():
-        if text not in WORDS:
-            continue
-        x0, y0, x1, y1 = lang.uv_rect(uv)
-        atlas[y0:y1, x0:x1] = redrawn_row(lang.crop(uv), kind, text, pools)
-    blocks = lambda a: a.reshape(lang.H // 4, 4, lang.W // 4, 4, 4).transpose(0, 2, 1, 3, 4)
-    old, new = blocks(lang.rgba), blocks(atlas)
-    changed = np.argwhere((old != new).any((2, 3, 4)))
-    coded = bc7.encode_blocks(new[changed[:, 0], changed[:, 1]].reshape(-1, 16, 4))
-    for k, (by, bx4) in enumerate(changed):
-        at = lang.tex['data'] + ftex.tiled_offset(int(bx4), int(by), lang.tex['pitch'] // 4)
-        data[at:at + 16] = coded[16 * k:16 * k + 16]
-    return atlas, bytes(data)
-
-
 def letter_spans(crop):
     return bx.letters(bx.holes(crop)[0])
 
@@ -189,36 +178,277 @@ def reference_of(lang, original, others, labels):
     raise SystemExit(f'{lang.key}: no blocks tell its atlas from the others')
 
 
-def close_set(pools):
-    """The pools a little narrower and closer: the label must fit in the space the atlases have left."""
+def ink_box(rgba, style):
+    """The visible letters of a sprite: (left, top, right, bottom) in texels."""
+    ink = lb.ink_of(rgba, style) > .25
+    xs, ys = np.nonzero(ink.any(0))[0], np.nonzero(ink.any(1))[0]
+    return int(xs[0]), int(ys[0]), int(xs[-1]) + 1, int(ys[-1]) + 1
+
+
+def native_sprites(lang, text):
+    """{style: UV record} of a word of the menu."""
+    return {kind: uv for uv, (kind, word) in lang.sources.items() if word == text}
+
+
+def word_gap(pool, word, game):
+    """Texels between the word and JOGO as the title's own letters space them; `game` is JOGO's own width."""
+    _, _, left, right = lb.set_text(pool, f'{word} {WORDS["GAME"]}')
+    _, _, word_left, word_right = lb.set_text(pool, word)
+    return right - left - (word_right - word_left) - game
+
+
+def full_size_art(lang, pools):
+    """{(style, text): sprite} of the words that need more room than the native sprites."""
     out = {}
     for style, pool in pools.items():
-        out[style] = near = copy.copy(pool)
-        near.space = pool.space * .6
-        near.glyphs = {c: lb.Glyph(c, resized(g.cover, round(g.width * .83), g.cover.shape[0]), g.top, g.source) for c, g in pool.glyphs.items()}
-        near.sides = {c: (a - 1.5, b - 1.5) for c, (a, b) in pool.sides.items()}
+        game = lang.redrawn[0][slice(*lang.uv_rect(native_sprites(lang, 'GAME')[style])[1::2]), slice(*lang.uv_rect(native_sprites(lang, 'GAME')[style])[0::2])]
+        left, _, right, _ = ink_box(game, style)
+        template = lang.crop(native_sprites(lang, 'LOAD')[style])
+        cap = ink_box(template, style)[1]
+        for text in (WORDS['NEW'], WORDS['LOAD'], EXIT_LABEL):
+            line = lb.set_text(pool, text)
+            if style == lb.THIN:
+                out[style, text] = lb.thin_row(template, cap, *line, THIN_MARGIN, THIN_MARGIN)
+                continue
+            after = PLATE_MARGIN
+            if text != EXIT_LABEL:  # its plate goes on to JOGO's
+                after = word_gap(pool, text, right - left) - (left - lb.plate_box(game[:, :, 3] / 255.)[2]) + PLATE_OVERLAP
+            out[style, text] = lb.bold_row(template, cap, *line, PLATE_MARGIN, after)
     return out
 
 
-def entry_of(variants, pools, own):
+def put(atlas, rect, image):
+    x0, y0, x1, y1 = rect
+    atlas[y0 // 4 * 4:(y1 + 3) // 4 * 4, x0 // 4 * 4:(x1 + 3) // 4 * 4] = 0
+    atlas[y0:y1, x0:x1] = image
+
+
+def place_art(variants, art):
+    """{(style, text): atlas rect} in space no layout samples. The thin Exit Game label is wider than all of it: it also takes
+    the place of the thin LOAD, which the edited layouts do not sample."""
+    lang = variants[0]
+    thin_load = native_sprites(lang, 'LOAD')[lb.THIN]
+    used = np.logical_or.reduce([bx.used_texels(v) for v in variants])
+    freed = np.logical_or.reduce([bx.used_texels(v, {native_sprites(v, 'LOAD')[lb.THIN]}) for v in variants])
+    rects = {}
+    order = [(lb.THIN, EXIT_LABEL)] + sorted((k for k in art if k != (lb.THIN, EXIT_LABEL)), key=lambda k: -art[k].shape[1])
+    for key in order:
+        height, width = art[key].shape[:2]
+        ((x, y),) = bx.place(lang, freed if key == order[0] else used, [art[key]])
+        rects[key] = (x, y, x + width, y + height)
+        for taken in (used, freed):
+            taken[max(0, y - 8):y + height + 8, max(0, x - 8):x + width + 8] = True
+    assert lang.uv_rect(thin_load)[2] > lang.uv_rect(thin_load)[0]
+    return rects
+
+
+def redraw(variants, pools):
+    """(the atlas, the whole texture file, the new sprites' rects and art): the native sprites and the new ones in Portuguese."""
+    lang = variants[0]
+    atlas = lang.rgba.copy()
+    for uv, (kind, text) in lang.sources.items():
+        if text in WORDS:
+            row = redrawn_row(lang.crop(uv), kind, text, pools)
+            put(atlas, lang.uv_rect(uv), row * ((kind, text) != (lb.THIN, 'LOAD')))  # the label goes there, with nothing around it
+    lang.redrawn = (atlas,)
+    art = full_size_art(lang, pools)
+    rects = place_art(variants, art)
+    for key, image in art.items():
+        x0, y0, x1, y1 = rects[key]  # unused art lies in the free space: filtering would show it at the sprite's edge
+        atlas[max(0, y0 - 4):y1 + 4, max(0, x0 - 4):x1 + 4] = 0
+        if key[1] != EXIT_LABEL:
+            put(atlas, rects[key], image)
+    data = bytearray(lang.ftx)
+    blocks = lambda a: a.reshape(lang.H // 4, 4, lang.W // 4, 4, 4).transpose(0, 2, 1, 3, 4)
+    old, new = blocks(lang.rgba), blocks(atlas)
+    changed = np.argwhere((old != new).any((2, 3, 4)))
+    coded = bc7.encode_blocks(new[changed[:, 0], changed[:, 1]].reshape(-1, 16, 4))
+    for k, (by, bx4) in enumerate(changed):
+        at = lang.tex['data'] + ftex.tiled_offset(int(bx4), int(by), lang.tex['pitch'] // 4)
+        data[at:at + 16] = coded[16 * k:16 * k + 16]
+    return atlas, bytes(data), rects, art
+
+
+def centred(parts, middle):
+    """Layout rects of sprites set side by side: [(sprite size, its ink box, texels before its ink)], their ink as a whole
+    centred on the axis and on the band's middle."""
+    unit = bx.PX_PER_UNIT
+    total = sum(box[2] - box[0] + gap for _, box, gap in parts)
+    top, bottom = min(box[1] for _, box, _ in parts), max(box[3] for _, box, _ in parts)
+    x, y0, out = -total / 2, middle - (top + bottom) / 2 / unit, []
+    for (width, height), box, gap in parts:
+        x0 = (x + gap - box[0]) / unit
+        out.append((x0, y0, x0 + width / unit, y0 + height / unit))
+        x += gap + box[2] - box[0]
+    return out
+
+
+def band_middles(lay, geo):
+    """The middle of each row's band."""
+    first = [s for s in lay.element_sprites(bx.layer_elements(lay, lay.part_index('NEW_GAME_00'), 0)[0]) if s['kind'] != tl.TEXTURED]
+    bands = [lay.bounds(tl.POSITIONS, s['pos']) for s in first]
+    rows = [(y0 + y1) / 2 for x0, y0, x1, y1 in bands if x0 < 0 < x1 and y1 - y0 == geo['pitch'] and y0 <= geo['origin'] <= y1]
+    assert len(set(rows)) == 1, bands
+    return [rows[0] + r * geo['pitch'] for r in range(3)]
+
+
+def native_waves(lang, lay, name, spans):
+    """How a row of the title lights up: [per span, a word and the part of its width, [per frame, how much of the letters
+    there each group of strokes covers, white and black in turn]]."""
+    native = copy.copy(lang)
+    native.layout = lay
+    frames = bx.plate_frames(lay, lay.part_index(name))
+    white, _ = bx.colour_roles(lay)
+    plates = sorted((s for s in lay.element_sprites(frames[0]) if s['kind'] == tl.TEXTURED), key=lambda s: lay.bounds(tl.POSITIONS, s['pos'])[0])
+    grids = []
+    for plate in plates:
+        hole, _ = bx.holes(native.crop(plate['uv']))
+        x0, y0, x1, y1 = lay.bounds(tl.POSITIONS, plate['pos'])
+        columns = np.nonzero(hole.any(0))[0]
+        grids.append((hole, x0, y0, hole.shape[1] / (x1 - x0), hole.shape[0] / (y1 - y0), columns[0], columns[-1] + 1))
+    waves = [[] for _ in spans]
+    for e in frames:
+        covered, last = [], None
+        for s in (s for s in lay.element_sprites(e) if s['kind'] != tl.TEXTURED):
+            if (s['colour'] in white) != last:
+                last = s['colour'] in white
+                covered.append([np.zeros(hole.shape, bool) for hole, *_ in grids])
+            x0, y0, x1, y1 = lay.bounds(tl.POSITIONS, s['pos'])
+            for lit, (_, left, top, sx, sy, _, _) in zip(covered[-1], grids):
+                c0, c1, r0, r1 = (max(0, round(v)) for v in ((x0 - left) * sx, (x1 - left) * sx, (y0 - top) * sy, (y1 - top) * sy))
+                lit[r0:r1, c0:c1] = True
+        for wave, (word, start, end) in zip(waves, spans):
+            hole, *_, first, past = grids[word]
+            part = slice(int(first + start * (past - first)), int(math.ceil(first + end * (past - first))))
+            wave.append([float(lit[word][:, part][hole[:, part]].mean()) for lit in covered])
+    return waves
+
+
+def light_steps(waves):
+    """The waves in steps of LIGHT_STEPS. A stroke only grows, black after white, and the two frames after the loop are the
+    ones it starts again with."""
+    steps = [[round(LIGHT_STEPS * share) for share in frame] for frame in waves]
+    if len(steps) == LIGHT_FRAMES:
+        for again, start in ((-2, LOOP_START), (-1, LOOP_START + 1)):
+            white, black, *later = steps[start]
+            assert not any(later), steps
+            steps[again] = [LIGHT_STEPS, LIGHT_STEPS, white, black][:len(steps[again])]
+            assert len(steps[again]) == 4 or not black, steps
+    turned = steps if len(steps) == LIGHT_FRAMES else steps[::-1]  # chosen, the light goes out
+    assert all(a <= b for before, after in zip(turned, turned[1:]) for a, b in zip(before, after)), steps
+    assert all(black <= white for frame in steps for white, black in zip(frame[::2], frame[1::2])), steps
+    return steps
+
+
+def light_row(lang, lay, original, name, plates, suffixes=('_00', '_01', '_P00', '_P01')):
+    """The write-on of a row for its new letters, each swept from its left side in the native rhythm at its place in the word.
+    The game moves every sprite of a frame towards the one with its number in the next, so all frames list the same strokes."""
+    parts = [lay.part_index(name + suffix) for suffix in suffixes]
+    drawn = [e for p in parts for e in bx.plate_frames(original, p)]
+    strokes = [s for e in drawn for s in original.element_sprites(e) if s['kind'] != tl.TEXTURED]
+    taken = {s['pos'] for e in drawn for s in lay.element_sprites(e) if s['kind'] == tl.TEXTURED}
+    free = sorted({s['pos'] for s in strokes} - taken)
+    others = lay.users(set(range(lay.count(tl.PARTS))) - set(parts))
+    assert not set(free) & {lay.sprite(i)['pos'] for i in others}, name
+    assert len({(s['kind'], s['info'], s['tex'], s['uv']) for s in strokes}) == 1, name
+    colours = [min(role) for role in bx.colour_roles(lay)]
+    letters, spans = [], []
+    native_words = sum(s['kind'] == tl.TEXTURED for s in original.element_sprites(drawn[0]))
+    whole = min(r[0] for _, r in plates), max(r[2] for _, r in plates)
+    for word, (image, rect) in enumerate(plates):
+        hole, _ = bx.holes(image)
+        unit = (rect[2] - rect[0]) / hole.shape[1]
+        runs = bx.letters(hole)
+        first, past = runs[0][0], runs[-1][1]
+        for x0, x1, y0, y1 in runs:
+            quads = [free.pop(0) for _ in range(LIGHT_STEPS + 1)]
+            for step, quad in enumerate(quads):
+                right = x0 + (x1 - x0) * step / LIGHT_STEPS
+                lay.set_quad(tl.POSITIONS, quad, tl.rect_points(rect[0] + x0 * unit, rect[1] + y0 * unit, rect[0] + right * unit, rect[1] + y1 * unit))
+            letters.append(quads)
+            spans.append((min(word, native_words - 1), (x0 - first) / (past - first), (x1 - first) / (past - first)))
+    bounds = [whole[0], min(r[1] for _, r in plates), whole[1], max(r[3] for _, r in plates)]
+    done = {}
+    for suffix in suffixes:
+        waves = [light_steps(wave) for wave in native_waves(lang, original, name + suffix, spans)]
+        for k, e in enumerate(bx.plate_frames(original, original.part_index(name + suffix))):
+            lit = [(quads[wave[k][group]], colours[group % 2]) for group in range(len(waves[0][k])) for quads, wave in zip(letters, waves)]
+            assert done.setdefault(e, lit) == lit, (name, e)
+            first, count = original.element(e)
+            start = first + count - native_words - len(lit)
+            assert start >= first, (name, e)
+            for slot, (quad, colour) in enumerate(lit):
+                lay.set_sprite(start + slot, pos=quad, colour=colour)
+            lay.write(tl.ELEMENTS, e, 0, struct.pack('<4f', *bounds))
+            lay.write(tl.ELEMENTS, e, 16, struct.pack('<I', start))
+            lay.write(tl.ELEMENTS, e, 22, struct.pack('<H', first + count - start))
+
+
+def set_menu(lang, rects, art):
+    """The layout of one version with the three rows in Portuguese."""
+    original = tl.Layout(lang.layout.original)
+    lay = lang.layout = tl.Layout(lang.layout.original)
+    geo = bx.geometry(original)
+    middles = band_middles(original, geo)
+    game_uv = native_sprites(lang, 'GAME')
+    crop = lambda uv: (lambda r: lang.redrawn[0][r[1]:r[3], r[0]:r[2]])(lang.uv_rect(uv))
+    size = lambda image: (image.shape[1], image.shape[0])
+    for text, row in ROWS.items():
+        uvs, name, plates = native_sprites(lang, text), f'{text}_GAME', []
+        for style in (lb.THIN, lb.BOLD):
+            word, game = art[style, WORDS[text]], crop(game_uv[style])
+            word_box, game_box = ink_box(word, style), ink_box(game, style)
+            gap = word_gap(lang.pools[style], WORDS[text], game_box[2] - game_box[0])
+            word_rect, game_rect = centred([(size(word), word_box, 0), (size(game), game_box, gap)], middles[row])
+            if style == lb.THIN:
+                for uv, rect in ((uvs[style], word_rect), (game_uv[style], game_rect)):
+                    shown = geo['rows'][row][uv]
+                    lay.set_quad(tl.POSITIONS, shown['main']['pos'], tl.rect_points(*rect))
+                    lay.set_quad(tl.POSITIONS, shown['shadow']['pos'], tl.rect_points(*(v + SHADOW for v in rect)))
+            else:
+                for uv, rect in ((uvs[style], word_rect), (game_uv[style], game_rect)):
+                    (plate,) = [s for s in geo['plates'][row] if s['uv'] == uv]
+                    lay.set_quad(tl.POSITIONS, plate['pos'], tl.rect_points(*rect))
+                plates = [(word, word_rect), (game, game_rect)]
+            lay.set_quad(tl.UVS, uvs[style], bx.uv_points(lang, rects[style, WORDS[text]]))
+        light_row(lang, lay, original, name, plates)
+    bold, thin = art[lb.BOLD, EXIT_LABEL], art[lb.THIN, EXIT_LABEL]
+    (plate3,), (main3,) = (centred([(size(image), ink_box(image, style), 0)], middles[2]) for style, image in ((lb.BOLD, bold), (lb.THIN, thin)))
+    plate2 = next(s for s in geo['plates'][1] if s['uv'] == native_sprites(lang, 'LOAD')[lb.BOLD])
+    bx.edit_layout(lang, geo, bx.uv_points(lang, rects[lb.BOLD, EXIT_LABEL]), bx.uv_points(lang, rects[lb.THIN, EXIT_LABEL]),
+                   plate3, main3, tuple(v + SHADOW for v in main3), plate2, bold, bx.native_rhythm(lang, original))
+    light_row(lang, lay, original, 'EXTRA_GAME', [(bold, plate3)], ('_P00', '_P01'))
+    return plate3, main3
+
+
+def check_atlas_use(lang, rects):
+    """Nothing the edited layout still samples lies under the label's own regions."""
+    own = {rects[lb.BOLD, EXIT_LABEL], rects[lb.THIN, EXIT_LABEL]}
+    sprites = [lang.layout.sprite(i) for i in range(lang.layout.count(tl.SPRITES))]
+    for x0, y0, x1, y1 in {lang.uv_rect(s['uv']) for s in sprites if s['kind'] == tl.TEXTURED and s['tex'] == bx.TEXT_TEXTURE} - own:
+        assert not any(x0 < c and a < x1 and y0 < d and b < y1 for a, b, c, d in own), (lang.key, (x0, y0, x1, y1))
+
+
+def entry_of(variants, pools):
     """The asset entry of one atlas: Exit Game's label, and per layout its edits."""
-    drawn = []
+    atlas, ftx, rects, art = variants[0].redrawn
+    drawn, placed = [], []
     for lang in variants:
         lang_pt = copy.copy(lang)
-        lang_pt.key, lang_pt.label, lang_pt.segments = KEY + lang.suffix, EXIT_WORD, {}
-        for uv, (kind, text) in lang.sources.items():
-            widths = {c: g.width - 4 for c, g in pools[lb.THIN if kind != lb.BOLD else lb.BOLD].glyphs.items()}
-            lang_pt.segments[uv] = lb.segment(lang.crop(uv), lb.THIN if kind == lb.THIN else lb.BOLD, text, '', widths)
-        lang_pt.rgba, lang_pt.ftx = lang.redrawn
-        lang_pt.layout = tl.Layout(lang.layout.original)
-        lang_pt.rhythm_of = lang
-        drawn.append(lang_pt)
-    plan = bx.plan(drawn, close_set(pools), own)
-    for lang, lang_pt in zip(variants, drawn):
-        plates = {uv: letter_spans(lang.crop(uv)) for uv, (kind, text) in lang.sources.items() if kind != lb.THIN and text in WORDS}
+        lang_pt.key, lang_pt.pools = KEY + lang.suffix, pools
+        placed.append(set_menu(lang_pt, rects, art))
+        plates = {uv: letter_spans(lang.crop(uv)) for uv, (kind, text) in lang.sources.items() if kind != lb.THIN and text == 'PRESS ANY BUTTON'}
         widen_strokes(lang_pt.layout, lang, plates)
-    plan['edits'] = [lang.layout.byte_edits() for lang in drawn]
-    return drawn, plan
+        check_atlas_use(lang_pt, rects)
+        lang_pt.rgba, lang_pt.ftx = atlas, ftx
+        drawn.append(lang_pt)
+    labels = [(rects[style, EXIT_LABEL], art[style, EXIT_LABEL]) for style in (lb.BOLD, lb.THIN)]
+    with_label = atlas.copy()
+    for rect, image in labels:
+        put(with_label, rect, image)
+    return drawn, dict(atlas=with_label, regions=[bx.encode_region(drawn[0], with_label, rect) for rect, _ in labels],
+                       edits=[lang.layout.byte_edits() for lang in drawn], bold=labels[0][1], thin=labels[1][1], rects=placed,
+                       bold_rect=labels[0][0], thin_rect=labels[1][0])
 
 
 def without_portuguese(asset):
@@ -290,11 +520,11 @@ def main():
     pools = portuguese_pools(pools)
     versions, results, redrawn = titles(a), [], []
     for _, variants in versions:
-        art = redraw(variants[0], pools)
+        art = redraw(variants, pools)
         for lang in variants:
             lang.redrawn = art
         redrawn.append(picture_pack.target(picture_pack.OWN_ICONS, bytes(variants[0].ftx), art[1]))
-        results.append(entry_of(variants, pools, {}))
+        results.append(entry_of(variants, pools))
     for i, (drawn, plan) in enumerate(results):
         others = letters + [v[0] for _, v in versions] + [d[0] for j, (d, _) in enumerate(results) if j != i]
         others = [o for o in others if o.tex['width'] == drawn[0].tex['width']]

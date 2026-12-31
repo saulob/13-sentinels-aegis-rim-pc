@@ -113,6 +113,7 @@ inject(${page} [=[!checked_->fonts_told && localization::PortugueseBrazilSelecte
 inject(${page} [=[checked_->language != GameLanguagePreference(settings_)]=]
     [=[ptbr_page_defect != PTBR_PAGE_KEEPS_THE_CHECK && checked_->language != GameLanguagePreference(settings_)]=])
 set(runtime launcher/mods/mod_runtime.cpp)
+inject(${runtime} [=[(chosen && localization::LogRequested())]=] [=[((chosen || ptbr_defect == PTBR_LOG_IN_ANY_LANGUAGE) && localization::LogRequested())]=])
 inject(${runtime} [=[options.text_language = game_language;]=] [=[options.text_language = ptbr_defect == PTBR_OTHER_CHINESE ? std::string_view(text_language) : std::string_view(game_language);]=])
 inject(${runtime} [=[        ready = start.overlay(]=] [=[        if (ptbr_defect == PTBR_ONE_ARCHIVE_ONLY && &archive != &overlay.archives.front()) continue;
         if (ptbr_defect == PTBR_ARCHIVE_TWICE) start.overlay(("/app0/" + archive.archive).c_str(), archive.length, patches.data(), patches.size());
@@ -123,7 +124,7 @@ inject(${runtime} [=[    start.clear_overlays();
 inject(${runtime} [=[        std::printf("mods: the game's reads]=] [=[        if (ptbr_defect == PTBR_WATCH_STOPS_THE_START) throw;
         std::printf("mods: the game's reads]=])
 inject(${runtime} [=[                made.entries.push_back({file.path, std::move(file.data), std::move(file.generated)});]=]
-    [=[                if (ptbr_defect == PTBR_PREPARED_NOT_USED && file.records && translated.size() == 1) continue;
+    [=[                if (ptbr_defect == PTBR_PREPARED_NOT_USED && file.records && translation.files.size() == 1) continue;
                 made.entries.push_back({file.path, std::move(file.data), std::move(file.generated)});]=])
 inject(${runtime} [=[for (const localization::PreparedLetter& letter : letters) std::memcpy(]=]
     [=[for (const localization::PreparedLetter& letter : letters) if (ptbr_defect != PTBR_LETTERS_NOT_WRITTEN) std::memcpy(]=])
@@ -142,8 +143,48 @@ inject(launcher/localization/translation_log.cpp [=[read.exchange(true, std::mem
 
 inject(launcher/localization/translation_log.cpp [=[text(name, texts.asked ? std::to_string(value) : "unknown")]=]
     [=[text(name, texts.asked || ptbr_defect == PTBR_OBSERVED_CLAIMED ? std::to_string(value) : "unknown")]=])
-inject(launcher/localization/text_requests.cpp [=[counts.untranslated += !translated;]=] [=[counts.untranslated += !translated && ptbr_defect != PTBR_UNTRANSLATED_HIDDEN;]=])
-inject(launcher/localization/text_requests.cpp [=[if (heads[{table.bytes, table.records}] == 1)]=] [=[if (heads[{table.bytes, table.records}] == 1 || ptbr_defect == PTBR_TWINS_KEPT)]=])
+set(log launcher/localization/translation_log.cpp)
+inject(${log} [=[observed("RequestedUntranslated", problems]=] [=[observed("RequestedUntranslated", ptbr_defect == PTBR_UNTRANSLATED_HIDDEN ? 0 : problems]=])
+inject(${log} [=[if (requests_ && held.scenes[number])]=] [=[if (requests_ && held.scenes[number] && ptbr_defect != PTBR_SCENE_NOT_NOTED)]=])
+inject(${log} [=[    size_t told = 0, unknown = 0;]=] [=[    size_t told = 0, unknown = 0;
+    if (partial && ptbr_defect == PTBR_PROBLEMS_ONLY_AT_THE_END) return;]=])
+inject(${log} [=[if (++count > (explained ?]=] [=[if (++count > (ptbr_defect == PTBR_REPORT_WITHOUT_END ? SIZE_MAX : explained ?]=])
+inject(${log} [=[request : requests_->UnknownRequests()) {]=] [=[request : requests_->UnknownRequests()) {
+        if (ptbr_defect == PTBR_REQUESTS_NOT_IDENTIFIED) break;]=])
+inject(${log} [=[requests_ && translating_) TellTexts]=] [=[requests_ && (translating_ || ptbr_defect == PTBR_OTHER_LANGUAGES_TOLD)) TellTexts]=])
+
+set(requests launcher/localization/text_requests.cpp)
+inject(${requests} [=[if (table.classes[record] != twin.classes[record])]=] [=[if (ptbr_defect != PTBR_TWINS_KEPT && table.classes[record] != twin.classes[record])]=])
+inject(${requests} [=[seen.records.drawn += Has(drawn, table, record);]=] [=[seen.records.drawn += ptbr_defect != PTBR_DRAWS_NOT_COUNTED && (ptbr_defect == PTBR_REQUESTED_AS_OBSERVED || Has(drawn, table, record));]=])
+inject(${requests} [=[return owner.original ? TextClass::kRenderedOriginal]=] [=[return owner.original && ptbr_defect != PTBR_ENGLISH_AS_TRANSLATED ? TextClass::kRenderedOriginal]=])
+inject(${requests} [=[(owner->original ? 200 :]=] [=[(owner->original ? (ptbr_defect == PTBR_ENGLISH_BEFORE_PORTUGUESE ? -200 : 200) :]=])
+inject(${requests} [=[if (const auto found = FromPattern(OneLine(text), cut)) return]=] [=[if (const auto found = FromPattern(OneLine(text), cut); found && ptbr_defect != PTBR_FILLED_IN_UNKNOWN) return]=])
+inject(${requests} [=[if (inside.owner && IsProblem(]=] [=[if (inside.owner && ptbr_defect != PTBR_VALUES_NOT_READ && IsProblem(]=])
+inject(${requests} [=[return Drawn(TextClass::kUnknown) || times]=] [=[return (Drawn(TextClass::kUnknown) && ptbr_defect != PTBR_STRANGE_TEXTS_HIDDEN) || times]=])
+
+inject(launcher/localization/translation_session.cpp [=[return path.ends_with(".fms") &&]=] [=[if (ptbr_defect == PTBR_ONE_FOLDER_WATCHED) return folder == "fms" && path.ends_with(".fms");
+    return path.ends_with(".fms") &&]=])
+
+inject(${translation} [=[classes[i] = TextClass::kEmpty;]=] [=[classes[i] = ptbr_defect == PTBR_EMPTY_AS_UNTRANSLATED ? TextClass::kUntranslated : TextClass::kEmpty;]=])
+inject(${translation} [=[classes[i] = ClassWithout(]=] [=[classes[i] = ptbr_defect == PTBR_KEPT_AS_UNTRANSLATED ? TextClass::kUntranslated : ClassWithout(]=])
+inject(${translation} [=[classes[i] = TextClass::kRefused;]=] [=[classes[i] = ptbr_defect == PTBR_REFUSED_AS_TRANSLATED ? TextClass::kTranslated : TextClass::kRefused;]=])
+inject(${translation} [=[        const bool other_script = ScriptOf(text) != nullptr;]=] [=[        const bool other_script = ScriptOf(text) != nullptr;
+        if (ptbr_defect == PTBR_DECISIONS_IN_ONE && why == kKept) return TextClass::kIntentionalOriginal;]=])
+inject(${translation} [=[(linked && other_script)]=] [=[(linked && other_script && ptbr_defect != PTBR_ENGLISH_DECISION_FOR_JAPANESE)]=])
+inject(${translation} [=[if (entry) batches[i]]=] [=[if (entry && ptbr_defect != PTBR_BATCH_NOT_TOLD) batches[i]]=])
+inject(${translation} [=[if (own == source_.corpus.own.end()) return;]=] [=[if (own == source_.corpus.own.end() || ptbr_defect == PTBR_ONLY_LINKED_TABLES) return;]=])
+inject(${corpus} [=[ != table->second.size())) continue;]=] [=[ != table->second.size())) { if (ptbr_defect == PTBR_OLD_OWNERS_STOP) return false; continue; }]=])
+inject(${requests} [=[if (const auto found = FromParts(text, cut)) return]=] [=[if (const auto found = FromParts(text, cut); found && ptbr_defect != PTBR_PARTS_NOT_READ) return]=])
+inject(${requests} [=[return {ScriptOf(text) ?]=] [=[return {ScriptOf(text) && ptbr_defect != PTBR_SCRIPTS_NOT_READ ?]=])
+inject(${requests} [=[line.dropped = Load(seen->dropped);]=] [=[line.dropped = ptbr_defect == PTBR_DROPPED_AS_DRAWN ? 0 : Load(seen->dropped);]=])
+inject(${requests} [=[line.presented = line.Queued() && (]=] [=[line.presented = line.Queued() && (ptbr_defect == PTBR_PRESENTED_BY_DEFAULT || ]=])
+inject(${requests} [=[|| times.strangers_lost || times.seen_lost || times.unreadable ?]=] [=[|| ((times.strangers_lost || times.seen_lost || times.unreadable) && ptbr_defect != PTBR_LOST_IS_SUCCESS) ?]=])
+inject(${requests} [=[if (!DrawnTexts()) return]=] [=[if (!DrawnTexts() && ptbr_defect != PTBR_NOTHING_DRAWN_AS_CLEAN) return]=])
+inject(${translation} [=[if (common) return common->width;]=] [=[if (common && ptbr_defect != PTBR_WIDTH_OF_ONE_TABLE) return common->width;]=])
+inject(${translation} [=[return &held.second == table.texts; });]=] [=[return ptbr_defect != PTBR_WIDTH_OF_THE_REGION && &held.second == table.texts; });]=])
+inject(${translation} [=[if (sizes && source_.language.key != kSourceLanguage)]=] [=[if (ptbr_defect != PTBR_LINES_OF_THE_REGION && sizes && source_.language.key != kSourceLanguage)]=])
+inject(${translation} [=[Advance(code) * part.size;]=] [=[Advance(code) * (ptbr_defect == PTBR_SIZES_NOT_MEASURED ? 1 : part.size);]=])
+
 inject(src/runtime_file.c [=[memcpy(out,p->data+(lo-p->offset),hi-lo);]=] [=[memcpy(out,p->data+(ptbr_defect==PTBR_PARTIAL_READ ? 0 : lo-p->offset),hi-lo);]=])
 inject(src/runtime_file.c [=[p->read(p->context,lo-p->offset,out,hi-lo)]=] [=[p->read(p->context,ptbr_defect==PTBR_PARTIAL_READ ? 0 : lo-p->offset,out,hi-lo)]=])
 inject(src/runtime_file.c [=[    count_read(fd,"pread",offset,n);]=]

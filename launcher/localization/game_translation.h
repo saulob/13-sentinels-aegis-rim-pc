@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
@@ -31,8 +32,7 @@ struct PreparedFile {
     std::string path; // lower case, in the game's archives
     std::vector<uint8_t> data;                              // empty for one made when it is read
     std::shared_ptr<const mods::GeneratedFile> generated;
-    uint64_t records = 0;        // translated ones, of a text table
-    std::vector<bool> translated; // which
+    uint64_t records = 0; // translated ones, of a text table
 };
 
 struct PreparedLetter {
@@ -40,8 +40,16 @@ struct PreparedLetter {
     std::array<uint8_t, mods::kGlyphRecordSize> record{};
 };
 
+// What each record of one of the game's tables is with the translation in use, and its id for the log.
+struct TableRecords {
+    std::vector<TextClass> classes;
+    std::vector<std::string> ids;
+    std::vector<uint8_t> batches;
+};
+
 struct PreparedTranslation {
     std::vector<PreparedFile> files;
+    std::map<std::string, TableRecords> tables; // by path, those the corpus has
     std::vector<PreparedLetter> letters; // over the letter records of the mods
     std::vector<std::string> left_out;   // the fonts whose files and letter records of a mod are not used
     std::string refused; // why nothing of it is used, empty when it is

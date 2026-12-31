@@ -415,6 +415,8 @@ TextCorpus FirstBatch(const std::string& language, const std::string& key, Table
             if (home || !links) break;
             if (std::ranges::any_of(*links, [&](const auto& link) { return table.contains(link.second); })) home = &table;
         }
+        static const CorpusTable none;
+        if (!home && alone) home = &none;
         if (!home) continue;
         const std::vector<std::string> ids = RecordIds(path, texts);
         for (size_t i = 0; i < texts.size(); ++i) {
@@ -450,6 +452,43 @@ std::map<std::string, PicturePack> RedrawnPictures(std::span<const EmbeddedFile>
     return packs;
 }
 
+// The tables a session watches are those of the version's archives, the battles' empty ones among them, with every text of
+// the translation known as such. Two of Japan's first version have the same head, so a few texts are told as unknown.
+void TablesAreWatched(const std::string& key, size_t prepared, bool installed) {
+    const TextRequests* const requests = SessionLog() ? SessionLog()->requests() : nullptr;
+    REQUIRE(requests != nullptr);
+    const TextWatchList& list = *requests->list();
+    for (size_t i = 0; i < list.count; ++i) {
+        for (uint32_t record = 0; record < list.tables[i].records; ++record) list.tables[i].asked[record / 64] |= uint64_t(1) << record % 64;
+    }
+    const auto from = std::chrono::steady_clock::now();
+    const TextRequests::Counts asked = requests->Look().records;
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - from).count();
+    const uint64_t translated = asked.Asked(TextClass::kTranslated), unknown = asked.Asked(TextClass::kUnknown);
+    uint64_t kept = 0;
+    for (size_t i = 0; i < size_t(TextClass::kCount); ++i) kept += IsKeptClass(TextClass(i)) ? asked.Asked(TextClass(i)) : 0;
+    CHECK(translated <= prepared && translated + unknown + 50 >= prepared && !asked.Asked(TextClass::kFallback) && !asked.Asked(TextClass::kRefused));
+    CHECK(!requests->list()->counts->seen_used && requests->memory() < 5u << 20 && requests->most_memory() < 8u << 20);
+    // The tables of the versions' own that no screen reads stay as they are; in the others no Japanese or Chinese name is left.
+    static const std::set<std::string> kNoScreen = {"fms/dramaname.fms", "fms/unitname.fms", "fms/battlestagename.fms", "fms/battlestagetime.fms", "fms/battlecustumdescript.fms", "fms/battlecustumname.fms", "fms/buffname.fms",
+                                                    "fms/chartname.fms", "fms/chartexp.fms", "fms/shotname.fms", "fms/skillname.fms", "fms/battlerankhelp.fms", "fms/battlerankname.fms", "fms/battlebonushelp.fms", "fms/saveplacelist.fms"};
+    const TextRequests::Presented looked = requests->Look();
+    size_t named = 0, owned = 0, foreign = 0;
+    for (const TextRequests::Observed& line : looked.lines) {
+        named += line.text_class == TextClass::kProperName;
+        owned += IsKeptClass(line.text_class) && (line.batch != 0 || line.text_class == TextClass::kSymbol);
+        const bool of_screens = (line.table.starts_with("fms/") || line.table == "roundscript/miura00_15.fms") && line.table.find_first_of("|+") == std::string::npos && !kNoScreen.contains(line.table) && !(line.table == "fms/cloudthink.fms" && (key.find("japanese") == std::string::npos || line.index >= 2600)); // from 1300 on they are the makers' tests
+        if (line.text_class == TextClass::kUntranslated && of_screens) ++foreign, std::printf("left: %s %s %u\n", line.table.c_str(), line.id.c_str(), line.index);
+    }
+    CHECK(!foreign && owned == kept && (key.find("english") == std::string::npos || named > 100));
+    std::set<std::string> folders;
+    for (const TextRequests::Asked& table : requests->Ranges()) folders.insert(table.path.substr(0, table.path.find('/')));
+    CHECK(folders.contains("fms") && (!installed || folders.contains("battlestagedata")));
+    std::printf("note: %s: %zu tables watched, %zu with the head of another one; %llu texts translated, %llu kept, %llu without a translation, %llu empty, %llu of alike tables; %zu KB, a report in %lld ms\n", key.c_str(), list.count,
+                requests->alike(), (unsigned long long)translated, (unsigned long long)kept, (unsigned long long)asked.Asked(TextClass::kUntranslated),
+                (unsigned long long)asked.Asked(TextClass::kEmpty), (unsigned long long)unknown, requests->most_memory() >> 10, (long long)took);
+}
+
 void StartOn(const GameBuild& build, const TextLanguage& language, bool first_batch = false) {
     const std::string key = BuildKey(build);
     const TempFolder temp;
@@ -463,7 +502,7 @@ void StartOn(const GameBuild& build, const TextLanguage& language, bool first_ba
     for (const LanguageArchive& archive : game.archives()) {
         for (const CpkEntry& entry : archive.original.entries()) {
             const std::string path = Lower(entry.path);
-            if (!(path.starts_with("fms/") || path.starts_with("battlescript/")) || !path.ends_with(".fms")) continue;
+            if (!(path.starts_with("fms/") || path.starts_with("battlescript/") || (first_batch && path.starts_with("roundscript/"))) || !path.ends_with(".fms")) continue;
             const LanguageArchives::Entry own = game.Find(path);
             if (auto records = ParseTextTable(own.archive->original.Read(*own.entry), nullptr)) expected[path] = std::move(*records);
         }
@@ -522,6 +561,11 @@ void StartOn(const GameBuild& build, const TextLanguage& language, bool first_ba
         const auto count = [&](const char* name) { return std::stoull(FieldOf(summary[0], name)); };
         CHECK(FieldOf(summary[0], "UnlinkedRecords") == "0" && FieldOf(summary[0], "HeldRecords") == "0" && FieldOf(summary[0], "MissingGlyphs") == "0");
         CHECK(count("KeptRecords") + count("PendingRecords") == count("MissingRecords") && count("MissingRecords") + replaced == count("SourceRecords"));
+        // Japan's thought table has 15 lone asterisks and 129 tests of its makers, which TablesAreWatched knows; no other text waits.
+        CHECK(count("PendingRecords") == (language.key == "japanese" ? 144 : 0));
+        // With each version's own letters: nothing leaves the boxes the game's code gives, nor the widest official text.
+        CHECK(LinesOf(log, "PTBR_TEXT_OVERFLOW").empty() && LinesOf(log, "PTBR_TEXT_CLIPPED").empty());
+        TablesAreWatched(key + " in " + std::string(language.key), replaced, !playable->made);
         std::printf("note: %s in %s: %zu texts shown, %llu kept as they are, %llu of later batches\n", key.c_str(), std::string(language.key).c_str(), replaced, count("KeptRecords"), count("PendingRecords"));
     }
 
@@ -607,6 +651,49 @@ void FirstBatchOnRealGames() {
             if (!held) continue;
             Each("the translated batches on " + BuildKey(build) + " in " + std::string(language), [&] { StartOn(build, *held, true); });
         }
+    }
+}
+
+// The game started in each of its own languages, with the translation in the program and not chosen: no archive is laid
+// over, no byte of the code or of a file changes, and the title's art is taken for that language's.
+void OfficialLanguageStays(const GameBuild& build) {
+    const TempFolder temp;
+    const std::optional<Playable> playable = Play(build, temp.path());
+    REQUIRE(playable.has_value());
+    auto boot = BootOf(build);
+    if (!boot) return Skip(BuildKey(build) + ": no boot image in cache/test-images");
+    const std::vector<uint8_t> code(boot->bytes.begin(), boot->bytes.end());
+    const std::string before = DatesOf(playable->app0), ini = Utf8(temp.path() / "user" / "tsr.ini"), root = Utf8(playable->app0), images = Utf8(ImagesFolder() / BuildKey(build));
+    fs::create_directories(temp.path() / "user");
+    for (const TextLanguage& language : build.text_languages) {
+        const About about{std::string(language.key)};
+        REQUIRE(LauncherSettings(temp.path() / "user" / "tsr.ini").SaveNow({{kTextLanguageKey, std::string(language.key)}}));
+        covered.clear();
+        Printed printed(temp.path() / "start.log");
+        const TsrModsStart start{ini.c_str(), root.c_str(), images.c_str(), boot->bytes.data(), size_t(boot->size), LayAndRemember, runtime_file_clear_overlays};
+        const int told = tsr_mods_start(&start);
+        const std::string log = printed.End();
+        CHECK(told == -1 && covered.empty() && !SessionLog() && !tsr_ptbr_texts() && LinesOf(log, "PTBR").empty());
+        CHECK(std::equal(code.begin(), code.end(), boot->bytes.begin(), boot->bytes.end()));
+        if (playable->made) continue; // an update that is not installed: its other languages were not taken out
+        LanguageArchives game;
+        std::string error;
+        if (!game.Open(playable->app0, build, language, &error)) {
+            Skip(BuildKey(build) + " in " + std::string(language.key) + ": " + error);
+            continue;
+        }
+        const LanguageArchives::Entry title = game.Find("gui/title.ftx");
+        REQUIRE(bool(title));
+        const std::string art = TitleTextureFacts(title.archive->original.Read(*title.entry)).back();
+        CHECK(art.find("the art of " + std::string(language.key) + " fits") != std::string::npos && art.find("ptbr-") == std::string::npos);
+    }
+    CHECK(DatesOf(playable->app0) == before);
+}
+void OfficialLanguagesStay() {
+    CHECK(PortugueseBrazilOffered());
+    for (const GameBuild& build : SupportedBuilds()) {
+        if (IsReadable(build)) Each("the official languages of " + BuildKey(build), [&] { OfficialLanguageStays(build); });
+        else Skip("the official languages of " + BuildKey(build) + ": neither installed nor taken from its package");
     }
 }
 
@@ -797,6 +884,7 @@ constexpr Scenario kScenarios[] = {
 #ifdef TSR_PTBR_FIRST_BATCH
     {13, "the translated batches laid over the real games", FirstBatchOnRealGames},
     {14, "the pictures that only the updates have", PicturesOfUpdates},
+    {15, "the official languages of the real games", OfficialLanguagesStay},
 #endif
 };
 
@@ -805,9 +893,9 @@ constexpr Scenario kScenarios[] = {
 int main(int argc, char** argv) {
 #ifdef TSR_PTBR_FIRST_BATCH
     // Its own program for the runner: the packs, then the translated batches alone.
-    char packs[] = "1", batch[] = "13", updates[] = "14";
-    char* chosen[] = {argv[0], packs, batch, updates};
-    if (argc == 1) return RunAnnounced<kScenarios>("the translated batches on the real files", 4, chosen);
+    char packs[] = "1", batch[] = "13", updates[] = "14", official[] = "15";
+    char* chosen[] = {argv[0], packs, batch, updates, official};
+    if (argc == 1) return RunAnnounced<kScenarios>("the translated batches on the real files", 5, chosen);
 #endif
     return RunAnnounced<kScenarios>("the translation on the real files", argc, argv);
 }

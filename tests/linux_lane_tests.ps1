@@ -38,6 +38,14 @@ function Get-MadeUpSources([scriptblock]$Rules = { param($text) $text }) {
     } finally { if (Test-Path -LiteralPath $tree) { Remove-Tree $tree } }
 }
 
+# A group's own settings reach the parallel runner: with no program planned, nothing is built or run.
+function Get-GroupStartProblem($Group) {
+    function Send-Marker([string]$Kind, [object[]]$Fields) { }
+    function Send-Info([string]$Name, [string]$Text) { }
+    try { $code = Invoke-PlannedTests @() 1 $Group } catch { return $_.Exception.Message }
+    if ($code -ne 0) { return "exit code $code" }
+}
+
 function Invoke-LinuxLaneTests {
     $failed = New-Object Collections.Generic.List[string]
     $count = @{ Checks = 0 }
@@ -59,6 +67,12 @@ function Invoke-LinuxLaneTests {
     & $check (@($events -match '^run Linux').Count -eq 2) 'one after another, as other groups run'
     $order = @(Get-LongestFirst @('x', 'y', 'z' | ForEach-Object { [pscustomobject]@{ Target = $_ } }) @('z', 'gone') | ForEach-Object { $_.Target }) -join ''
     & $check ($order -eq 'zxy') "the longest first and none lost: $order"
+    $order = @(Get-LongestFirst @('x', 'y' | ForEach-Object { [pscustomobject]@{ Target = $_ } }) @() | ForEach-Object { $_.Target }) -join ''
+    & $check ($order -eq 'xy') "a group that names none first: $order"
+    foreach ($group in [pscustomobject]@{ Number = 'made up'; Parallel = 2 }, $ptBrRun094Fixes) {
+        $problem = Get-GroupStartProblem $group
+        & $check (-not $problem) "group $($group.Number) without First starts: $problem"
+    }
 
     $wanted = 'CMakeLists.txt', 'src/a b.c', ('src/' + [char]0x65E5 + '.c'), 'src/cache/kept.c', 'tools/_linux_env.sh'
     $sources = @(Get-MadeUpSources)

@@ -13,15 +13,18 @@ function Invoke-UltrawideTitleRunnerTests {
                 @{ Name = 'no frames from Windows'; Wrote = @('linux'); Asked = 'All'; Code = 0; State = 'PARTIAL'; Why = 'Windows wrote no frames' }
                 @{ Name = 'no frames at all'; Wrote = @(); Asked = 'All'; Code = 0; State = 'SKIPPED'; Why = 'no frames from' }
                 @{ Name = 'a frame that does not hold'; Wrote = 'windows', 'linux'; Asked = 'All'; Code = 1; State = 'FAIL'; Why = 'title proof FAIL' }
-                @{ Name = 'a frame that does not hold, one platform missing'; Wrote = @('windows'); Asked = 'All'; Code = 1; State = 'FAIL'; Why = 'title proof FAIL' })) {
-            $folder = Join-Path $work "$count\build\ultrawide-title"
+                @{ Name = 'a frame that does not hold, one platform missing'; Wrote = @('windows'); Asked = 'All'; Code = 1; State = 'FAIL'; Why = 'title proof FAIL' }
+                @{ Name = 'the Portuguese menu'; Menu = $true; Wrote = 'windows', 'linux'; Asked = 'All'; Code = 0; State = 'PASS' }
+                @{ Name = 'the Portuguese menu, no frames from Linux'; Menu = $true; Wrote = @('windows'); Asked = 'All'; Code = 0; State = 'PARTIAL'; Why = 'Linux wrote no frames' }
+                @{ Name = 'a Portuguese menu that does not hold'; Menu = $true; Wrote = 'windows', 'linux'; Asked = 'All'; Code = 1; State = 'FAIL'; Why = 'title menu proof FAIL' })) {
+            $folder = Join-Path $work "$count\build\$(if ($case['Menu']) { 'ptbr-title-alignment' } else { 'ultrawide-title' })"
             foreach ($platform in $case.Wrote) {
                 [void][IO.Directory]::CreateDirectory((Join-Path $folder "$platform\CUSA19610-1.00"))
                 [IO.File]::WriteAllText((Join-Path $folder "$platform\CUSA19610-1.00\5120x1440_waiting.txt"), 'frame')
                 [IO.File]::WriteAllText((Join-Path $folder "$platform\textures-00000000.ftx"), 'textures')
             }
             $env:TSR_TITLE_PROOF = $folder
-            $got = Invoke-TitleProofWithStandIn (Join-Path $work "$count") $case.Asked $case.Code
+            $got = Invoke-TitleProofWithStandIn (Join-Path $work "$count") $case.Asked $case.Code ([bool]$case['Menu'])
             if ($got.State -ne $case.State -or ($case['Why'] -and "$($got.Reason)" -notmatch $case['Why'])) { $failures.Add("$($case.Name): $($got.State) $($got.Reason)") }
             if (Get-ChildItem -Path $folder -Recurse -Filter '*.ftx' -ErrorAction SilentlyContinue) {
                 if ($case.Wrote.Count) { $failures.Add("$($case.Name): the game's textures were left behind") }
@@ -50,12 +53,13 @@ function Invoke-UltrawideTitleRunnerTests {
 }
 
 # The step itself, in a scope whose folder, platforms and Python are these.
-function Invoke-TitleProofWithStandIn([string]$root, [string]$Platform, [int]$Code) {
+function Invoke-TitleProofWithStandIn([string]$root, [string]$Platform, [int]$Code, [bool]$Menu) {
     function Get-Python { @{ Exe = 'python'; Args = @() } }
     $answers = @{ Asked = 0 }
+    $says = if ($Menu) { 'title menu proof' } else { 'title proof' }
     function Invoke-Native([scriptblock]$Command) {
         if (++$answers.Asked -eq 1) { return @{ Code = 0; Lines = @() } }
-        @{ Code = $Code; Lines = @($(if ($Code) { 'title proof FAIL CUSA19610-1.00 5120x1440_waiting: line or step 0.2' }), 'title proof: 1 frames composed') }
+        @{ Code = $Code; Lines = @($(if ($Code) { "$says FAIL CUSA19610-1.00 5120x1440_waiting: line or step 0.2" }), "${says}: 1 frames composed") }
     }
-    Invoke-UltrawideTitleProof
+    if ($Menu) { Invoke-PtBrTitleProof } else { Invoke-UltrawideTitleProof }
 }

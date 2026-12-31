@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 
 #include "mods/generated_file.h"
 
@@ -11,9 +12,11 @@ namespace {
 constexpr const char* kNames[] = {"INIT", "DISABLED", "BUILD", "SOURCE", "ARCHIVE", "CORPUS", "CORPUS_INVALID", "OVERLAY_READY", "OVERLAY_FAILED",
     "ARCHIVE_READ", "RESOURCE_READ", "TEXT_HIT", "TEXT_MISSING", "TEXT_REJECTED", "SOURCE_MISMATCH", "RECORD_MISMATCH", "INVALID_ENCODING",
     "INVALID_TOKEN", "INVALID_ARGUMENT", "UNKNOWN_FORMAT", "MISSING_GLYPH", "FONT_FAILED", "ATLAS_FULL", "TEXT_OVERFLOW", "TEXT_CLIPPED",
-    "VISUAL_HIT", "VISUAL_APPLIED", "VISUAL_MISSING", "VISUAL_REJECTED", "MOD_CONFLICT", "FONT_OF_MOD", "FONT_LEFT_OUT", "REGION_MISMATCH", "FALLBACK", "TEXT_REQUESTED", "SUMMARY"};
+    "VISUAL_HIT", "VISUAL_APPLIED", "VISUAL_MISSING", "VISUAL_REJECTED", "MOD_CONFLICT", "FONT_OF_MOD", "FONT_LEFT_OUT", "REGION_MISMATCH", "FALLBACK", "TEXT_REQUESTED",
+    "TEXT_OBSERVED", "TEXT_UNKNOWN", "REQUEST_UNKNOWN", "PRESENTED", "SUMMARY"};
 static_assert(std::size(kNames) == size_t(PtbrEvent::kCount));
 constexpr size_t kMostValueBytes = 160;
+constexpr size_t kMostTextLines = 400, kMostUnknownLines = 100; // of one session
 
 std::string Lower(std::string_view text) {
     std::string out(text);
@@ -95,7 +98,15 @@ void TranslationLog::Watch(std::vector<WatchedFile> files) {
         }
         watched_.back()->files.push_back(std::move(file));
     }
-    for (const auto& archive : watched_) archive->read = std::make_unique<std::atomic<bool>[]>(archive->files.size());
+    scenes_.assign(1, "");
+    for (const auto& archive : watched_) {
+        archive->read = std::make_unique<std::atomic<bool>[]>(archive->files.size());
+        for (const WatchedFile& file : archive->files) {
+            const bool scene = file.path.ends_with(".rsc") && scenes_.size() < UINT16_MAX;
+            archive->scenes.push_back(scene ? uint32_t(scenes_.size()) : 0);
+            if (scene) scenes_.push_back(file.path);
+        }
+    }
     next_checkpoint_ = Now() + std::chrono::milliseconds(kCheckpoint).count();
 }
 
@@ -113,7 +124,9 @@ void TranslationLog::OnRead(std::string_view guest_path, uint64_t offset, uint64
     const auto end = [](const WatchedFile& file) { return file.offset + file.size; };
     auto file = std::partition_point(held.files.begin(), held.files.end(), [&](const WatchedFile& f) { return end(f) <= offset; });
     for (; file != held.files.end() && file->offset < offset + size; ++file) {
-        std::atomic<bool>& read = held.read[size_t(file - held.files.begin())];
+        const size_t number = size_t(file - held.files.begin());
+        if (requests_ && held.scenes[number]) requests_->SetScene(held.scenes[number]);
+        std::atomic<bool>& read = held.read[number];
         if (read.load(std::memory_order_relaxed) || read.exchange(true, std::memory_order_relaxed)) continue;
         read_records_ += file->records;
         ++files_read_;
@@ -123,6 +136,74 @@ void TranslationLog::OnRead(std::string_view guest_path, uint64_t offset, uint64
         if (file->replaced && file->path.ends_with(".ftx")) Add(PtbrEvent::kVisualHit, file->path, {{"path", file->path}});
     }
     Checkpoint();
+}
+
+void TranslationLog::WatchTexts(std::vector<RequestedTable> tables, bool translating) {
+    translating_ = translating;
+    requests_ = std::make_unique<TextRequests>(std::move(tables));
+}
+
+std::string TranslationLog::SceneName(uint32_t scene) const { return scene && scene < scenes_.size() ? scenes_[scene] : "none"; }
+
+// Each text the player may have read in the game's own language, each one that stays on purpose and each one of no table.
+// Before the end only new ones of the first kind, so that a crash does not lose them.
+void TranslationLog::TellTexts(const TextRequests::Presented& seen, bool partial) {
+    const auto number = [](uint64_t value) { return std::to_string(value); };
+    size_t told = 0, unknown = 0;
+    for (const TextRequests::Observed& line : seen.lines) {
+        if (partial && (!IsProblem(line.text_class) || told_.size() >= kMostTextLines || !told_.insert(line.hash).second)) continue;
+        const bool explained = !line.table.empty();
+        size_t& count = explained ? told : unknown;
+        if (++count > (explained ? kMostTextLines : kMostUnknownLines)) continue;
+        char hash[20];
+        std::snprintf(hash, sizeof(hash), "%016llx", static_cast<unsigned long long>(line.hash));
+        LogFields fields{{"class", ClassName(line.text_class)}, {"stage", line.Stage()}, {"reason", ReasonOf(line.text_class)}, {"build", facts_.build}};
+        if (explained) {
+            fields.insert(fields.end(), {{"id", line.id.empty() ? "unknown" : line.id}, {"table", line.table}, {"index", number(line.index)}, {"batch", line.batch ? "PTBR-T0" + number(line.batch) : "none"}, {"asked", line.asked ? "yes" : "no"}, {"filled_in", line.filled_in ? "yes" : "no"}});
+        } else {
+            fields.insert(fields.end(), {{"letters", number(line.letters)}, {"looks", line.looks}});
+        }
+        fields.insert(fields.end(), {{"hash", hash}, {"given", number(line.given)}, {"drawn", number(line.drawn)}, {"transparent", number(line.clear)}, {"dropped", number(line.dropped)}});
+        if (line.given || line.drawn) {
+            fields.insert(fields.end(), {{"first_frame", number(line.when.first_frame)}, {"last_frame", number(line.when.last_frame)},
+                                         {"first_scene", SceneName(line.when.first_scene)}, {"last_scene", SceneName(line.when.last_scene)}});
+        }
+        Print(explained ? PtbrEvent::kTextObserved : PtbrEvent::kTextUnknown, fields, 1);
+    }
+    if (partial) return;
+    if (told > kMostTextLines) Print(PtbrEvent::kTextObserved, {{"more", number(told - kMostTextLines)}}, 1);
+    if (unknown > kMostUnknownLines) Print(PtbrEvent::kTextUnknown, {{"more", number(unknown - kMostUnknownLines)}}, 1);
+    for (const TextWatchRequest& request : requests_->UnknownRequests()) {
+        char caller[20];
+        std::snprintf(caller, sizeof(caller), "+0x%x", unsigned(request.caller));
+        Print(PtbrEvent::kRequestUnknown, {{"bytes", number(request.bytes)}, {"records", number(request.records)}, {"caller", request.caller ? caller : "outside"}, {"requests", number(request.count)},
+                                           {"empty", number(request.empty)}, {"first", number(request.first_record)}, {"last", number(request.last_record)}, {"reason", "no table of the archives has this head"},
+                                           {"first_frame", number(request.when.first_frame)}, {"last_frame", number(request.when.last_frame)}, {"scene", SceneName(request.when.first_scene)}}, 1);
+    }
+}
+
+// What reached the drawing of the texts, in one line: each count is of different texts that the queue took, but for the
+// repeats (Requests to Dropped). Whether the picture covers a text or cuts it is not known.
+void TranslationLog::TellPresented(const TextRequests::Presented& seen, bool partial) const {
+    const auto number = [](uint64_t value) { return std::to_string(value); };
+    const auto drawn = [&](TextClass text_class) { return number(seen.Drawn(text_class)); };
+    uint64_t given_only = 0;
+    for (const uint64_t count : seen.given_only) given_only += count;
+    const uint64_t estimates = [&] {
+        uint64_t all = 0;
+        for (const auto& [key, count] : seen_) all += key.first == PtbrEvent::kTextOverflow || key.first == PtbrEvent::kTextClipped ? count : 0;
+        return all;
+    }();
+    Print(PtbrEvent::kPresented, {{"State", partial ? "running" : "ended"}, {"Stage", "taken-by-the-draw-queue"}, {"Requests", number(seen.times.asked)}, {"Given", number(seen.times.given)},
+                                  {"Drawn", number(seen.times.drawn)}, {"DrawnTransparent", number(seen.times.clear)}, {"Dropped", number(seen.times.dropped)}, {"DrawnTexts", number(seen.DrawnTexts())}, {"PresentedTexts", number(seen.presented)},
+                                  {"GivenNotDrawn", number(given_only)}, {"NeverQueued", number(seen.never_queued)}, {"OutsideOfThePicture", "not-measured"}, {"Problems", number(seen.DrawnProblems())},
+                                  {"Translated", drawn(TextClass::kTranslated)}, {"IntentionalOriginal", drawn(TextClass::kIntentionalOriginal)}, {"ProperName", drawn(TextClass::kProperName)},
+                                  {"Symbol", drawn(TextClass::kSymbol)}, {"Technical", drawn(TextClass::kTechnical)}, {"Dynamic", drawn(TextClass::kDynamic)},
+                                  {"Untranslated", drawn(TextClass::kUntranslated)}, {"Fallback", drawn(TextClass::kFallback)}, {"RenderedOriginal", drawn(TextClass::kRenderedOriginal)},
+                                  {"Refused", drawn(TextClass::kRefused)}, {"OtherVersion", drawn(TextClass::kOtherVersion)}, {"Partial", drawn(TextClass::kPartial)}, {"ForeignScript", drawn(TextClass::kForeignScript)},
+                                  {"Unknown", drawn(TextClass::kUnknown)}, {"UnknownLikeOriginal", number(seen.looks_original)}, {"WithoutLetters", number(seen.times.without_letters)}, {"Unreadable", number(seen.times.unreadable)},
+                                  {"LostTexts", number(seen.times.strangers_lost + seen.times.seen_lost)}, {"LostRequests", number(seen.times.requests_lost)}, {"PossibleCuts", number(estimates)}, {"ProvenCuts", "not-measured"}, {"WatchBytes", number(requests_->memory())},
+                                  {"OriginalLanguage", translating_ ? seen.OriginalLanguage() : "not-translating"}}, 1);
 }
 
 void TranslationLog::Checkpoint() {
@@ -135,6 +216,7 @@ void TranslationLog::Checkpoint() {
 void TranslationLog::Summarize(bool partial) {
     const uint64_t kept_bytes = mods::GeneratedFile::KeptBytes(); // before the lock: a picture that is being made logs with its own held
     const mods::GeneratedFile::Totals made = mods::GeneratedFile::SinceStart();
+    const TextRequests::Presented seen = texts_watched_ && requests_ ? requests_->Look() : TextRequests::Presented();
     const std::lock_guard<std::mutex> lock(mutex_);
     summarized_ = files_read_.load();
     if (!partial) {
@@ -143,10 +225,11 @@ void TranslationLog::Summarize(bool partial) {
         }
         if (texts_watched_ && requests_) {
             for (const TextRequests::Asked& table : requests_->Ranges()) {
-                Print(PtbrEvent::kTextRequested, {{"table", table.path}, {"asked", table.asked}, {"given", table.given}}, 1);
+                Print(PtbrEvent::kTextRequested, {{"table", table.path}, {"asked", table.asked}, {"drawn", table.drawn}}, 1);
             }
         }
     }
+    if (texts_watched_ && requests_ && translating_) TellTexts(seen, partial);
     std::string line = "PTBR SUMMARY";
     const auto text = [&](const char* name, const std::string& value) { line += std::string(" ") + name + "=" + LogValue(value); };
     const auto number = [&](const char* name, uint64_t value) { line += std::string(" ") + name + "=" + std::to_string(value); };
@@ -161,24 +244,32 @@ void TranslationLog::Summarize(bool partial) {
     number("SourcesFound", counts_.sources);
     number("SourceRecords", counts_.source_records);
     number("TranslatedRecords", counts_.translated_records);
-    number("ValidatedRecords", counts_.validated_records);
+    number("ReviewedRecords", counts_.reviewed_records);
     number("PreparedRecords", counts_.prepared_records);
     number("ReadRecords", read_records_);
-    // Given to an element of the screen, which is the last step known: it may be hidden, or gone before a frame.
-    const TextRequests::Counts texts = texts_watched_ && requests_ ? requests_->Count() : TextRequests::Counts();
+    const TextRequests::Counts& texts = seen.records;
     const auto observed = [&](const char* name, uint64_t value) { text(name, texts.asked ? std::to_string(value) : "unknown"); };
     text("TextWatch", texts_watched_ ? "on" : "off");
     observed("RequestedRecords", texts.asked);
-    observed("RequestedUntranslated", texts.untranslated);
-    observed("ObservedRecords", texts.given);
-    number("UnknownRequests", texts.unknown);
+    observed("RequestedTranslated", texts.Asked(TextClass::kTranslated));
+    uint64_t kept = 0, problems = texts.Asked(TextClass::kUnknown);
+    for (size_t i = 0; i < size_t(TextClass::kCount); ++i) {
+        kept += IsKeptClass(TextClass(i)) ? texts.Asked(TextClass(i)) : 0;
+        problems += IsProblem(TextClass(i)) ? texts.Asked(TextClass(i)) : 0;
+    }
+    observed("RequestedKept", kept);
+    observed("RequestedEmpty", texts.Asked(TextClass::kEmpty));
+    observed("RequestedUntranslated", problems);
+    observed("GivenRecords", texts.given);
+    observed("ObservedRecords", texts.drawn);
+    number("UnknownRequests", seen.times.unknown_asked);
     number("MissingRecords", counts_.missing_records);
     number("KeptRecords", counts_.kept_records);
     number("PendingRecords", counts_.pending_records);
     number("UnlinkedRecords", counts_.unlinked_records);
     number("HeldRecords", counts_.held_records);
     number("RejectedRecords", counts_.rejected_records);
-    number("UnknownRecords", counts_.unknown_records);
+    number("OtherVersionRecords", counts_.other_version_records);
     number("InvalidTokens", counts_.invalid_tokens);
     number("InvalidArguments", counts_.invalid_arguments);
     number("MissingGlyphs", counts_.missing_glyphs);
@@ -197,6 +288,7 @@ void TranslationLog::Summarize(bool partial) {
     number("PreparationTimeMs", counts_.preparation_ms);
     number("MemoryBytes", counts_.memory_bytes);
     number("FilesRead", files_read_);
+    if (texts_watched_ && requests_) TellPresented(seen, partial);
     sink_(line);
 }
 

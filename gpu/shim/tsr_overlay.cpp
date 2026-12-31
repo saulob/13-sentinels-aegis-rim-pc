@@ -572,6 +572,11 @@ u64 PresentedFrames() {
     return presented_frames.load(std::memory_order_relaxed);
 }
 
+const u64* PresentedFrameCounter() {
+    static_assert(sizeof(presented_frames) == sizeof(u64) && std::atomic<u64>::is_always_lock_free);
+    return reinterpret_cast<const u64*>(&presented_frames);
+}
+
 void LogPresent() {
     presented_frames.fetch_add(1, std::memory_order_relaxed);
 }

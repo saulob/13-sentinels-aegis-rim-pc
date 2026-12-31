@@ -21,9 +21,10 @@ namespace {
 
 constexpr int64_t kFormat = 1;
 constexpr uint32_t kMostFileBytes = 64u << 20;
-constexpr std::string_view kLanguageFile = "language.json", kSourcesPrefix = "sources-";
+constexpr std::string_view kLanguageFile = "language.json", kSourcesPrefix = "sources-", kOwnersFile = "owners.json";
 constexpr std::string_view kStates[] = {"pending", "translated", "needs_review", "reviewed", "validated", "approved", "stale", "rejected", "blocked", "ignored", "unsupported"};
 constexpr std::string_view kShownStates[] = {"translated", "needs_review", "reviewed", "validated", "approved"};
+constexpr std::string_view kReviewedStates[] = {"reviewed", "validated", "approved"};
 
 std::mutex loaded_mutex;
 std::unique_ptr<const TextCorpus> loaded; // guarded by loaded_mutex
@@ -43,7 +44,7 @@ std::string_view Name(std::string_view table) {
 
 bool ReadEntries(const json::Value& entries, CorpusTable& texts) {
     for (const json::Member& member : entries.object) {
-        CorpusText entry{member.second.StringOr("text"), member.second.StringOr("state"), {}};
+        CorpusText entry{member.second.StringOr("text"), member.second.StringOr("state"), {}, {}, uint8_t(member.second.NumberOr("batch"))};
         if (!member.second.IsObject() || std::find(std::begin(kStates), std::end(kStates), entry.state) == std::end(kStates)) return false;
         if (IsShownState(entry.state) && entry.text.empty()) return false;
         if (const json::Value* builds = member.second.Find("builds")) {
@@ -85,6 +86,30 @@ bool ReadSources(const json::Value& root, TextCorpus& corpus) {
     if (!own) return true;
     for (const json::Member& table : own->object) {
         if (!table.second.IsObject() || !ReadEntries(table.second, corpus.own[language][table.first])) return false;
+    }
+    return true;
+}
+
+// owners.json: a digit for each text of a table, in the order of the ids, or one for all of them; and why texts are kept.
+bool ReadOwners(const json::Value& root, TextCorpus& corpus) {
+    const json::Value *tables = root.Find("tables"), *kept = root.Find("kept");
+    if (!tables || !tables->IsObject() || !kept || !kept->IsObject()) return false;
+    for (const json::Member& member : tables->object) {
+        const auto table = corpus.texts.find(member.first);
+        const std::string& digits = member.second.string;
+        if (table == corpus.texts.end() || (digits.size() != 1 && digits.size() != table->second.size())) continue; // made before the texts: nothing is told
+        std::vector<CorpusTable::value_type*> texts;
+        for (auto& text : table->second) texts.push_back(&text);
+        std::sort(texts.begin(), texts.end(), [](const auto* a, const auto* b) { return a->first < b->first; });
+        for (size_t i = 0; i < texts.size(); ++i) {
+            const char digit = digits[digits.size() == 1 ? 0 : i];
+            texts[i]->second.batch = digit >= '1' && digit <= '5' ? uint8_t(digit - '0') : 0;
+        }
+    }
+    for (auto& [path, texts] : corpus.texts) {
+        for (auto& [id, text] : texts) {
+            if (IsKeptState(text.state)) text.kept = kept->StringOr(id);
+        }
     }
     return true;
 }
@@ -144,6 +169,7 @@ const std::string& CorpusText::For(std::string_view build) const {
 std::string TableOfVersion(std::string_view table, size_t records) { return std::string(table) + "@" + std::to_string(records); }
 
 bool IsShownState(std::string_view state) { return std::find(std::begin(kShownStates), std::end(kShownStates), state) != std::end(kShownStates); }
+bool IsReviewedState(std::string_view state) { return std::find(std::begin(kReviewedStates), std::end(kReviewedStates), state) != std::end(kReviewedStates); }
 bool IsKeptState(std::string_view state) { return state == "ignored"; }
 
 size_t TextCorpus::size() const {
@@ -157,11 +183,14 @@ size_t TextCorpus::size() const {
 TextCorpus LoadTextCorpus(std::span<const EmbeddedFile> files) {
     TextCorpus corpus;
     bool language = false;
+    std::optional<json::Value> owners;
     for (const EmbeddedFile& file : files) {
         const std::string_view name = file.name;
-        const std::optional<json::Value> root = ReadCorpusJson(file);
+        std::optional<json::Value> root = ReadCorpusJson(file);
         bool ok = root.has_value();
-        if (ok && name == kLanguageFile) {
+        if (ok && name == kOwnersFile) {
+            owners = std::move(root); // of the texts, which may come after it
+        } else if (ok && name == kLanguageFile) {
             const CorpusLanguage read = ReadLanguage(*root);
             language = true;
             corpus.released = read.released;
@@ -171,6 +200,7 @@ TextCorpus LoadTextCorpus(std::span<const EmbeddedFile> files) {
         }
         if (!ok) corpus.errors.emplace_back(std::string(name) + " is not a file of this corpus");
     }
+    if (owners && !ReadOwners(*owners, corpus)) corpus.errors.emplace_back("owners.json is not a file of this corpus");
     if (!language) corpus.errors.emplace_back("language.json is missing");
     return corpus;
 }

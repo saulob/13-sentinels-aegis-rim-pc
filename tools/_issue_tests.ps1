@@ -212,8 +212,9 @@ function Invoke-IssueTests([object[]]$Plan, [int]$Seconds, $Group = $null) {
     try {
         $env:TSR_TEST_ONLY = if ($Group -and $Group.PSObject.Properties['Only']) { $Group.Only }
         $env:TSR_TITLE_PROOF = $null
-        if (@($Plan | Where-Object { $_.Target -eq 'ultrawide-title-proof' }).Count) {
-            $env:TSR_TITLE_PROOF = Join-Path $root 'build\ultrawide-title'
+        $proofs = @{ 'ultrawide-title-proof' = 'build\ultrawide-title'; 'ptbr-title-alignment-proof' = 'build\ptbr-title-alignment' }
+        foreach ($entry in @($Plan | Where-Object { $_.Target -and $proofs.ContainsKey($_.Target) } | Select-Object -First 1)) {
+            $env:TSR_TITLE_PROOF = Join-Path $root $proofs[$entry.Target]
             New-TitleProofFolder $env:TSR_TITLE_PROOF
         }
         if (@($Plan | Where-Object { $_.Target -eq 'tsr-savedata-tests' }).Count) {
@@ -252,7 +253,7 @@ function Invoke-PlannedTests([object[]]$Plan, [int]$Seconds, $Group) {
     Send-Info 'Platforms' (@($rows | Where-Object { $_ -ne 'Shared' }) -join ', ')
     if ($Group -and $Group.PSObject.Properties['Parallel']) {
         . (Join-Path $PSScriptRoot '_parallel_tests.ps1')
-        Invoke-ParallelTests $Plan $Seconds $Group.Parallel $Group.First $(if ($Group.PSObject.Properties['LinuxParallel']) { $Group.LinuxParallel } else { 1 })
+        Invoke-ParallelTests $Plan $Seconds $Group.Parallel $(if ($Group.PSObject.Properties['First']) { $Group.First } else { @() }) $(if ($Group.PSObject.Properties['LinuxParallel']) { $Group.LinuxParallel } else { 1 })
         return Get-IssueExitCode $Plan
     }
     foreach ($row in $rows) {

@@ -164,11 +164,11 @@ localization::PreparedTranslation Translate(const TsrModsStart& start, const Mod
 }
 
 // Only for the log: a file that cannot be read here changes nothing in the game.
-void WatchReads(const ModSession& session, const ModOverlay& overlay, const std::map<std::string, localization::TranslatedFile>& translated) {
+void WatchReads(const ModSession& session, const ModOverlay& overlay, const localization::TranslationInUse& translation) {
     localization::TranslationLog* const log = localization::SessionLog();
     if (!log) return;
     try {
-        localization::WatchGameFiles(*log, session.game, overlay, translated);
+        localization::WatchGameFiles(*log, session.game, overlay, translation);
     } catch (const std::exception& e) {
         std::printf("mods: the game's reads are not told in the log: %s\n", e.what());
     }
@@ -180,11 +180,12 @@ int StartMods(const TsrModsStart& start) {
     const LauncherSettings settings(settings_file);
     const std::vector<std::string> enabled = ParseModList(settings.Get(kEnabledModsKey));
     const std::string text_language = settings.Get(kTextLanguageKey);
-    const bool offered = text_language == localization::kPortugueseBrazilKey && localization::PortugueseBrazilOffered();
-    const bool logs = offered || localization::LogRequested();
+    const bool chosen = text_language == localization::kPortugueseBrazilKey; // without it nothing of the translation runs, its log neither
+    const bool offered = chosen && localization::PortugueseBrazilOffered();
+    const bool logs = offered || (chosen && localization::LogRequested());
     localization::EndSessionLog();
     if (enabled.empty() && !logs) {
-        if (text_language == localization::kPortugueseBrazilKey) std::puts("PTBR_DISABLED reason=\"not part of this version\"");
+        if (chosen) std::puts("PTBR_DISABLED reason=\"not part of this version\"");
         if (const size_t installed = ListMods(mods).size()) std::printf("Mods: %zu installed, none enabled\n", installed);
         return -1;
     }
@@ -207,27 +208,30 @@ int StartMods(const TsrModsStart& start) {
     static ModOverlay& overlay = *new ModOverlay; // the registered patches point into it, also while the process exits
     overlay = {};
     std::string error;
-    std::map<std::string, localization::TranslatedFile> translated; // by path
+    localization::TranslationInUse translation;
     std::vector<localization::PreparedLetter> letters;
     bool ready = false;
     if (logs) {
         const std::string slot(session->language->key);
         localization::TranslationLog& log = localization::StartSessionLog(*build, settings.Get(kRendererKey), text_language, slot);
         if (session->plan.translation) log.SetEffectiveLanguage("mod:" + session->plan.translation->id);
+        translation.wanted = offered && !session->plan.translation;
         localization::PreparedTranslation prepared = Translate(start, *session, *build, offered);
         if (prepared.usable()) {
             MadeFiles made{{}, std::move(prepared.left_out)};
             for (localization::PreparedFile& file : prepared.files) {
-                translated[file.path] = {file.records, std::move(file.translated)};
+                translation.files[file.path] = file.records;
                 made.entries.push_back({file.path, std::move(file.data), std::move(file.generated)});
             }
             ready = LayOver(start, *session, *build, std::move(made), overlay, error);
             if (ready) {
                 log.SetEffectiveLanguage(text_language);
                 letters = std::move(prepared.letters);
-                log.Add(localization::PtbrEvent::kOverlayReady, "", {{"files", std::to_string(translated.size())}, {"letters", std::to_string(letters.size())}});
+                translation.tables = std::move(prepared.tables);
+                translation.used = true;
+                log.Add(localization::PtbrEvent::kOverlayReady, "", {{"files", std::to_string(translation.files.size())}, {"letters", std::to_string(letters.size())}});
             } else {
-                translated.clear();
+                translation.files.clear();
                 log.counts().prepared_records = log.counts().visual_replacements = log.counts().memory_bytes = 0;
                 ++log.counts().fallbacks;
                 log.Add(localization::PtbrEvent::kOverlayFailed, "", {{"reason", error}, {"action", "the game's own texts are used"}});
@@ -236,12 +240,12 @@ int StartMods(const TsrModsStart& start) {
     }
     if (!ready && !session->plan.applied.empty() && !LayOver(start, *session, *build, {}, overlay, error)) {
         std::printf("Mods: none in use, the game runs with its own files: %s\n", error.c_str());
-        WatchReads(*session, overlay, translated);
+        WatchReads(*session, overlay, translation);
         return -1;
     }
     WriteGlyphs(start, *build, session->language->key, overlay.glyphs);
     for (const localization::PreparedLetter& letter : letters) std::memcpy(start.image + letter.address, letter.record.data(), letter.record.size());
-    WatchReads(*session, overlay, translated);
+    WatchReads(*session, overlay, translation);
     for (const InstalledMod* mod : session->plan.applied) {
         std::printf("Mods: in use: %s %s, %zu files, %zu letter records%s\n", mod->id.c_str(), mod->manifest.version.c_str(),
                     mod->manifest.ResourcesFor(*build).size(), mod->manifest.glyphs.size(),
@@ -249,7 +253,7 @@ int StartMods(const TsrModsStart& start) {
     }
     if (overlay.painted) std::printf("Mods: Xbox icons painted on %zu textures\n", overlay.painted);
     for (const std::string& note : overlay.notes) std::printf("Mods: %s\n", note.c_str());
-    return session->plan.translation || !translated.empty() ? session->language->ps4_id : -1;
+    return session->plan.translation || !translation.files.empty() ? session->language->ps4_id : -1;
 }
 
 } // namespace

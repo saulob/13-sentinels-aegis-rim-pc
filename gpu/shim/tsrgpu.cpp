@@ -396,6 +396,10 @@ extern "C" void tsrgpu_cover_outside(float kept) {
     TsrOverlay::SetOutsideCovered(kept);
 }
 
+extern "C" const uint64_t* tsrgpu_presented_frames(void) {
+    return TsrOverlay::PresentedFrameCounter();
+}
+
 extern "C" int tsrgpu_read_back_surface(const TsrGpuSurface* surface) {
     auto* const rasterizer = Core::Memory::Instance()->GetRasterizer();
     if (!surface || !rasterizer || !liverpool) return 0;

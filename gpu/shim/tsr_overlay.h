@@ -44,6 +44,8 @@ bool Visible();
 /// Counts a presented game frame (the frame rate in the window title).
 void LogPresent();
 u64 PresentedFrames();
+/// Where it counts them, for atomic reads.
+const u64* PresentedFrameCounter();
 
 /// Present thread: draws into `view` (layout ColorAttachmentOptimal).
 void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent);

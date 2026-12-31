@@ -398,6 +398,10 @@ Windows 10 1903+ with [MSYS2](https://www.msys2.org/) CLANG64:
 .\tools\test.ps1 -Group PtBrRun088Fixes        # only what failed in run_088
 .\tools\test.ps1 -Group PtBrFinalReview        # the built programs and what run_090 left open
 .\tools\test.ps1 -Group PtBrRun091Fixes        # only what failed in run_091
+.\tools\test.ps1 -Group PtBrRuntimeObservation # which texts reach the screen, and in which language
+.\tools\test.ps1 -Group PtBrRun093Fixes        # the six programs that failed in run_093, and the official languages
+.\tools\test.ps1 -Group PtBrRun094Fixes        # the two programs that failed in run_094
+.\tools\test.ps1 -Group PtBrTitleAlignment     # the three rows of the title menu in Portuguese, with pictures
 ```
 
 The output is `build\cmake\clang64\bin\13_sentinels_aegis_rim.exe` (launcher and game in one program) and the update

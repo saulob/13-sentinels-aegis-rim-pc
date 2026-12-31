@@ -1,7 +1,7 @@
 // The title screen of a picture wider than 16:9: its layout continued in memory, what the frame then shows, the hooks around
 // it, and the title files of the nine builds. With --proof <folder> it writes the frames of the real title for the picture
 // check of tests/ultrawide_title_proof.py instead.
-#include "title_lab.h"
+#include "title_frames.h"
 
 #include "supervised.h"
 #include "tsr_picture.h"
@@ -1449,36 +1449,6 @@ static_assert(std::size(kScenarios) == 172);
 
 // ------------------------------------------------------------------ the frames for the picture check ---
 
-// A layer as the game shows it at a moment: its keyframes last a number of frames each, and some go over into the next.
-struct Pose {
-    uint32_t element = 0;
-    std::array<float, 8> moved{}; // place, -, -, turn, size
-    std::array<float, 4> colour{};
-};
-Pose PoseAt(RealLayout& title, uint32_t layer, uint32_t frame) {
-    const uint8_t* const at = title.Table(10) + kLayerBytes * size_t(layer);
-    const uint32_t first = Layout::Read<uint16_t>(at), count = Layout::Read<uint16_t>(at + 2), length = Layout::Read<uint32_t>(at + 4);
-    if (!count) return {};
-    if (length) frame = std::min(frame, length - 1);
-    const auto key = [&](uint32_t k) { return title.Table(8) + kKeyBytes * size_t(k); };
-    const auto pose = [&](uint32_t k) {
-        const uint8_t* const transform = title.Table(7) + kTransformBytes * size_t(Layout::Read<uint16_t>(key(k) + 4));
-        Pose found{Layout::Read<uint32_t>(key(k)), {}, {}};
-        std::memcpy(found.moved.data(), transform, sizeof(found.moved));
-        for (size_t c = 0; c < 4; ++c) found.colour[c] = transform[32 + c] / 255.f;
-        return found;
-    };
-    uint32_t k = first, start = 0;
-    const auto lasts = [&](uint32_t which) { return std::max<uint32_t>(Layout::Read<uint16_t>(key(which) + 6), 1); };
-    while (k + 1 < first + count && frame >= start + lasts(k)) start += lasts(k++);
-    Pose now = pose(k);
-    if (!(Layout::Read<uint32_t>(key(k) + 8) & 0x20) || k + 1 >= first + count) return now;
-    const Pose next = pose(k + 1);
-    const float gone = std::min(1.f, float(frame - start) / float(lasts(k)));
-    for (size_t i = 0; i < 8; ++i) now.moved[i] += (next.moved[i] - now.moved[i]) * gone;
-    for (size_t i = 0; i < 4; ++i) now.colour[i] += (next.colour[i] - now.colour[i]) * gone;
-    return now;
-}
 // Which of the title's animations are on the screen together, and how far each of them is.
 struct Moment {
     const char* name;
@@ -1494,40 +1464,14 @@ const Moment kMoments[] = {
     {"menu", {{"title_02", 200}, {"NEW_GAME_00", 119}, {"LOAD_GAME_00", 119}}},
     {"exit_game", {{"title_02", 200}, {"NEW_GAME_P00", 119}, {"LOAD_GAME_P00", 119}, {"EXTRA_GAME_P00", 119}}, true},
 };
-// A line a quad: when, added or not, texture, blending, four corners, four texture corners, four colours. `originals` tells
-// the added positions apart.
+// `originals` tells the added positions apart.
 int WriteFrame(std::ofstream& out, RealLayout& title, const Moment& moment, const char* when, uint32_t originals) {
     int written = 0;
     for (const auto& [name, frame] : moment.parts) {
-        for (const uint8_t* at = title.Table(9); at + 48 <= title.Table(10); at += 48) {
-            const char* const part = reinterpret_cast<const char*>(at + 16);
-            if (std::string_view(part, strnlen(part, 24)) != name) continue;
-            const uint32_t first = Layout::Read<uint16_t>(at + 40);
-            for (uint32_t layer = first; layer < first + at[42]; ++layer) {
-                const Pose pose = PoseAt(title, layer, frame);
-                if (pose.colour[3] <= 0) continue;
-                const uint8_t* const element = title.Table(6) + kElementBytes * size_t(pose.element);
-                const uint32_t from = Layout::Read<uint32_t>(element + 16);
-                const float c = std::cos(pose.moved[5]), s = std::sin(pose.moved[5]);
-                for (uint32_t i = from; i < from + Layout::Read<uint16_t>(element + 22); ++i) {
-                    const uint8_t* const sprite = title.Table(4) + kSpriteBytes * size_t(i);
-                    if (sprite[5] != kTextured) continue;
-                    const uint32_t position = Layout::Read<uint32_t>(sprite + 16);
-                    const Vertices given = ByAddress(title.file(), sprite);
-                    out << when << ' ' << (position >= originals) << ' ' << int(sprite[7]) << ' ' << int(sprite[6]);
-                    for (int corner = 1; corner < 5; ++corner) {
-                        const float x = given.points[2 * corner] * pose.moved[6];
-                        const float y = given.points[2 * corner + 1] * pose.moved[7];
-                        out << ' ' << 2 * (x * c - y * s + pose.moved[0]) << ' ' << 2 * (x * s + y * c + pose.moved[1]);
-                    }
-                    for (int corner = 1; corner < 5; ++corner)
-                        out << ' ' << given.areas[2 * corner] << ' ' << given.areas[2 * corner + 1];
-                    for (int corner = 1; corner < 5; ++corner)
-                        for (size_t k = 0; k < 4; ++k) out << ' ' << std::lround(float(given.colours[4 * corner + k]) * pose.colour[k]);
-                    out << '\n';
-                    ++written;
-                }
-            }
+        for (const FrameQuad& quad : QuadsOf(title, name, frame)) {
+            if (!quad.textured) continue;
+            WriteQuad(out, quad, when, quad.position >= originals);
+            ++written;
         }
     }
     return written;

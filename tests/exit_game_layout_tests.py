@@ -7,7 +7,8 @@ row, that nothing the two-row menu draws changes, that each language's data fits
 with several layouts, each layout gets its own edits only), and that a changed byte stops the patch. Every keyframe of
 the three-row parts is checked: text draws sample only the language's own rows or the new label, and the third row's
 write-on frames light only the label's letters under its plate. The Portuguese entries are checked on the title.ftx that
-the port's own pack of pictures redraws; there the write-on strokes of the first two rows may only grow.
+the port's own pack of pictures redraws; there the prompt's write-on strokes may only grow, and the first two rows have
+words and strokes of their own, which tsr-ptbr-title-alignment-tests measures.
 
     exit_game_layout_tests.py <USA 1.00 folder> [<USA 1.02 folder>]
                               [--japan <folder with ROBO.CPK>] [--japan-update <folder with ROBO_PATCH.CPK>]...
@@ -43,6 +44,7 @@ import title_layout as tl  # noqa: E402
 SUFFIX = {'english': 'US', 'french': 'FR', 'german': 'GE', 'italian': 'IT', 'spanish': 'SP'}
 PORTUGUESE = {'ptbr-us': 'english', 'ptbr-jp': 'japanese', 'ptbr-cn': 'schinese', 'ptbr-tw': 'tchinese'}
 KEYS = list(PORTUGUESE) + list(SUFFIX) + ['japanese', 'schinese', 'tchinese']  # Portuguese first: an atlas gets the first entry that fits
+MENU = ['NEW_GAME_00', 'NEW_GAME_01', 'LOAD_GAME_00', 'LOAD_GAME_01']
 THREE_ROW = ['NEW_GAME_P00', 'LOAD_GAME_P00', 'EXTRA_GAME_P00', 'NEW_GAME_P01', 'LOAD_GAME_P01', 'EXTRA_GAME_P01']
 checks = failures = 0
 
@@ -157,9 +159,9 @@ def drawn(lay, part, layer_index):
     return out
 
 
-def two_row_draws(lay):
-    """Every quad and sprite the parts outside the three-row menu draw."""
-    three = {lay.part_index(n) for n in THREE_ROW}
+def two_row_draws(lay, but=()):
+    """Every quad and sprite the parts outside the three-row menu draw, or those outside `but` too."""
+    three = {lay.part_index(n) for n in THREE_ROW + list(but)}
     users = lay.users(set(range(lay.count(tl.PARTS))) - three)
     out = {}
     for i in sorted(users):
@@ -176,9 +178,67 @@ def same_draws(key, a, b):
     return all(x == y or (x[0] == y[0] and x[2] == y[2] and x[0]['kind'] != tl.TEXTURED and inside(box(x[1]), box(y[1]))) for x, y in zip(a, b))
 
 
+def menu_problems(a, b):
+    """What the two-row menu in Portuguese draws besides its words and the light on their plates."""
+    out = []
+    for name in MENU:
+        for k, layer in enumerate(a.part_layers(a.part_index(name))):
+            for e in sorted(set(a.layer_elements(layer))):
+                own, now = a.element_sprites(e), b.element_sprites(e)
+                if k != 1:
+                    words = lambda s: s['kind'] == tl.TEXTURED and s['tex'] == 4
+                    if own != now or any(a.quad(tl.POSITIONS, s['pos']) != b.quad(tl.POSITIONS, s['pos']) for s in own if not words(s)):
+                        out.append(f'{name} element {e}: another sprite')
+                    continue
+                plates = [b.bounds(tl.POSITIONS, s['pos']) for s in now if s['kind'] == tl.TEXTURED]
+                light = [b.bounds(tl.POSITIONS, s['pos']) for s in now if s['kind'] != tl.TEXTURED]
+                if [s['index'] for s in now] != [s['index'] for s in own][-len(now):] or [s for s in own if s['kind'] == tl.TEXTURED] != now[len(light):]:
+                    out.append(f'{name} element {e}: not the end of its own sprites')
+                if not plates or not all(any(inside(r, p) for p in plates) for r in light):
+                    out.append(f'{name} element {e}: light past its plate')
+    return out
+
+
+def light_problems(lay):
+    """The light of the Portuguese rows: every moment lists a white stroke a letter, then a black one, and so on, and each
+    covers quarters of its own letter from the left."""
+    out, rows = [], {}
+    for name in THREE_ROW + MENU:
+        letters, seen = rows.setdefault(name.split('_')[0], ([], []))
+        for m, e in enumerate(lay.layer_elements(lay.part_layers(lay.part_index(name))[1])):
+            strokes = [s for s in lay.element_sprites(e) if s['kind'] != tl.TEXTURED]
+            boxes = [lay.bounds(tl.POSITIONS, s['pos']) for s in strokes]
+            white = [lay.d[lay.at(tl.COLOURS, s['colour'])] == 255 for s in strokes]
+            if not letters:
+                letters += [list(b) for b in boxes[:(white + [False]).index(False)]]
+            if not letters or not boxes or len(boxes) % len(letters):
+                out.append(f'{name} moment {m}: not a stroke a letter')
+                continue
+            for i, b in enumerate(boxes):
+                letter = letters[i % len(letters)]
+                if white[i] != (i // len(letters) % 2 == 0) or max(abs(b[k] - letter[k]) for k in (0, 1, 3)) > 0.01:
+                    out.append(f'{name} moment {m}: stroke {i} is not on its letter')
+                letter[2] = max(letter[2], b[2])
+            seen.append(boxes)
+    for name, (letters, seen) in rows.items():
+        if any(a[2] > b[0] for a, b in zip(letters, letters[1:])) or any(b[2] <= b[0] for b in letters):
+            out.append(f'{name}: a letter that is never lit or lies over another')
+            continue
+        shares = [4 * (b[2] - b[0]) / (letters[i % len(letters)][2] - letters[i % len(letters)][0]) for boxes in seen for i, b in enumerate(boxes)]
+        if any(abs(share - round(share)) > 0.02 for share in shares):
+            out.append(f'{name}: a stroke of another width')
+    return out
+
+
 def check_layout(key, original, patched, label_uv_rects):
     a, b = tl.Layout(original), tl.Layout(patched)
-    before, after = two_row_draws(a), two_row_draws(b)
+    menu = MENU if key in PORTUGUESE else []
+    before, after = two_row_draws(a, menu), two_row_draws(b, menu)
+    if menu:
+        found = menu_problems(a, b)
+        check(not found, f'{key}: only the menu\'s words and light are others ({"; ".join(found[:3])})')
+        found = light_problems(b)
+        check(not found, f'{key}: every stroke of light is on its letter ({"; ".join(found[:3])})')
     check(list(before) == list(after) and same_draws(key, list(before.values()), list(after.values())), f'{key}: the two-row menu and the rest of the title are unchanged')
     new00 = a.part_index('NEW_GAME_00')
     ys = sorted({round((p[1] + p[3]) / 2, 1) for frame in drawn(a, new00, 0) for _, p, _ in frame})
@@ -245,9 +305,11 @@ def check_animation(key, original, patched, lang, layout, tex):
     label_rects = [(r['rect'][0] * 4, r['rect'][1] * 4, (r['rect'][0] + r['rect'][2]) * 4, (r['rect'][1] + r['rect'][3]) * 4)
                    for r in lang['regions']]
     check(not overlaps(*label_rects), f'{key}: the label regions do not overlap')
-    used = [sampled_texels(a, a.sprite(i), tex) for i in range(a.count(tl.SPRITES))
-            if a.sprite(i)['kind'] == tl.TEXTURED and a.sprite(i)['tex'] == 4]
-    check(not any(overlaps(r, u) for r in label_rects for u in used), f'{key}: the label regions lie in atlas space no sprite samples')
+    rows = b if key in PORTUGUESE else a  # the layout whose first two rows are drawn
+    used = [sampled_texels(rows, rows.sprite(i), tex) for i in range(rows.count(tl.SPRITES))
+            if rows.sprite(i)['kind'] == tl.TEXTURED and rows.sprite(i)['tex'] == 4]
+    own_label = lambda r, u: key in PORTUGUESE and r[:2] == u[:2]
+    check(not any(overlaps(r, u) and not own_label(r, u) for r in label_rects for u in used), f'{key}: the label regions lie in atlas space no sprite samples')
     check({sec for sec, *_ in layout['edits']} <={tl.UVS, tl.POSITIONS, tl.SPRITES, tl.ELEMENTS, tl.KEYFRAMES, tl.LAYERS},
           f'{key}: transforms, colours and parts keep their original records')
     for ref, name in (('LOAD_GAME_P00', 'EXTRA_GAME_P00'), ('LOAD_GAME_P01', 'EXTRA_GAME_P01')):
@@ -259,9 +321,9 @@ def check_animation(key, original, patched, lang, layout, tex):
             tr = lambda lay, n: lay.d[lay.at(tl.LAYERS, lay.part_layers(lay.part_index(n))[layer], 4):lay.at(tl.LAYERS, lay.part_layers(lay.part_index(n))[layer], 24)]
             check(tr(b, name) == tr(b, ref), f'{key} {name} layer {layer}: the layer timing fields match {ref}')
             check(sum(durations(b, name)[layer]) == sum(durations(b, ref)[layer]), f'{key} {name} layer {layer}: total duration matches {ref}')
-    two_row = {a.part_index('NEW_GAME_00'), a.part_index('LOAD_GAME_00')}
-    own_rows = {sampled_texels(a, a.sprite(i), tex) for i in a.users(two_row)
-                if a.sprite(i)['kind'] == tl.TEXTURED and a.sprite(i)['tex'] == 4}
+    two_row = {rows.part_index('NEW_GAME_00'), rows.part_index('LOAD_GAME_00')}
+    own_rows = {sampled_texels(rows, rows.sprite(i), tex) for i in rows.users(two_row)
+                if rows.sprite(i)['kind'] == tl.TEXTURED and rows.sprite(i)['tex'] == 4}
     three = [b.part_index(n) for n in THREE_ROW]
     stale = changed = 0
     for p in three:
@@ -283,13 +345,18 @@ def check_animation(key, original, patched, lang, layout, tex):
         pa, pb = a.part_index(name), b.part_index(name)
         frames = lambda lay, p: [(s, lay.quad(tl.POSITIONS, s['pos']), lay.quad(tl.UVS, s['uv']) if s['kind'] == tl.TEXTURED else None)
                                  for e in lay.layer_elements(lay.part_layers(p)[1]) for s in lay.element_sprites(e)]
-        check(same_draws(key, frames(a, pa), frames(b, pb)), f'{key} {name}: the first two rows keep their write-on frames')
+        if key in PORTUGUESE:
+            check(durations(a, name) == durations(b, name), f'{key} {name}: the first two rows keep their times')
+        else:
+            check(frames(a, pa) == frames(b, pb), f'{key} {name}: the first two rows keep their write-on frames')
 
     art = region_rgba(lang['regions'][0])
     lab, _ = ndimage.label(art[:, :, 3] < 250)
     edge = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
     outside = np.isin(lab, edge[edge > 0])
     white = {c for c in range(b.count(tl.COLOURS)) if bytes(b.d[b.at(tl.COLOURS, c):b.at(tl.COLOURS, c) + 24]) == b'\xff' * 24}
+    black = {c for c in range(b.count(tl.COLOURS)) if bytes(b.d[b.at(tl.COLOURS, c):b.at(tl.COLOURS, c) + 24]) == b'\0\0\0\xff' * 6}
+    inks = white | black if key in PORTUGUESE else white
     lit_frames = 0
     for p in (three[2], three[5]):
         for e in set(b.layer_elements(b.part_layers(p)[1])):
@@ -305,8 +372,8 @@ def check_animation(key, original, patched, lang, layout, tex):
             lit_frames += bool(lit)
             for s in lit:
                 x0, y0, x1, y1 = b.bounds(tl.POSITIONS, s['pos'])
-                check(s['colour'] in white and px0 <= x0 and x1 <= px1 and py0 <= y0 and y1 <= py1,
-                      f'{key} frame {e}: a white stroke inside the plate')
+                check(s['colour'] in inks and px0 <= x0 and x1 <= px1 and py0 <= y0 and y1 <= py1,
+                      f'{key} frame {e}: a stroke of light inside the plate')
                 c0, c1 = ox + round((x0 - px0) * sx), ox + round((x1 - px0) * sx)
                 r0, r1 = oy + round((y0 - py0) * sy), oy + round((y1 - py0) * sy)
                 check(not outside[r0:r1, c0:c1].any(), f'{key} frame {e}: a stroke shows only through the label\'s letters')

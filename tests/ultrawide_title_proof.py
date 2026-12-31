@@ -37,7 +37,7 @@ def read_frame(path):
     for line in lines[1:]:
         fields = line.split()
         numbers = np.array(fields[4:], np.float64)
-        quads[fields[0]].append(dict(added=fields[1] == '1', texture=int(fields[2]), mode=int(fields[3]), at=numbers[0:8].reshape(4, 2),
+        quads.setdefault(fields[0], []).append(dict(added=fields[1] == '1', texture=int(fields[2]), mode=int(fields[3]), at=numbers[0:8].reshape(4, 2),
                                      uv=numbers[8:16].reshape(4, 2), colour=(numbers[16:32].reshape(4, 4) / 255).astype(np.float32)))
     return dict(half=int(canvas) / 2, scale=int(height) / -2 / TOP, textures=Path(drawn).stem, **quads)
 

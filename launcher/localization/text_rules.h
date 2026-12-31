@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace tsr::localization {
 
@@ -30,5 +31,15 @@ std::optional<TextProblem> CheckText(std::string_view source, std::string_view t
 
 // The text as it is read: without markup, line breaks kept.
 std::string VisibleText(std::string_view text);
+
+// The language that the letters of a text tell, "japanese" or "japanese-or-chinese"; null for one in Latin letters.
+const char* ScriptOf(std::string_view text);
+
+// The same in parts, each with the size that @s(..) before it gives its letters.
+struct SizedText {
+    std::string visible;
+    double size = 1;
+};
+std::vector<SizedText> SizedTexts(std::string_view text);
 
 } // namespace tsr::localization

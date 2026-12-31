@@ -54,6 +54,7 @@ import session  # noqa: E402
 import storage  # noqa: E402
 import size_report  # noqa: E402
 import telemetry  # noqa: E402
+import text_widths  # noqa: E402
 import picture_pack  # noqa: E402
 import visual  # noqa: E402
 
@@ -835,7 +836,7 @@ def language_for_the_port():
     bench.import_([entry_for(text, 'Orienta\u00e7\u00e3o @#(%d)' % number) for number, text in enumerate(tips('English'))])
     want(bench.code == 0, bench.text)
     bench.good('parity', '--write')
-    want({path.name for path in (bench.language / 'sources').iterdir()} == {'sources-japanese.json', 'sources-tchinese.json', 'sources-schinese.json'}, 'the hashes of every language')
+    want({path.name for path in (bench.language / 'sources').iterdir()} == {'sources-japanese.json', 'sources-tchinese.json', 'sources-schinese.json', 'owners.json'}, 'the hashes of every language')
     cat.write_json(bench.language / 'language.json', SETTINGS)
     shutil.copytree(str(bench.language), str(world.folder / 'port' / 'language'))
 
@@ -1064,6 +1065,124 @@ def asked_texts_come_first():
     want(sum('asked for it' in row['why'] for row in report['work']) == 4 and len(report['work']) > 4 and report['sessions'][0]['requested'] == 4, 'and only those')
     bench.good('telemetry', log(folder, 'game-2.log', *begun(JAPAN), 'PTBR_TEXT_REQUESTED table=%s asked="25" given=""' % STORY))
     want(not bench.read('telemetry.json')['work'], 'numbers of another version taken for English ones')
+
+
+def logs_tell_what_was_drawn():
+    """What a session tells of its texts: ids with the category and the speaker of their records, never a text."""
+    bench, folder, name = Bench(), world.new('logs'), id_of(STORY, story('English')[25])
+    line = 'PTBR_TEXT_OBSERVED class=PT_BR_RENDERED_ORIGINAL stage=drawn id=%s table=%s index=25 asked=yes filled_in=no hash=00000000000000aa given=1 drawn=%d transparent=0 dropped=0 batch=PTBR-T03 first_frame=7 last_frame=9 first_scene=roundscript/r02_two.rsc last_scene=none'
+    counts = 'PTBR_PRESENTED State=%s DrawnTexts=5 Translated=2 IntentionalOriginal=1 ProperName=2 Symbol=1 Technical=0 Dynamic=0 Untranslated=0 Fallback=0 RenderedOriginal=1 Refused=1 OtherVersion=0 Partial=1 ForeignScript=1 Unknown=1 OriginalLanguage=seen'
+    told = log(folder, 'game-1.log', *begun(), line % (name, STORY, 1), counts % 'running', line % (name, STORY, 30),
+               'PTBR_TEXT_OBSERVED class=PT_BR_INTENTIONAL_ORIGINAL stage=asked id=charaname-0000000000-0 table=fms/charaname.fms index=1 asked=yes',
+               'PTBR_TEXT_OBSERVED more=3', 'PTBR_TEXT_UNKNOWN class=PT_BR_UNKNOWN stage=drawn letters=9 looks=english hash=00000000000000bb given=1 drawn=1',
+               'PTBR_TEXT_UNKNOWN class=PT_BR_FOREIGN_SCRIPT stage=presented letters=9 looks=japanese hash=00000000000000cc given=1 drawn=1',
+               'PTBR_REQUEST_UNKNOWN bytes=3488 records=386 caller=+0x1d4e75 requests=386 empty=386', counts % 'ended', 'PTBR SUMMARY State=ended Build=%s' % USA)
+    silent = log(folder, 'game-2.log', *begun(), 'PTBR SUMMARY State=ended Build=%s ObservedRecords=0' % USA)
+    bench.good('telemetry', told, silent)
+    report, page = bench.read('telemetry.json'), (bench.out / 'telemetry.md').read_text(encoding='utf-8')
+    shown, nothing = (session['presented'] for session in report['sessions'])
+    want(len(shown['texts']) == 2 and shown['texts'][0]['drawn'] == '30' and shown['texts'][0]['subcategory'], 'the texts of a session: %s' % shown['texts'])
+    want(len(shown['unknown_texts']) == 2 and shown['unknown_requests'][0]['caller'] == '+0x1d4e75', 'what no table explains')
+    want('| game-1.log | seen | 5 | 2 | 4 | 0 | 4 | 1 | 386 |' in page and '| game-2.log | not-observed |' in page, 'the page: %s' % page)
+    want('| PTBR-T03 | %s |' % name in page and '| PT_BR_FOREIGN_SCRIPT | presented | unknown | 00000000000000cc |' in page and '00000000000000bb' not in page, 'the problems of the page: %s' % page)
+    want(name in page and 'charaname-0000000000-0' not in page and story('English')[25] not in page, 'only what was read in English is listed, by its id')
+    want(telemetry.original_language(nothing) == 'not-observed', 'a session without the hooks claims nothing')
+
+
+def sizes_in_a_text_count():
+    """@s(..) makes letters smaller or larger; the program measures the same way."""
+    widths = dict.fromkeys('ab ', 10)
+    for text, wide in (('aaaa', 40), ('@s(0.5)aaaa@/s', 20), ('aa@s(2)bb@/saa', 80), ('@s(0.95)a@/s', 10), ('@s(0.5)aaaa\naaaa@/sa', 30), ('@c(1)aa@/c', 20), ('a\u2605\u2605', 98), ('\xe1', 10), ('', 0)):
+        want(markup.width(text, widths) == wide, '%r is %s wide, not %d' % (text, markup.width(text, widths), wide))
+
+
+def widths_are_those_of_the_place():
+    """What the program holds a text against: the official texts of its place; an exception only where it can matter."""
+    widths = dict.fromkeys('a', 10)
+    records = {'t-%010x-0' % n: {'table': 'fms/t.fms', 'subcategory': kind} for n, kind in enumerate(('label',) * 3 + ('help',) * 2)}
+    names = list(records)
+    texts = {'fms/t.fms': {names[0]: {'text': 'a' * 50}, names[3]: {'text': 'a' * 50}, names[4]: {'text': 'a' * 2}}}
+    found = text_widths.limits(records, texts, widths, {('fms/t.fms', 'label'): (520,), ('fms/t.fms', 'help'): (900,)})
+    want(found == {'fms/t.fms': (520, {names[3]: 900})}, 'the limits: %s' % found)
+    want(text_widths.key('t-00000000ff-2') == 0xff0002, 'the key of a record')
+    want(text_widths.most_lines({('fms/t.fms', 'label'): (520, 1, 9), ('fms/t.fms', 'help'): (900, 3, 9)}) == {'fms/t.fms': 3}, 'the lines of a table')
+    source = text_widths.as_source(found, {'fms/t.fms': 3})
+    want('{"fms/t.fms", 520, 3},' in source and '{0x%x, 900},' % text_widths.key(names[3]) in source, 'the source: %s' % source)
+    held = (ROOT / text_widths.FILE).read_text(encoding='utf-8')
+    keys = [int(number, 16) for number in re.findall(r'\{0x([0-9a-f]+), \d+\}', held)]
+    want(keys == sorted(set(keys)) and keys, 'the program looks its keys up in order')
+    fits = cat.read_json(ROOT / 'localization' / 'pt-BR' / 'context' / 'FITS.json')
+    # FITS.json has the French, German, Italian and Spanish texts; the program's list has the English ones besides.
+    tables = {table: (int(width), int(lines)) for table, width, lines in re.findall(r'\{"([^"]+)", (\d+), (\d+)\}', held)}
+    boxes = {'fms/stagename.fms': text_widths.PLACE_COLUMN, text_widths.CLOUDS: text_widths.CLOUD_BOX}
+    want(set(tables) >= set(fits['places']) and {table: tables[table][0] for table in boxes} == boxes, 'the tables and the known boxes in the program')
+    for table, kinds in fits['places'].items():
+        want(tables[table][1] >= max(place[1] for place in kinds.values()), 'the lines of %s in the program' % table)
+        if table not in boxes:
+            common = kinds['dialogue'] if 'dialogue' in kinds else max(kinds.values()) if len(kinds) == 1 else min(kinds.values())
+            want(tables[table][0] >= common[0], 'the width of %s in the program is less than an official text of FITS.json' % table)
+
+
+def known_boxes_are_held():
+    """The two places whose size the game's data gives: a place name has one line of 610, a line of a cloud 465."""
+    widths, archive = dict.fromkeys('a ', 10), {'table': 'fms/historylist.fms', 'places': [[USA, 4, '']]}
+    place, cloud = {'table': 'fms/stagename.fms', 'places': []}, {'table': text_widths.CLOUDS, 'places': []}
+    fits = lambda record, text: text_widths.outside(record, text, widths) is None
+    want(fits(place, 'a' * 61) and not fits(place, 'a' * 62) and not fits(archive, 'a' * 62), 'the column of the places')
+    want(fits(dict(archive, places=[[USA, 3, '']]), 'a' * 90) and fits(dict(archive, places=[[USA, 5, '']]), 'a' * 90) and fits({'table': STORY, 'places': []}, 'a' * 200), 'a place without a known size')
+    want(fits(cloud, 'a' * 46) and not fits(cloud, 'a' * 47), 'a cloud the game would shrink')
+    want(fits(cloud, 'a' * 46 + '\n' + 'a' * 46) and not fits(cloud, 'a' * 47 + '\na') and not fits(cloud, 'a' * 30 + ' ' + 'a' * 30), 'the lines of a cloud as written')
+    held = {'n-%010x-0' % 1: {'table': text_widths.CLOUDS, 'subcategory': 'Thought Cloud word', 'places': []}}
+    official = {(text_widths.CLOUDS, 'Thought Cloud word'): (516,)}
+    want(text_widths.limits(held, {text_widths.CLOUDS: {name: {'text': 'a' * 46} for name in held}}, widths, official) == {text_widths.CLOUDS: (465, {})}, 'the box before the widest official word')
+    table = {'n-%010x-0' % n: {'table': 'fms/stagename.fms', 'subcategory': 'place name', 'places': []} for n in range(3)}
+    texts = {'fms/stagename.fms': {name: {'text': 'a' * 60} for name in table}}
+    want(text_widths.limits(table, texts, widths, {('fms/stagename.fms', 'place name'): (1197,)}) == {'fms/stagename.fms': (610, {})}, 'the size in the program')
+
+
+def texts_have_their_owner():
+    """owners.json: the batch of each text, in the order of the ids however the file has them, and why a text stays."""
+    system = {'category': context.SYSTEM, 'table': TIPS, 'places': []}
+    records = {'b': system, 'c': dict(system, category=context.ANALYSIS), 'a': system, 'd': system}  # not the same digits from the end
+    entries = {name: {'text': 'x', 'state': 'reviewed'} for name in ('c', 'b', 'a')}
+    kept = {'text': '', 'state': 'ignored'}
+    folder = world.new('owners')
+    cat.write_json(folder / 'KEPT.json', {'format': 1, 'records': {'d': 'name', 'a': 'symbol'}})
+
+    class Run:
+        context = folder
+        game_records = staticmethod(lambda: records)
+        translations = staticmethod(lambda: {STORY: entries, TIPS: {'d': kept}, MESSAGES: {'not here': kept}})
+
+    want(ptbr._owners(Run) == {'format': 1, 'tables': {STORY: '115', TIPS: '1', MESSAGES: '5'}, 'kept': {'d': 'name'}}, 'the owners: %s' % ptbr._owners(Run))
+
+
+def the_translation_is_whole_for_the_log():
+    """The translation in this folder: every text has its batch and every kept one its reason, in each region, and no name is
+    left in Japanese or Chinese letters."""
+    language = ROOT / 'localization' / 'pt-BR'
+    owners, texts = cat.read_json(language / 'sources' / 'owners.json'), cat.read_translations(language)
+    want(set(owners['tables']) == set(texts), 'the tables with a batch')
+    for table, entries in texts.items():
+        want(len(owners['tables'][table]) in (1, len(entries)) and set(owners['tables'][table]) <= set('12345'), 'the batches of %s: run ptbr.py parity --write' % table)
+        for name, entry in entries.items():
+            want(entry['state'] != 'ignored' or name in owners['kept'], '%s stays without a reason' % name)
+    letters = re.compile('[\u3041-\u3096\u30a1-\u30fa\u3400-\u9fff]')
+    known = {name for entries in texts.values() for name, entry in entries.items() if entry['text'] or name in owners['kept']}
+    for region in ('japanese', 'tchinese', 'schinese'):
+        held = cat.read_json(language / 'sources' / ('sources-%s.json' % region))
+        for table, entries in held['own'].items():
+            for name, entry in entries.items():
+                want(entry.get('batch') in (1, 2, 3, 4, 5), '%s of %s has no batch' % (name, region))
+                want(not letters.search(entry['text']) or 'DESTRUI' in entry['text'], '%s of %s is in the letters of the game' % (name, region))
+        want({'fms/charaname.fms', 'fms/sysmsg.fms', 'fms/cloudfixname.fms'} <= set(held['own']), 'the names of %s' % region)
+    japan = cat.read_json(language / 'sources' / 'sources-japanese.json')
+    clouds = {name for name, english in japan['tables']['fms/cloudthink.fms'].items() if english in known} | {name for name, entry in japan['own']['fms/cloudthink.fms'].items() if entry['text']}
+    want(len(clouds) >= CLOUDS_OF_JAPAN, 'the clouds of Japan: %d' % len(clouds))
+    want(all(entry['text'] for entry in japan['own']['roundscript/miura00_15.fms'].values()), 'the radio noise of the first Japanese version')
+
+
+CLOUDS_OF_JAPAN = 306  # that its code can show; one is a screen name that stays
 
 
 def mods_are_listed():
@@ -2110,7 +2229,7 @@ def read_links_join_the_proven():
     cat.write_json(bench.language / 'context' / lk.FILE, {'format': 1, 'languages': held})
     bench.good('parity', '--write')
     mine = {language: cat.read_json(bench.language / 'sources' / ('sources-%s.json' % language)) for language in ('japanese', 'tchinese')}
-    want(mine['japanese']['own'][STORY] == {alone: {'text': 'S\u00f3 no Jap\u00e3o', 'state': 'reviewed'}}, 'the text of Japan alone')
+    want(mine['japanese']['own'][STORY] == {alone: {'text': 'S\u00f3 no Jap\u00e3o', 'state': 'reviewed', 'batch': 1}}, 'the text of Japan alone')
     want(alone not in mine['japanese']['tables'][STORY] and alone not in mine['japanese'].get('unlinked', ()), 'a text of its own that is linked or lost too')
     want(mine['tchinese']['tables'][WEAPONS] == {chinese[0]: blades[0]}, 'the link somebody read')
     want(chinese[0] not in mine['tchinese']['unlinked'] and chinese[1] in mine['tchinese']['unlinked'], 'the texts without a link')
@@ -2245,10 +2364,24 @@ SCENARIOS = (
     (780, 'what the translation adds in bytes', sizes_are_counted),
     (781, 'a translation that has to be whole', only_a_finished_translation_is_whole),
     (782, 'what each edition can draw', each_edition_is_asked_for_its_letters),
+    (795, 'the texts a session drew', logs_tell_what_was_drawn),
+    (796, 'letters of another size', sizes_in_a_text_count),
+    (797, 'how wide a place is', widths_are_those_of_the_place),
+    (802, 'places whose size is known', known_boxes_are_held),
+    (803, 'the batch of a text and why one stays', texts_have_their_owner),
+    (804, 'what the log needs of the translation, in every region', the_translation_is_whole_for_the_log),
 )
 
 # (number, what is wrong, module, place in its source, the same with the defect, the rule that has to break)
 DEFECTS = (
+    (798, 'a text read in English left out of the page', telemetry, "'PT_BR_FALLBACK', 'PT_BR_RENDERED_ORIGINAL')", "'PT_BR_FALLBACK')", logs_tell_what_was_drawn),
+    (799, 'a session without hooks told as clean', telemetry, "'OriginalLanguage', 'not-observed'", "'OriginalLanguage', 'none-seen'", logs_tell_what_was_drawn),
+    (800, 'the size of letters ignored', markup, 'line + of(letter) * scale', 'line + of(letter)', sizes_in_a_text_count),
+    (801, 'one width for a whole table', text_widths, 'if texts and limit != common', 'if False and limit != common', widths_are_those_of_the_place),
+    (805, 'a kept name left out of the count', telemetry, "'ProperName', 'Symbol'", "'Symbol'", logs_tell_what_was_drawn),
+    (806, 'a column without an end', text_widths, 'if limit and markup.width(text, widths) > limit', 'if False and limit', known_boxes_are_held),
+    (807, 'a cloud the game shrinks', text_widths, 'if wide > CLOUD_BOX else None', 'if wide > 500 else None', known_boxes_are_held),
+    (808, 'the batches in the order of the file', ptbr, 'for name in sorted(entries))', 'for name in entries)', texts_have_their_owner),
     (789, 'readings of other versions dropped', readings, 'if name not in records and name in known}', 'if False}', missing_versions_lose_nothing),
     (790, 'answers about other versions dropped', quality, "one['state'] == 'settled' and one['id'] not in records", "False and one['id'] not in records", missing_versions_lose_nothing),
     (791, 'texts of other versions blamed', quality, '                if everything:\n', '                if True:\n', missing_versions_lose_nothing),

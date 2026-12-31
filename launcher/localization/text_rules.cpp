@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <vector>
 
@@ -78,6 +79,21 @@ std::vector<std::string_view> FilledIn(std::string_view text, const TextRules& r
 
 std::string VisibleText(std::string_view text) { return SplitMarkup(text).visible; }
 
+std::vector<SizedText> SizedTexts(std::string_view text) {
+    std::vector<SizedText> parts(1);
+    for (size_t at = 0; at < text.size();) {
+        const std::string_view token = MarkupAt(text, at);
+        if (token.empty()) {
+            parts.back().visible += text[at++];
+            continue;
+        }
+        at += token.size();
+        const double size = token == "@/s" ? 1 : token.starts_with("@s(") ? std::strtod(std::string(token.substr(3)).c_str(), nullptr) : 0;
+        if (size > 0) parts.push_back({{}, size});
+    }
+    return parts;
+}
+
 std::optional<TextProblem> CheckText(std::string_view source, std::string_view text, const TextRules& rules) {
     const std::optional<std::vector<uint32_t>> codes = CodePoints(text);
     if (!codes) return TextProblem{TextFault::kEncoding, "not UTF-8"};
@@ -98,6 +114,15 @@ std::optional<TextProblem> CheckText(std::string_view source, std::string_view t
         }
     }
     return std::nullopt;
+}
+
+const char* ScriptOf(std::string_view text) {
+    bool ideographs = false;
+    for (const uint32_t code : CodePoints(text).value_or(std::vector<uint32_t>())) {
+        if ((code >= 0x3041 && code <= 0x3096) || (code >= 0x30A1 && code <= 0x30FA)) return "japanese";
+        ideographs |= (code >= 0x3400 && code <= 0x9FFF) || (code >= 0xF900 && code <= 0xFAFF);
+    }
+    return ideographs ? "japanese-or-chinese" : nullptr;
 }
 
 } // namespace tsr::localization
