@@ -6,6 +6,7 @@ param()
 
 $root = Split-Path -Parent $PSScriptRoot
 $ErrorActionPreference = 'Stop'
+. (Join-Path $root 'tools\package-manifest.ps1')
 
 $script:checks = 0
 $script:failures = 0
@@ -56,11 +57,11 @@ function Test-ReleaseSecurity {
         Check ($combined -match 'Linux AppImage SHA-256:' -and $linux -match 'Linux AppImage SHA-256:') 'the Linux AppImage the project builds is hashed'
         Check ([bool]($tableRows | Where-Object { $_ -match 'x86_64\.AppImage' })) 'the AppImage is listed in the release security notes'
         Check ($security.Contains('13SentinelsAegisRimPC-v<version>-x86_64.AppImage')) 'the release notes list the AppImage'
-        $virusTotal = if ($notes -match '(?s)## VirusTotal\s*\n(.*?)(\n## |\z)') { $Matches[1] } else { '' }
-        $entries = @([regex]::Matches($virusTotal, '(?m)^- ([^(:]+?)\s*(\(|:)') | ForEach-Object { $_.Groups[1].Value })
-        Check (($entries -join ',') -eq 'Windows ZIP,Linux AppImage,Windows executable,Updater') "the release notes list exactly the VirusTotal entries ZIP, AppImage, executable, updater (found $($entries -join ', '))"
-        foreach ($entry in $entries) {
-            Check ($virusTotal -match "(?m)^- $([regex]::Escape($entry))\b.*: PENDING$") "the release notes leave VirusTotal '$entry' PENDING"
+        $made = [ordered]@{ '13SentinelsAegisRimPC-v9.9.9-windows-x64.zip' = 'a' * 64; '13SentinelsAegisRimPC-v9.9.9-x86_64.AppImage' = 'b' * 64 }
+        $problems = @(Get-NotesProblems (Get-ReleaseNotes $notes '9.9.9' ('a' * 64) ('b' * 64)) $made)
+        Check (-not $problems.Count) "the release notes give the SHA-256 and the report of the ZIP and the AppImage, and of nothing else: $($problems -join '; ')"
+        foreach ($program in $rootExes) {
+            Check ($combined -notmatch "Write-Final .*$([regex]::Escape($program))") "the summary of the release asks for no report of $program"
         }
         Check ($notes -notmatch '(?i)launcher\.exe|_launcher\b|Windows launcher') 'the release notes name no separate launcher executable'
         Check ($notes -match 'run \*\*13_sentinels_aegis_rim\.exe\*\*') 'the release notes tell Windows players to run 13_sentinels_aegis_rim.exe'
@@ -75,7 +76,8 @@ function Test-ReleaseSecurity {
     foreach ($file in @('13SentinelsAegisRimPC-v<version>-windows-x64.zip') + $rootExes) {
         Check ($security.Contains($file)) "the release notes list $file"
     }
-    Check ($security -match 'does not cover the programs inside it') 'the notes say a ZIP scan alone is not enough'
+    Check ($security -match 'two files that players download, and these two are what gets scanned') 'the two packages are what gets scanned'
+    Check ($security -match '(?s)## Local checks.*13_sentinels_aegis_rim\.exe.*trg-updater\.exe') 'the programs inside the ZIP are checked locally'
     Check ($security -match 'Uploads stay manual') 'the notes keep uploads manual'
 }
 
@@ -84,14 +86,14 @@ function Test-NothingIsSent {
             'virustotal.com', 'gh release', 'gh api', 'git tag', 'git push', 'git commit', 'Publish-')) {
         Check (-not $package.Contains($forbidden)) "package.ps1 never uses $forbidden"
     }
-    foreach ($script in @('tools\package-release.ps1', 'tools\package-linux.sh', 'tools\package-release-linux.sh')) {
+    foreach ($script in @('tools\package-release.ps1', 'tools\package-manifest.ps1', 'tools\release-run.ps1', 'tools\package-linux.sh', 'tools\package-release-linux.sh')) {
         if (-not (Test-Path -LiteralPath (Join-Path $root $script))) { continue }
         $text = Read-Source $script
         foreach ($forbidden in @('Invoke-WebRequest', 'Invoke-RestMethod', 'virustotal.com', 'gh release', 'gh api', 'git tag',
                 'git push', 'git commit', 'git add', 'Publish-', 'api.github.com', 'uploads.github.com')) {
             Check (-not $text.Contains($forbidden)) "$script never uses $forbidden"
         }
-        Check ($text -match 'nothing is published, tagged or uploaded') "$script states that it publishes nothing"
+        if ($script -notin 'tools\package-manifest.ps1', 'tools\release-run.ps1') { Check ($text -match 'nothing is published, tagged or uploaded') "$script states that it publishes nothing" }
     }
     Check ($package -match 'nothing is published, tagged or uploaded') 'package.ps1 states that it publishes nothing'
     Check ($package -match 'RELEASE PACKAGE READY \(nothing was published\)') 'the summary states that nothing was published'

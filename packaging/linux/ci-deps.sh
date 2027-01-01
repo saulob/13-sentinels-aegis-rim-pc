@@ -80,7 +80,7 @@ echo 'deb [signed-by=/usr/share/keyrings/ubuntu-toolchain-r.gpg] https://ppa.lau
     > /etc/apt/sources.list.d/ubuntu-toolchain-r.list
 apt-get update
 apt-get install -y --no-install-recommends \
-    clang-20 lld-20 libstdc++-14-dev make ninja-build pkg-config python3 perl file patchelf binutils rsync xz-utils bzip2 \
+    clang-20 lld-20 libstdc++-14-dev make ninja-build pkg-config python3 perl file patchelf binutils squashfs-tools rsync xz-utils bzip2 \
     desktop-file-utils libvulkan-dev libfreetype-dev libpng-dev zlib1g-dev \
     libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev \
     libxinerama-dev libxkbcommon-dev libwayland-dev libwayland-bin wayland-protocols libdrm-dev libgbm-dev \

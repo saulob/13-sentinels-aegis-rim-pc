@@ -109,6 +109,11 @@ int tsr_gpu_probe_child(int argc, char **argv);
 /* Ends that process with the code above, without unloading the graphics driver. */
 void tsr_end_probe_process(int exit_code);
 
+#ifndef _WIN32
+/* Keeps the AppImage's library folder from the programs this one starts, such as the browser. Call before any thread. */
+void tsr_hide_mount_from_children(void);
+#endif
+
 /* Builds boot.bin, content.bin and image.json in `out` from the prepared game folder `app0` (UTF-8 paths). 0 on
  * success; otherwise 1 and the reason in `error`. */
 int tsr_build_boot_image(const char *app0, const char *out, char *error, size_t error_size);

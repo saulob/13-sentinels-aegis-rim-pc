@@ -6,6 +6,9 @@
 #   tools/package-linux.sh --skip-build   package the existing build/cmake/linux/bin/13_sentinels_aegis_rim
 #   tools/package-linux.sh --out-dir DIR  write the AppImage, .sha256 and symbols to DIR instead of dist/
 #   tools/package-linux.sh --verify DIR   check an existing AppDir
+#   tools/package-linux.sh --verify-appimage FILE   check a finished AppImage, which is only read, never started
+#   tools/package-linux.sh --compare FILE   the same, and that the existing build gives exactly its files once more
+#   ... --record OUT                      with the last two: where the files, origins and tools are written
 #   tools/package-linux.sh --self-test    run the release checks on fixtures that must pass and fixtures that must fail
 #   tools/package-linux.sh --check-loader program...   refuse a program that maps the Vulkan loader at start
 #
@@ -19,15 +22,18 @@ root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 # shellcheck source=_linux_env.sh
 . "$root/tools/_linux_env.sh"
 require_ub_run
-skip_build=0 verify_dir= out_dir= self_test=0 loader_check=()
+skip_build=0 verify_dir= out_dir= self_test=0 loader_check=() verify_file= compare= record=
 while (($#)); do
     case $1 in
         --skip-build) skip_build=1 ;;
         --out-dir) out_dir=${2:?--out-dir needs a folder}; shift ;;
         --verify) verify_dir=$(cd -- "${2:?--verify needs a folder}" && pwd) || exit 2; shift ;;
+        --verify-appimage) verify_file=$(realpath -e -- "${2:?--verify-appimage needs a file}") || exit 2; shift ;;
+        --compare) compare=$(realpath -e -- "${2:?--compare needs a file}") || exit 2; shift ;;
+        --record) record=$(realpath -m -- "${2:?--record needs a file}") || exit 2; shift ;;
         --self-test) self_test=1 ;;
         --check-loader) shift; (($#)) || { echo '--check-loader needs a program' >&2; exit 2; }; loader_check=("$@"); break ;;
-        -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -39,6 +45,8 @@ cd "$root"
 
 step() { printf '\n==> %s\n' "$*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
+scratch=()
+trap 'rm -rf -- "${scratch[@]}"' EXIT
 
 # The release baseline: Ubuntu 20.04. No shipped ELF may need a newer glibc.
 max_glibc=2.31
@@ -61,7 +69,7 @@ forbidden_names='^(game|user|logs|cache|build|prepared|extracted|image|work|trop
 forbidden_patterns='\.(pkg|pdb|debug|log|dmp|ini|bin|dat|self|sprx|prx|elf|cpk|sfo|json|trp|spv|pipeline_cache|o|a|tmp|bak|sav|undo|py|ps1|c|cpp|h|env|pem|key)$'
 glibc_parts='^(ld-linux.*|libc|libm|libdl|libpthread|librt|libresolv|libutil|libmvec|libanl|libnsl|libBrokenLocale|libthread_db|libnss_.*)\.so'
 # Text that must not appear in any shipped file: local paths, private tooling and secrets.
-fixed_needles=(VisualStudio DEBUG_SAULO gow3 'God of War' referencias-ps4 build/cmake /mnt/c/Users /mnt/s/ 'BEGIN PRIVATE KEY'
+fixed_needles=(VisualStudio DEBUG_SAULO gow3 'God of War' referencias-ps4 build/cmake /mnt/c/Users /mnt/s/ /var/lib/ubuntu-build/work 'BEGIN PRIVATE KEY'
                'BEGIN RSA PRIVATE KEY' 'BEGIN OPENSSH PRIVATE KEY' github_pat_ TSR_BUG_REPORT_ADMIN_TOKEN)
 
 newer_than() { [[ $1 != "$2" && $(printf '%s\n' "$1" "$2" | sort -V | tail -1) == "$1" ]]; }
@@ -76,6 +84,8 @@ newest_glibc_in() {
 dynamic_entries_in() {
     sed -nE 's/.*\((NEEDED|RPATH|RUNPATH)\)[^[]*\[([^]]*)\].*/\1 \2/p'
 }
+
+is_library_path() { [[ $1 =~ ^usr/lib/(compat/)?[^/]+\.so(\.[0-9]+)*$ ]]; }
 
 # The rules for one ELF of the AppDir, given its readelf output: glibc baseline, RPATH/RUNPATH and the libraries it needs.
 check_elf_text() { # label relative-path version-info-text dynamic-text bundled-names
@@ -131,6 +141,39 @@ check_loader() {
         check_load_text "$(basename -- "$file")" "$(ldd "$file" 2>&1)"
     done
     ((problems == 0))
+}
+
+# Every bundled library is one the program reaches through what it and they need: nothing else rides along.
+check_closure_text() { # "relative-path needed..." lines
+    local path needed name queue=()
+    local -A needs=() paths=() reached=()
+    while read -r path needed; do
+        case $path in
+            usr/bin/$binary) read -r -a queue <<<"$needed" ;;
+            usr/lib/*) name=${path##*/}; needs[$name]=$needed paths[$name]=$path ;;
+        esac
+    done <<<"$1"
+    while ((${#queue[@]})); do
+        name=${queue[-1]}
+        unset 'queue[-1]'
+        [[ -n ${paths[$name]:-} && -z ${reached[$name]:-} ]] || continue
+        reached[$name]=1
+        # shellcheck disable=SC2206
+        queue+=(${needs[$name]})
+    done
+    for name in "${!paths[@]}"; do
+        [[ -n ${reached[$name]:-} ]] || problem "no program needs the bundled library ${paths[$name]}"
+    done
+}
+
+# A bundled library has to load from the AppDir: a copy on the build host would hide a broken search path.
+check_origin_text() { # dir bundled-names ldd-text
+    local own name arrow path rest
+    own=$(realpath -m -- "$1")/usr/lib/
+    while read -r name arrow path rest; do
+        [[ $arrow == '=>' && $path == /* ]] && grep -qxF -- "$name" <<<"$2" || continue
+        [[ $(realpath -m -- "$path") == "$own"* ]] || problem "$name loads from $path instead of the AppDir"
+    done <<<"$3"
 }
 
 expected_entry() { # relative path
@@ -191,17 +234,22 @@ check_appdir() { # dir [the AppImage file, whose runtime is an ELF too]
     done
     bundled=$(cd "$dir/usr/lib" 2>/dev/null && ls -1 -- *.so* compat/*.so* 2>/dev/null | sed 's|.*/||' | sort -u || true)
     echo "Each ELF: newest glibc import (baseline $max_glibc), RPATH/RUNPATH, needed libraries:"
-    local file
+    local file dynamic closure=
     for file in "${files[@]}"; do
         is_elf "$file" || continue
-        check_elf_text 'the AppDir:' "${file#"$dir"/}" "$(readelf --version-info -W -- "$file" 2>/dev/null)" \
-            "$(readelf -d -W -- "$file" 2>/dev/null)" "$bundled"
+        dynamic=$(readelf -d -W -- "$file" 2>/dev/null)
+        check_elf_text 'the AppDir:' "${file#"$dir"/}" "$(readelf --version-info -W -- "$file" 2>/dev/null)" "$dynamic" "$bundled"
+        closure+="${file#"$dir"/} $(dynamic_entries_in <<<"$dynamic" | awk '$1 == "NEEDED" {printf "%s ", $2}')"$'\n'
     done
-    if [[ -x $dir/usr/bin/$binary ]]; then
-        local missing
-        missing=$(env -u LD_LIBRARY_PATH ldd "$dir/usr/bin/$binary" 2>&1 | grep 'not found' || true)
+    check_closure_text "$closure"
+    # ldd starts the dynamic loader on the program, so a finished AppImage is checked without it.
+    if [[ -x $dir/usr/bin/$binary && -z $verify_file ]]; then
+        local loaded missing
+        loaded=$(env -u LD_LIBRARY_PATH -u LD_PRELOAD ldd "$dir/usr/bin/$binary" 2>&1)
+        missing=$(grep 'not found' <<<"$loaded" || true)
         [[ -z $missing ]] || problem "unresolved libraries: $missing"
-        check_load_text "usr/bin/$binary" "$(env -u LD_LIBRARY_PATH ldd "$dir/usr/bin/$binary" 2>&1)"
+        check_load_text "usr/bin/$binary" "$loaded"
+        check_origin_text "$dir" "$(cd "$dir/usr/lib" && ls -1 -- *.so* 2>/dev/null || true)" "$loaded"
     fi
     if (($# >= 2)); then
         check_elf_text 'the AppImage runtime:' "$(basename -- "$2")" "$(readelf --version-info -W -- "$2" 2>/dev/null)" \
@@ -212,28 +260,122 @@ check_appdir() { # dir [the AppImage file, whose runtime is an ELF too]
     echo 'AppDir is clean'
 }
 
-# The runtime at the front of the AppImage is the reviewed one: its bytes up to the file system equal the runtime file,
-# apart from the sections appimagetool fills (digest, update information, signature).
-verify_embedded_runtime() { # appimage runtime
-    local appimage=$1 runtime=$2 size offset work section start length masked=0
-    size=$(stat -c %s -- "$runtime")
-    offset=$("$appimage" --appimage-offset)
-    [[ $offset == "$size" ]] || die "the AppImage's file system starts at $offset, the pinned runtime is $size bytes"
+# Permissions, links, programs in the place of texts and libraries without an origin, in the files as they are shipped.
+check_layout() { # dir
+    local dir=$1 problems=0 item rel mode magic origins=$1/usr/share/licenses/$doc_name/SYSTEM-PACKAGES.txt
+    problem() { echo "  $*" >&2; problems=$((problems + 1)); }
+    while IFS= read -r -d '' item; do
+        rel=${item#"$dir"/}
+        if [[ -L $item ]]; then
+            [[ $rel == .DirIcon && $(readlink -- "$item") == "$app_id.png" ]] || problem "unexpected symbolic link: $rel"
+            continue
+        fi
+        [[ -d $item || -f $item ]] || { problem "neither a file nor a folder: $rel"; continue; }
+        mode=$(stat -c %a -- "$item")
+        ((8#$mode & 8#7022)) && problem "unsafe permissions ($mode): $rel"
+        [[ -f $item ]] || continue
+        magic=$(magic_of "$item")
+        if [[ $rel == usr/bin/$binary ]] || is_library_path "$rel"; then
+            [[ $magic == 7f454c46 ]] || problem "not a program or library: $rel"
+        else
+            [[ $rel == AppRun ]] || ((!(8#$mode & 8#111))) || problem "unexpected executable permission ($mode): $rel"
+            case $magic in
+                7f454c46) problem "unexpected program or library: $rel" ;;
+                4d5a*) problem "Windows program: $rel" ;;
+                2321*) [[ $rel == AppRun ]] || problem "unexpected script: $rel" ;;
+            esac
+        fi
+        if is_library_path "$rel" && ! awk -v name="${rel##*/}" '$1 == name {found = 1} END {exit !found}' "$origins" 2>/dev/null; then
+            problem "no origin in SYSTEM-PACKAGES.txt: $rel"
+        fi
+    done < <(find "$dir" -mindepth 1 -print0)
+    ((problems == 0)) || die "release check failed ($problems problem(s))"
+}
+
+# The file system of an AppImage starts where the ELF of its runtime ends: the section header table is last.
+appimage_offset() { # appimage
+    readelf -h -W -- "$1" 2>/dev/null | awk -F: '/Start of section headers/ {start = $2 + 0} /Size of section headers/ {size = $2 + 0}
+        /Number of section headers/ {count = $2 + 0} END {print start + size * count}'
+}
+
+# With the sections appimagetool fills (digest, update information, signature) set back to zero, the runtime in front of
+# the file system has the pinned SHA-256. Nothing is started.
+verify_embedded_runtime() { # appimage
+    local appimage=$1 offset work start length actual pinned
+    pinned=$(sed -n 's/^RUNTIME_SHA256=//p' "$root/patches/appimage-runtime/baseline.env")
+    [[ $pinned =~ ^[0-9a-f]{64}$ ]] || die 'patches/appimage-runtime/baseline.env pins no RUNTIME_SHA256'
+    offset=$(appimage_offset "$appimage")
+    ((offset > 0 && offset < $(stat -c %s -- "$appimage"))) || die "$(basename -- "$appimage") has no runtime in front of a file system"
     work=$(mktemp -d)
-    head -c "$size" -- "$appimage" > "$work/embedded"
-    cp -- "$runtime" "$work/pinned"
+    head -c "$offset" -- "$appimage" > "$work/runtime"
     # readelf -S -W: name, type, address, then the file offset and size in hexadecimal.
-    while read -r section start length; do
-        for copy in embedded pinned; do
-            dd if=/dev/zero of="$work/$copy" bs=1 seek=$((16#$start)) count=$((16#$length)) conv=notrunc status=none
-        done
-        masked=$((masked + 1))
-    done < <(readelf -S -W -- "$work/pinned" | awk '{for (i = 1; i < NF - 3; i++) if ($i == ".digest_md5" || $i == ".upd_info" ||
-        $i == ".sha256_sig" || $i == ".sig_key") print $i, $(i + 3), $(i + 4)}')
-    ((masked > 0)) || { rm -rf -- "$work"; die 'the pinned runtime has none of the sections appimagetool fills'; }
-    cmp -s -- "$work/embedded" "$work/pinned" || { rm -rf -- "$work"; die 'the runtime embedded in the AppImage is not the pinned runtime'; }
+    while read -r start length; do
+        ((16#$start + 16#$length <= offset)) || continue
+        dd if=/dev/zero of="$work/runtime" bs=1 seek=$((16#$start)) count=$((16#$length)) conv=notrunc status=none
+    done < <(readelf -S -W -- "$appimage" 2>/dev/null | awk '{for (i = 1; i < NF - 3; i++) if ($i == ".digest_md5" || $i == ".upd_info" ||
+        $i == ".sha256_sig" || $i == ".sig_key") print $(i + 3), $(i + 4)}')
+    actual=$(sha256sum < "$work/runtime" | cut -d' ' -f1)
     rm -rf -- "$work"
-    echo "Embedded runtime: the pinned runtime ($(sha256sum -- "$runtime" | cut -d' ' -f1)), $size bytes"
+    [[ $actual == "$pinned" ]] || die 'the runtime embedded in the AppImage is not the pinned runtime'
+    echo "Embedded runtime: the pinned runtime ($pinned), $offset bytes"
+}
+
+# Extracts the file system, which must be whole and the last thing in the file but for zeros up to a block.
+extract_image() { # appimage dir
+    local offset size used errors
+    offset=$(appimage_offset "$1")
+    size=$(stat -c %s -- "$1")
+    [[ $(tail -c +$((offset + 1)) -- "$1" | head -c 4 | od -An -tx1 | tr -d ' \n') == 68737173 ]] || die 'no SquashFS behind the runtime'
+    used=$(od -An -t u8 -j $((offset + 40)) -N 8 -- "$1" | tr -d ' ')
+    ((offset + used <= size)) || die 'the file system of the AppImage is cut short'
+    if ((size - offset - used >= 4096)) || [[ $(tail -c +$((offset + used + 1)) -- "$1" | tr -d '\0' | wc -c) != 0 ]]; then
+        die 'the AppImage holds data behind its file system'
+    fi
+    if ! errors=$(unsquashfs -no-progress -processors 2 -offset "$offset" -dest "$2" "$1" 2>&1 >/dev/null) || [[ -n $errors ]]; then
+        die "the file system of the AppImage cannot be read: $errors"
+    fi
+}
+
+# One line per file and link, with tabs: kind, permissions, size, SHA-256 or target, path.
+list_files() { # dir
+    local mode size path
+    while IFS=$'\t' read -r mode size path; do
+        printf 'file\t%s\t%s\t%s\t%s\n' "$mode" "$size" "$(sha256sum < "$1/$path" | cut -d' ' -f1)" "$path"
+    done < <(find "$1" -type f -printf '%m\t%s\t%P\n' | LC_ALL=C sort -t $'\t' -k 3)
+    find "$1" -type l -printf 'link\t-\t-\t%l\t%P\n' | LC_ALL=C sort
+}
+
+write_record() { # out appimage dir [origins]
+    local out=$1 new=$1.new.$$
+    mkdir -p -- "$(dirname -- "$out")"
+    {
+        printf 'package\t-\t%s\t%s\t%s\n' "$(stat -c %s -- "$2")" "$(sha256sum < "$2" | cut -d' ' -f1)" "$(basename -- "$2" .new)"
+        printf 'runtime\t-\t%s\t%s\t%s\n' "$(appimage_offset "$2")" "$(sed -n 's/^RUNTIME_SHA256=//p' "$root/patches/appimage-runtime/baseline.env")" runtime-x86_64
+        list_files "$3"
+        [[ -z ${4:-} ]] || cat -- "$4"
+    } > "$new"
+    mv -f -- "$new" "$out"
+}
+
+# Leaves the extracted files in $verify_work/AppDir.
+verify_contents() { # appimage version
+    verify_embedded_runtime "$1"
+    verify_work=$(mktemp -d)
+    scratch+=("$verify_work")
+    extract_image "$1" "$verify_work/AppDir"
+    check_appdir "$verify_work/AppDir" "$1"
+    check_layout "$verify_work/AppDir"
+    grep -a -q -F "13-Sentinels-Aegis-Rim-PC/$2 bug-report" "$verify_work/AppDir/usr/bin/$binary" || die "the program in the AppImage is not version $2"
+}
+
+verify_appimage() { # appimage
+    local file=${1##*/} tool
+    [[ $file =~ ^13SentinelsAegisRimPC-v([0-9]+\.[0-9]+\.[0-9]+)-x86_64\.AppImage$ ]] || die "$file is not the name of a release AppImage"
+    local release=${BASH_REMATCH[1]}
+    for tool in unsquashfs readelf; do command -v "$tool" >/dev/null || die "Missing $tool"; done
+    [[ -f $1.sha256 && $(<"$1.sha256") == "$(sha256sum < "$1" | cut -d' ' -f1)  $file" ]] || die "$file.sha256 is missing or does not match the AppImage"
+    verify_contents "$1" "$release"
+    printf 'APPIMAGE VERIFIED (read only, nothing was started)\n  %s\n' "$(<"$1.sha256")"
 }
 
 # The checks above against fixtures, with canned readelf output where a real ELF of that shape cannot be built here.
@@ -339,6 +481,22 @@ run_self_test() {
  0x1d (RUNPATH) Library runpath: [$ORIGIN]' usr/lib/libavcodec.so.62
     expect fail 'a bundled library with a build path' elf_case "$needs_230" ' 0x1d (RUNPATH) Library runpath: [/usr/local/lib]' \
         usr/lib/libSDL3.so.0
+    closure_case() { local problems=0; problem() { echo "  $*" >&2; problems=$((problems + 1)); }; check_closure_text "$1"; ((problems == 0)); }
+    origin_case() { local problems=0; problem() { echo "  $*" >&2; problems=$((problems + 1)); }; check_origin_text /opt/app $'libSDL3.so.0\nlibpng16.so.16' "$1"; ((problems == 0)); }
+    local program="usr/bin/$binary libSDL3.so.0 libc.so.6"
+    expect pass 'libraries needed directly and through others' closure_case "$program
+usr/lib/libSDL3.so.0 libpng16.so.16
+usr/lib/libpng16.so.16 libstdc++.so.6
+usr/lib/compat/libstdc++.so.6 libc.so.6"
+    expect fail 'a library nothing needs' closure_case "$program
+usr/lib/libSDL3.so.0 libc.so.6
+usr/lib/libextra.so.1 libc.so.6"
+    expect fail 'two libraries only each other needs' closure_case "$program
+usr/lib/libSDL3.so.0 libc.so.6
+usr/lib/liba.so.1 libb.so.1
+usr/lib/libb.so.1 liba.so.1"
+    expect pass 'bundled libraries that load from the AppDir' origin_case $'\tlibSDL3.so.0 => /opt/app/usr/bin/../lib/libSDL3.so.0 (0x0)\n\tlibc.so.6 => /lib/libc.so.6 (0x0)'
+    expect fail 'a bundled library that loads from the system' origin_case $'\tlibpng16.so.16 => /usr/lib/x86_64-linux-gnu/libpng16.so.16 (0x0)'
     ((failures == 0)) || die "package-linux.sh self-test: $failures case(s) failed"
     echo 'package-linux.sh self-test: every case passed'
 }
@@ -351,13 +509,18 @@ if ((${#loader_check[@]})); then
     check_loader "${loader_check[@]}"
     exit
 fi
+if [[ -n $verify_file ]]; then
+    verify_appimage "$verify_file"
+    [[ -z $record ]] || write_record "$record" "$verify_file" "$verify_work/AppDir"
+    exit 0
+fi
 if [[ -n $verify_dir ]]; then
     check_appdir "$verify_dir"
     exit 0
 fi
 
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || die 'Packaging needs Linux x86_64 (Windows: tools\package.ps1).'
-for tool in patchelf objdump objcopy readelf strip curl dpkg dpkg-query ldd sha256sum cmp; do
+for tool in patchelf objdump objcopy readelf strip curl dpkg dpkg-query ldd sha256sum cmp unsquashfs; do
     command -v "$tool" >/dev/null || die "Missing $tool"
 done
 host_glibc=$(getconf GNU_LIBC_VERSION | cut -d' ' -f2)
@@ -372,6 +535,12 @@ dist=${out_dir:-$root/dist}
 work=$root/build/appimage
 appdir=$work/AppDir
 symbols=$dist/$name-symbols
+[[ -n $record ]] || record=$root/build/release/package-record-linux.txt
+if [[ -n $compare ]]; then
+    skip_build=1 work=$(mktemp -d)
+    scratch+=("$work")
+    appdir=$work/AppDir symbols=$work/symbols
+fi
 
 step "13 Sentinels: Aegis Rim PC Port $version - Linux AppImage (local only)"
 ((skip_build)) || bash "$root/tools/build.sh"
@@ -392,19 +561,34 @@ done
 grep -a -q -F '"released": true,' "$loader" || die "$loader does not offer the Portuguese (Brazil) translation (localization/pt-BR/language.json)"
 
 rm -rf "$appdir"
-mkdir -p "$dist" "$symbols" "$appdir/usr/bin" "$appdir/usr/lib/compat" "$appdir/usr/share/licenses/$doc_name" \
+origins=$work/origins.txt
+mkdir -p "$work"
+: > "$origins"
+# Where a shipped file comes from, for the record of the package. A licence text several libraries share counts once.
+declare -A recorded=()
+from() { # path origin
+    [[ -z ${recorded[$1]:-} ]] || return 0
+    recorded[$1]=1
+    printf 'origin\t-\t-\t%s\t%s\n' "$2" "${1#"$appdir"/}" >> "$origins"
+}
+if [[ -z $compare ]]; then
+    mkdir -p "$dist"
+    rm -f "$dist/$name.AppImage" "$dist/$name.AppImage.sha256"
+fi
+mkdir -p "$symbols" "$appdir/usr/bin" "$appdir/usr/lib/compat" "$appdir/usr/share/licenses/$doc_name" \
          "$appdir/usr/share/doc/$doc_name" "$appdir/usr/share/applications" "$appdir/usr/share/icons/hicolor/256x256/apps"
-rm -f "$dist/$name.AppImage" "$dist/$name.AppImage.sha256"
 
 step "Staging $binary without debug information"
 objcopy --only-keep-debug "$loader" "$symbols/$binary.debug"
 objcopy --strip-debug --add-gnu-debuglink="$symbols/$binary.debug" "$loader" "$appdir/usr/bin/$binary"
 chmod 755 "$appdir/usr/bin/$binary"
+from "$appdir/usr/bin/$binary" "build/cmake/linux/bin/$binary, sha256 $(sha256sum < "$loader" | cut -d' ' -f1), without debug information"
 
 step 'Staging the launcher images'
 install -d "$appdir/usr/bin/assets/launcher"
 for image in header-art.png sponsor-heart.png; do
     install -m644 "assets/launcher/$image" "$appdir/usr/bin/assets/launcher/$image"
+    from "$appdir/usr/bin/assets/launcher/$image" "assets/launcher/$image"
 done
 
 step 'Staging the libraries it loads'
@@ -461,10 +645,18 @@ if command -v desktop-file-validate >/dev/null; then
     desktop-file-validate "$appdir/$desktop_file" || die "$desktop_file is not a valid desktop entry"
 fi
 sed "s/@VERSION@/$version/" packaging/README-linux.txt > "$appdir/usr/share/doc/$doc_name/README.txt"
+from "$appdir/AppRun" packaging/linux/AppRun
+from "$appdir/$desktop_file" "packaging/linux/$desktop_file"
+from "$appdir/usr/share/applications/$desktop_file" "packaging/linux/$desktop_file"
+from "$appdir/$app_id.png" packaging/icons/app-icon-256.png
+from "$appdir/usr/share/icons/hicolor/256x256/apps/$app_id.png" packaging/icons/app-icon-256.png
+from "$appdir/usr/share/doc/$doc_name/README.txt" packaging/README-linux.txt
 
 licenses=$appdir/usr/share/licenses/$doc_name
 install -m644 LICENSE "$licenses/LICENSE.txt"
 install -m644 packaging/licenses/THIRD-PARTY-LICENSES.txt "$licenses/"
+from "$licenses/LICENSE.txt" LICENSE
+from "$licenses/THIRD-PARTY-LICENSES.txt" packaging/licenses/THIRD-PARTY-LICENSES.txt
 # The code compiled into the program from this repository and its fetched sources (the list tools\package.ps1 stages).
 declare -A built_in=(
     [shadPS4]=gpu/shadps4/LICENSE [sirit]=gpu/third_party/sirit/LICENSE.txt
@@ -478,12 +670,18 @@ for component in "${!built_in[@]}"; do
     [[ -f ${built_in[$component]} ]] || die "Missing licence file: ${built_in[$component]}"
     mkdir -p "$licenses/$component"
     install -m644 "${built_in[$component]}" "$licenses/$component/"
+    from "$licenses/$component/$(basename -- "${built_in[$component]}")" "${built_in[$component]}"
 done
 # The licence texts of the Ubuntu packages the bundled libraries come from, of the sources packaging/linux/ci-deps.sh
 # built (it installs their texts in /usr/local/share/licenses/<component>), or of the pinned FFmpeg.
 declare -A source_built=([libSDL3]=SDL3 [libfmt]=fmt [libZydis]=zydis [libZycore]=zydis [libxxhash]=xxhash
                          [libcrypto]=openssl [libssl]=openssl)
 manifest=$licenses/SYSTEM-PACKAGES.txt
+from "$manifest" 'written by tools/package-linux.sh'
+from_texts() { # folder origin
+    local text
+    for text in "$1"/*; do from "$text" "$2"; done
+}
 {
     echo "Libraries bundled in the AppImage, with the Ubuntu packages or sources they come from and their licence texts."
     echo "Libraries and drivers the player's system provides (glibc, Vulkan, X11/Wayland, audio) are not bundled."
@@ -492,22 +690,32 @@ for lib in $(cd "$appdir/usr/lib" && ls -- *.so* compat/*.so* 2>/dev/null | sed 
     path=${owners[$lib]:-}
     [[ -n $path ]] || die "No source recorded for $lib"
     real=$(readlink -f -- "$path")
+    shipped=$appdir/usr/lib/$lib
+    [[ -f $shipped ]] || shipped=$appdir/usr/lib/compat/$lib
+    taken="$real, sha256 $(sha256sum < "$real" | cut -d' ' -f1)"
     package=$(dpkg-query -S "$real" "$path" 2>/dev/null | head -1 | cut -d: -f1 || true)
     if [[ $real == "$deps_dir"/ffmpeg/lib/* ]]; then
         mkdir -p "$licenses/system/ffmpeg"
         install -m644 "$deps_dir"/ffmpeg/share/licenses/ffmpeg/* "$licenses/system/ffmpeg/"
+        from "$shipped" "FFmpeg, built by tools/build-ffmpeg-linux.sh: build/deps/linux/${taken#"$deps_dir"/}"
+        from_texts "$licenses/system/ffmpeg" 'FFmpeg, built by tools/build-ffmpeg-linux.sh'
         printf '\n%s (FFmpeg, built from the pinned source by tools/build-ffmpeg-linux.sh)\n  Licence text: licenses/system/ffmpeg/ (LGPL-2.1-or-later; source: SOURCE.txt)\n' \
             "$lib" >> "$manifest"
     elif [[ -n $package ]]; then
         version_of=$(dpkg-query -W -f='${Version}' "$package")
+        dpkg -V "$package" 2>/dev/null | grep -qF "/$(basename -- "$real")" && die "$real is not the file of the package $package $version_of"
+        from "$shipped" "Ubuntu package $package $version_of: $taken"
         mkdir -p "$licenses/system/$package"
         install -m644 "/usr/share/doc/$package/copyright" "$licenses/system/$package/copyright"
+        from_texts "$licenses/system/$package" "Ubuntu package $package $version_of"
         printf '\n%s (%s %s)\n  Licence text: licenses/system/%s/copyright\n' "$lib" "$package" "$version_of" "$package" >> "$manifest"
     elif component=${source_built[${lib%%.so*}]:-} && [[ -n $component && $real == /usr/local/lib/* ]]; then
         texts=(/usr/local/share/licenses/"$component"/*)
         [[ -f ${texts[0]} ]] || die "No licence text in /usr/local/share/licenses/$component (UbuntuBuild: ub-doctor checks it; elsewhere run packaging/linux/ci-deps.sh)"
         mkdir -p "$licenses/system/$component"
         install -m644 "${texts[@]}" "$licenses/system/$component/"
+        from "$shipped" "$component, built by packaging/linux/ci-deps.sh: $taken"
+        from_texts "$licenses/system/$component" "$component, built by packaging/linux/ci-deps.sh"
         printf '\n%s (%s, built from source by packaging/linux/ci-deps.sh)\n  Licence text: licenses/system/%s/\n' \
             "$lib" "$component" "$component" >> "$manifest"
     else
@@ -515,8 +723,30 @@ for lib in $(cd "$appdir/usr/lib" && ls -- *.so* compat/*.so* 2>/dev/null | sed 
     fi
 done
 
+{
+    tool_line() { printf 'tool\t-\t-\t%s\t%s\n' "$2" "$1"; }
+    tool_line clang "$(clang --version | head -1)"
+    tool_line cmake "$(cmake --version | head -1)"
+    tool_line ninja "$(ninja --version)"
+    tool_line binutils "$(strip --version | head -1)"
+    tool_line patchelf "$(patchelf --version)"
+    tool_line glibc "$host_glibc"
+    tool_line appimagetool "$appimagetool_version, sha256 $appimagetool_sha256"
+} >> "$origins"
+
 step 'Checking the AppDir'
 check_appdir "$appdir"
+check_layout "$appdir"
+if [[ -n $compare ]]; then
+    step 'Comparing with the finished AppImage'
+    verify_file=$compare
+    verify_appimage "$compare"
+    difference=$(diff <(list_files "$appdir") <(list_files "$verify_work/AppDir") | cut -f 1,5 | head -20) ||
+        die "the existing build does not give the files of $(basename -- "$compare"): $difference"
+    write_record "$record" "$compare" "$verify_work/AppDir" "$origins"
+    echo 'The existing build gives exactly the files of the AppImage'
+    exit 0
+fi
 
 step 'Writing the AppImage'
 tool=$work/appimagetool-$appimagetool_version-x86_64.AppImage
@@ -530,16 +760,12 @@ ARCH=x86_64 "$tool" --appimage-extract-and-run --runtime-file "$runtime" "$appdi
     >"$work/appimagetool.log" 2>&1 || { cat "$work/appimagetool.log" >&2; die 'appimagetool failed'; }
 chmod 755 "$dist/$name.AppImage.new"
 bash tools/build-appimage-runtime.sh --check "$dist/$name.AppImage.new"
-verify_embedded_runtime "$dist/$name.AppImage.new" "$runtime"
 
 step 'Checking the contents of the written AppImage'
-rm -rf "$work/written"
-mkdir -p "$work/written"
-(cd "$work/written" && "$dist/$name.AppImage.new" --appimage-extract >/dev/null)
-check_appdir "$work/written/squashfs-root" "$dist/$name.AppImage.new"
-diff -r --no-dereference "$appdir" "$work/written/squashfs-root" >/dev/null ||
+verify_contents "$dist/$name.AppImage.new" "$version"
+diff <(list_files "$appdir") <(list_files "$verify_work/AppDir") >/dev/null ||
     die 'the written AppImage does not hold exactly the checked AppDir'
-rm -rf "$work/written"
+write_record "$record" "$dist/$name.AppImage.new" "$verify_work/AppDir" "$origins"
 mv -f "$dist/$name.AppImage.new" "$dist/$name.AppImage"
 (cd "$dist" && sha256sum "$name.AppImage" > "$name.AppImage.sha256")
 
@@ -547,4 +773,4 @@ printf '\nAPPIMAGE READY (nothing was published)\n'
 printf '  AppImage: %s (%s)\n' "$dist/$name.AppImage" "$(du -h "$dist/$name.AppImage" | cut -f1)"
 printf '  Linux AppImage SHA-256: %s\n' "$(cut -d' ' -f1 "$dist/$name.AppImage.sha256")"
 printf '  Symbols:  %s (not in the package)\n' "$symbols/$binary.debug"
-printf '  VirusTotal: scan the AppImage on its own (docs/RELEASE_SECURITY.md); uploads are manual\n'
+printf '  Scans:    this AppImage and the Windows ZIP, the two files players download (docs/RELEASE_SECURITY.md); uploads are manual\n'

@@ -8,7 +8,7 @@ set -uo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 unset "${!UB_@}" "${!TSR_@}" "${!FAKE_@}" WSL_DISTRO_NAME XDG_CACHE_HOME SUDO_UID CC CXX
 export LC_ALL=C.UTF-8
-all_parts=(guards entry cache ffmpeg runtime store import mirror rsync)
+all_parts=(guards entry cache ffmpeg runtime store import mirror rsync skiptests)
 
 checks=0 failures=0 skipped=
 fail_check() { failures=$((failures + 1)); echo "  [$part] $1"; }
@@ -533,6 +533,21 @@ part_import() {
     said=$(import "$RUNTIME_SHA256" "$target")
     check 'one without a manifest is copied with a notice' grep -q 'has no manifest; accepted by its reviewed SHA-256' <<<"$said"
     check_not 'and the manifest of the previous copy goes' test -e "$target.manifest"
+    check_not 'a store without a manifest completes nothing' import "$RUNTIME_SHA256" "$target" --manifest
+    fill_store "$work/rebuilt" "$work/manifest"
+    check_not 'nor does one with another runtime' import "$RUNTIME_SHA256" "$target" --manifest
+    fill_store "$work/reviewed" "$work/other-manifest"
+    check_not 'nor a manifest with other pins' import "$RUNTIME_SHA256" "$target" --manifest
+    check_not 'none of them leaves one' test -e "$target.manifest"
+    fill_store "$work/reviewed" "$work/manifest"
+    check '--manifest completes a runtime that has none' import "$RUNTIME_SHA256" "$target" --manifest
+    check 'with that of the store, and leaves the runtime' eval 'reviewed "$target" && cmp -s "$target.manifest" "$work/manifest"'
+    check_not 'and never replaces one' import "$RUNTIME_SHA256" "$target" --manifest
+    rm "$target.manifest"
+    cp "$work/rebuilt" "$target"
+    check_not 'nor vouches for another file' import "$RUNTIME_SHA256" "$target" --manifest
+    check_not 'which gets none' test -e "$target.manifest"
+    cp "$work/reviewed" "$target"
     import "$wrong" "$target" >/dev/null
     check 'a SHA-256 other than the pin of this project is refused' test $? = 2
     import nonsense "$target" >/dev/null
@@ -575,9 +590,11 @@ EOF
     cat >"$FAKE_STUBS/package-linux.sh" <<'EOF'
 echo "package <$*> <${TSR_APPIMAGE_RUNTIME:-}> <${TSR_SOURCE_CHECKOUT:-}>" >>"$FAKE_LOG"
 [[ $1 != --self-test ]] || exit 0
+[[ $1 != --verify-appimage && $1 != --compare ]] || exit "${FAKE_CHECK_EXIT:-0}"
 [[ -z ${FAKE_PACKAGE_EXIT:-} ]] || exit "$FAKE_PACKAGE_EXIT"
 name=13SentinelsAegisRimPC-v9.9.9-x86_64
-mkdir -p "dist/$name-symbols"
+mkdir -p "dist/$name-symbols" build/release
+echo record >build/release/package-record-linux.txt
 echo image >"dist/$name.AppImage"
 (cd dist && sha256sum "$name.AppImage" >"$name.AppImage.sha256")
 EOF
@@ -602,6 +619,7 @@ part_mirror() {
     check 'which is unchanged' test "$(last_mirror)" = "$HOME/.cache/13-sentinels-aegis-rim-pc-build/"
     check 'the AppImage and its .sha256 reach dist' eval '(cd "$tree/dist" && sha256sum -c "$(basename "$image").sha256")'
     check 'and the contract build/release' grep -qx contract "$tree/build/release/feature-contract-linux.txt"
+    check 'with the record of its files' grep -qx record "$tree/build/release/package-record-linux.txt"
     check 'the symbols are copied' test -d "${image%.AppImage}-symbols"
 
     mkdir -p "$ub/build/cmake/linux" "$ub/build/deps/linux" "$work/boot images"
@@ -674,6 +692,96 @@ part_mirror() {
     check_not 'nothing is created then' test -e "$work/never"
     check 'and nothing mirrored' test "$(logged rsync)" = "$before"
     check 'or deleted' grep -qx keep "$work/other files/keep.txt"
+}
+
+# tools/package-release-linux.sh --skip-tests: it compiles, and no suite, fixture or older program takes part.
+part_skiptests() {
+    mirror_stubs
+    local ub="$work/ub/13s/release" out="$work/finished ção" script="$tree/tools/package-release-linux.sh" tool
+    cat >"$work/parity" <<'EOF'
+#!/usr/bin/env bash
+echo "parity $1" >>"$FAKE_LOG"
+echo contract >"$2"
+EOF
+    cat >"$FAKE_STUBS/build.sh" <<'EOF'
+echo "build <$*> <${TSR_COMPILE_JOBS:-}>" >>"$FAKE_LOG"
+[[ -z ${FAKE_BUILD_EXIT:-} ]] || exit "$FAKE_BUILD_EXIT"
+mkdir -p build/cmake/linux/bin
+[[ $* != --test ]] || install -m755 "$FAKE_PARITY" build/cmake/linux/bin/tsr-platform-parity-tests
+EOF
+    stub ninja <<'EOF'
+#!/usr/bin/env bash
+echo "ninja $*" >>"$FAKE_LOG"
+if [[ " $* " == *' tsr_game '* ]]; then echo "${FAKE_LEFT:-ninja: no work to do.}"; exit 0; fi
+[[ -z ${FAKE_PARITY_EXIT:-} ]] || exit "$FAKE_PARITY_EXIT"
+install -m755 "$FAKE_PARITY" build/cmake/linux/bin/tsr-platform-parity-tests
+EOF
+    export FAKE_PARITY=$work/parity
+    skip() { rm -rf "$out" "$ub"; : >"$FAKE_LOG"; env UB_RUN_ID=1 UB_WORK="$ub" TSR_COMPILE_JOBS=3 bash "$script" --skip-tests --out-dir "$out" "$@"; }
+    suite_ran() { grep -qE '^build <--test>|^package <--self-test>|^parity --contract$' "$FAKE_LOG"; }
+    finished() { (cd "$out" && sha256sum -c "$(basename "$image").sha256") && [[ -d $out/$(basename "$image" .AppImage)-symbols ]]; }
+
+    check '--skip-tests packages' skip
+    check 'after compiling the port, with the compilers it was given' grep -qxF 'build <> <3>' "$FAKE_LOG"
+    check 'and the program that writes the contract' grep -qx 'ninja -C build/cmake/linux -j 3 tsr-platform-parity-tests' "$FAKE_LOG"
+    check 'which writes nothing but the contract' grep -qx 'parity --contract-only' "$FAKE_LOG"
+    check_not 'no suite or fixture runs' suite_ran
+    check 'the real packager does, with its checks' grep -q '^package <--skip-build>' "$FAKE_LOG"
+    check 'the AppImage, its .sha256 and symbols are where --out-dir says' finished
+    check_not 'and not in dist' test -e "$image"
+    check 'the contract reaches the checkout' grep -qx contract "$tree/build/release/feature-contract-linux.txt"
+
+    check_not 'a build with something left to do is refused' env FAKE_LEFT='[1/2] Linking CXX executable' bash -c "$(declare -f skip); out='$out' ub='$ub' script='$script'; skip"
+    check_not 'and leaves no AppImage' finished
+    FAKE_BUILD_EXIT=5 skip >/dev/null 2>&1
+    check 'a failed build keeps its exit code' test $? = 5
+    check_not 'and packages nothing' grep -q '^package' "$FAKE_LOG"
+    check_not 'without the program of the contract there is no package' env FAKE_PARITY_EXIT=1 bash -c "$(declare -f skip); out='$out' ub='$ub' script='$script'; skip"
+    check_not 'not even one' grep -q '^package' "$FAKE_LOG"
+    skip --skip-build >/dev/null 2>&1
+    check '--skip-build beside it is refused' test $? = 2
+    check 'before anything starts' test ! -s "$FAKE_LOG"
+
+    sed 's/--skip-tests) skip_tests=1/--skip-tests) :/' "$script" >"$tree/tools/deaf.sh"
+    script="$tree/tools/deaf.sh" skip >/dev/null 2>&1
+    check 'counterproof: a script that ignores the option is noticed' suite_ran
+
+    : >"$FAKE_LOG"
+    check 'without the option nothing changed' env UB_RUN_ID=1 UB_WORK="$ub" bash "$script"
+    check 'every test is asked for' grep -qxF 'build <--test> <>' "$FAKE_LOG"
+    check 'the fixtures run' grep -q '^package <--self-test>' "$FAKE_LOG"
+    check 'the contract comes with its checks' grep -qx 'parity --contract' "$FAKE_LOG"
+    check 'and the AppImage is in dist' test -e "$image"
+
+    local record="$tree/build/release/package-record-linux.txt"
+    cp "$tree/tools/package-linux.sh" "$work/packager"
+    { echo max_glibc=2.31; cat "$FAKE_STUBS/package-linux.sh"; } >"$tree/tools/package-linux.sh"
+    cp "$image" "$work/finished"
+    finished_check() { : >"$FAKE_LOG"; env UB_RUN_ID=1 UB_WORK="$ub" bash "$script" "$@"; }
+    check '--verify checks a finished AppImage' finished_check --verify "$image"
+    check 'with the packaging script of the checkout' grep -qxF "package <--verify-appimage $image --record $record> <> <$tree>" "$FAKE_LOG"
+    check_not 'and neither mirrors nor builds' grep -qE '^(rsync|build|ninja|parity) ' "$FAKE_LOG"
+    check '--compare compares it with the existing build' finished_check --compare "$image"
+    check 'in the mirror' eval 'grep -q "^rsync " "$FAKE_LOG" && grep -qxF "package <--compare $image --record $record> <> <$tree>" "$FAKE_LOG"'
+    check_not 'and builds nothing either' grep -qE '^(build|ninja|parity) ' "$FAKE_LOG"
+    for tool in --verify --compare; do
+        FAKE_CHECK_EXIT=4 finished_check "$tool" "$image" >/dev/null 2>&1
+        check "$tool gives back a refusal" test $? = 4
+        check_not "$tool needs a file that is there" finished_check "$tool" "$work/absent.AppImage"
+    done
+    check 'the AppImage stays as it was' cmp -s "$image" "$work/finished"
+    cp "$work/packager" "$tree/tools/package-linux.sh"
+
+    mkdir -p "$tree/gpu"
+    : >"$tree/gpu/deps.txt"
+    echo 'exit 0' >"$tree/tools/build-ffmpeg-linux.sh"
+    for tool in clang clang++ cmake pkg-config git make curl xz glslang; do printf '#!/usr/bin/env bash\nexit 0\n' | stub "$tool"; done
+    : >"$FAKE_LOG"
+    UB_RUN_ID=1 TSR_COMPILE_JOBS=3 bash "$tree/tools/build.sh" >/dev/null 2>&1
+    check 'build.sh keeps to the compilers it is given' grep -q '^ninja .* -j 3 tsr_game$' "$FAKE_LOG"
+    : >"$FAKE_LOG"
+    UB_RUN_ID=1 bash "$tree/tools/build.sh" >/dev/null 2>&1
+    check 'and leaves the number to Ninja otherwise' grep -q '/linux tsr_game$' "$FAKE_LOG"
 }
 
 part_rsync() {

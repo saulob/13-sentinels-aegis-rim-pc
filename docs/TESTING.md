@@ -8,6 +8,7 @@ opens no window, starts no game and uses no network. The build has to be configu
 .\tools\test.ps1 -Issue 7                  # the tests of a GitHub issue; -Issue 3,5 takes several
 .\tools\test.ps1 -Group SaveData -Filter image -Platform Linux
 .\tools\test.ps1 -Group SaveData -List     # only names them
+.\tools\test.ps1 -Group PackageIntegrity   # packages, manifest, release notes, updater and parity
 ```
 
 ## Runs go on from each other

@@ -1,8 +1,8 @@
 // Windows and Linux offer the same features. The shared feature contract of the nine builds is computed from the
-// tables both platforms compile (--contract FILE writes it; tools\package-release.ps1 requires the Windows and Linux
-// files to be identical). The platform matrix checks that every platform-specific part has its counterpart, that the
-// only Windows-only options are the listed ones and are not offered on Linux, and that the release names agree.
-// Static and headless.
+// tables both platforms compile (--contract FILE also writes it, --contract-only FILE does nothing else;
+// tools\package-release.ps1 requires the Windows and Linux files to be identical). The platform matrix checks that every
+// platform-specific part has its counterpart, that the only Windows-only options are the listed ones and are not offered
+// on Linux, and that the release names agree. Static and headless.
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -414,17 +414,24 @@ void TestReleaseNames() {
 
 int main(int argc, char** argv) {
     const char* contract_file = nullptr;
+    bool only_contract = false;
     for (int i = 1; i + 1 < argc; ++i) {
         if (std::string_view(argv[i]) == "--contract") contract_file = argv[i + 1];
+        if (std::string_view(argv[i]) == "--contract-only") {
+            contract_file = argv[i + 1];
+            only_contract = true;
+        }
     }
     const std::vector<std::string> contract = FeatureContract();
     CHECK(SupportedBuilds().size() == 9);
-    TestWindowsOnly();
-    TestCounterparts();
-    TestNoLinuxStubs();
-    TestSharedPatches();
-    TestSameTests();
-    TestReleaseNames();
+    if (!only_contract) {
+        TestWindowsOnly();
+        TestCounterparts();
+        TestNoLinuxStubs();
+        TestSharedPatches();
+        TestSameTests();
+        TestReleaseNames();
+    }
     std::string text;
     for (const std::string& line : contract) text += line + "\n";
     if (const char* const images = std::getenv("TSR_TEST_IMAGES"); !images || !*images) {

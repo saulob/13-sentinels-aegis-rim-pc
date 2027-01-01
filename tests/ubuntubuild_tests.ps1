@@ -120,12 +120,14 @@ function global:wsl.exe() {
         '/usr/bin/wslpath' { return $args[6].Replace($env:FAKE_TREE, '/wsl/tree').Replace('\', '/') }
         '/bin/bash' {
             $file = $args[6].Replace('/wsl/tree', $env:FAKE_TREE)
+            if ($args.Count -gt 7 -and $args[7] -eq '--manifest') { if ($env:FAKE_MANIFEST) { [IO.File]::WriteAllText("$file.manifest", $env:FAKE_MANIFEST) } else { $global:LASTEXITCODE = 1 }; return }
             if ($env:FAKE_IMPORT) { [IO.File]::WriteAllText($file, $env:FAKE_IMPORT) } else { $global:LASTEXITCODE = 1 }
         }
         '/usr/bin/env' {
             if ($env:FAKE_LINUX_EXIT) { $global:LASTEXITCODE = [int]$env:FAKE_LINUX_EXIT; return }
             $name = '13SentinelsAegisRimPC-v9.9.9-x86_64.AppImage'
-            $image = Join-Path $env:FAKE_TREE "dist\$name"
+            $out = $args[[Array]::IndexOf($args, '--out-dir') + 1].Replace('/wsl/tree', $env:FAKE_TREE)
+            $image = Join-Path $out $name
             [IO.File]::WriteAllText($image, 'image')
             [IO.File]::WriteAllText("$image.sha256", "$((Get-FileHash -LiteralPath $image -Algorithm SHA256).Hash.ToLowerInvariant())  $name`n")
             if ($env:FAKE_BAD_SUM) { [IO.File]::WriteAllText($image, 'changed') }
@@ -151,6 +153,7 @@ function global:git() {
         default = @{}
         clean = @{ Options = '-Clean' }
         cached = @{ Cached = $reviewed; Manifest = $manifest; FAKE_IMPORT = '' }
+        bare = @{ Cached = $reviewed; FAKE_IMPORT = ''; FAKE_MANIFEST = $manifest }
         damaged = @{ Cached = 'reviewed runt'; Manifest = 'of another'; FAKE_IMPORT = 'something else' }
         unapproved = @{ Cached = 'reviewed runt'; FAKE_IMPORT = 'something else' }
         conflict = @{ Cached = $reviewed; Manifest = $manifest.Replace('commit abc', 'commit xyz'); FAKE_IMPORT = '' }
@@ -170,7 +173,7 @@ function global:git() {
         $case = $cases[$name]
         $tree = Join-Path $work ("$name Se{0}{1}o {2}{3} tree" -f [char]0xE7, [char]0xE3, [char]0x65E5, [char]0x672C)
         foreach ($folder in 'tools', 'patches\appimage-runtime', 'dist', 'cache\appimage-runtime') { New-Item -ItemType Directory -Force (Join-Path $tree $folder) | Out-Null }
-        foreach ($file in '_common.ps1', 'release-inputs.ps1', 'package-release.ps1') { Copy-Item -LiteralPath (Join-Path $root "tools\$file") (Join-Path $tree 'tools') }
+        foreach ($file in @('_common.ps1', 'release-inputs.ps1', 'package-manifest.ps1', 'release-run.ps1', 'package-release.ps1') + @($script:RunnerFiles | Where-Object { $_ -ne 'test.ps1' })) { Copy-Item -LiteralPath (Join-Path $root "tools\$file") (Join-Path $tree 'tools') }
         Write-Text (Join-Path $tree 'CMakeLists.txt') "project(thirteen_sentinels_aegis_rim_pc VERSION 9.9.9 LANGUAGES C CXX)`n"
         Write-Text (Join-Path $tree 'tools\package.ps1') 'exit 3'
         Write-Text (Join-Path $tree 'patches\appimage-runtime\0001-x.patch') $patchText
@@ -188,7 +191,7 @@ function global:git() {
         Write-Text $case.Log ''
         # PATH holds no wsl.exe, so the real one cannot be reached.
         $values = @{ FAKE_TREE = $tree; FAKE_LOG = $case.Log; FAKE_DISTROS = 'Ubuntu-24.04,UbuntuBuild'; FAKE_VERSION = '20.04'
-            FAKE_IMPORT = $reviewed; FAKE_LINUX_EXIT = ''; FAKE_BAD_SUM = ''; FAKE_GIT = ''; TSR_TEST_IMAGES = ''; PATH = $work }
+            FAKE_IMPORT = $reviewed; FAKE_LINUX_EXIT = ''; FAKE_BAD_SUM = ''; FAKE_MANIFEST = ''; FAKE_GIT = ''; TSR_TEST_IMAGES = ''; PATH = $work }
         foreach ($key in @($case.Keys | Where-Object { $_ -like 'FAKE_*' })) { $values[$key] = $case[$key] }
         $stub = if ($case.ContainsKey('NoWsl')) { '' } else { ". '$(Join-Path $work 'wsl.ps1')'; " }
         if (-not $case.ContainsKey('NoGit')) { $stub += ". '$(Join-Path $work 'git-stand-in.ps1')'; " }
@@ -252,7 +255,7 @@ if ($env:FAKE_PARTS -match 'FAIL') { exit 1 }
 
     # --- results
     Start-Part 'windows'
-    foreach ($file in 'tools\package-release.ps1', 'tests\release_smoke_tests.ps1', 'tests\ubuntubuild_tests.ps1', 'tests\release_inputs_tests.ps1', 'tests\runner_lab.ps1', 'tests\validation_tests.ps1', 'tests\linux_lane_tests.ps1' + @($script:RunnerFiles -like '*.ps1' | ForEach-Object { "tools\$_" })) {
+    foreach ($file in 'tools\package-release.ps1', 'tools\package-manifest.ps1', 'tools\release-run.ps1', 'tests\package_integrity_tests.ps1', 'tests\package_skip_tests_tests.ps1', 'tests\release_smoke_tests.ps1', 'tests\ubuntubuild_tests.ps1', 'tests\release_inputs_tests.ps1', 'tests\runner_lab.ps1', 'tests\validation_tests.ps1', 'tests\linux_lane_tests.ps1' + @($script:RunnerFiles -like '*.ps1' | ForEach-Object { "tools\$_" })) {
         $errors = $null
         $null = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root $file), [ref]$null, [ref]$errors)
         Check (-not @($errors).Count) "$file parses"
@@ -268,11 +271,13 @@ if ($env:FAKE_PARTS -match 'FAIL') { exit 1 }
     $images = '<TSR_TEST_IMAGES=/wsl/tree/cache/test-images>'
     $runtime = '<TSR_APPIMAGE_RUNTIME=/wsl/tree/cache/appimage-runtime/runtime-x86_64>'
     $linux = '</bin/bash></wsl/tree/tools/package-release-linux.sh>'
-    Check ($result.default.Linux -ceq "<-d><UbuntuBuild><--exec></usr/bin/env>$images$runtime$linux<--skip-build>") 'UbuntuBuild is the default and gets the boot images, the runtime and the option'
+    $outDir = '<--out-dir></wsl/tree/build/release/staging>'
+    Check ($result.default.Linux -ceq "<-d><UbuntuBuild><--exec></usr/bin/env>$images$runtime$linux<--skip-build>$outDir") 'UbuntuBuild is the default and gets the boot images, the runtime and the option'
     Check ($result.default.Text -match 'Linux AppImage: OK') 'its AppImage is accepted'
     Check (@($result.default.Calls -like "*import-appimage-runtime.sh><$pin></wsl/tree/cache/appimage-runtime/runtime-x86_64>").Count -eq 1) 'a missing runtime is imported by the pinned SHA-256'
-    Check ($result.clean.Linux -like "*$linux<--clean><--skip-build>") '-Clean and -SkipBuild reach the Linux half'
+    Check ($result.clean.Linux -like "*$linux<--clean><--skip-build>$outDir") '-Clean and -SkipBuild reach the Linux half'
     Check ($result.cached.Linux -like "*$runtime*" -and -not @($result.cached.Calls -like '*import-appimage*').Count) 'a cached runtime with a matching manifest is used without an import'
+    Check ($result.bare.Linux -like "*$runtime*" -and @($result.bare.Calls -like "*import-appimage*><$pin>*runtime-x86_64><--manifest>").Count -eq 1 -and [IO.File]::Exists("$($cases.bare.Runtime).manifest") -and [IO.File]::ReadAllText("$($cases.bare.Runtime).manifest") -ceq $manifest) 'a cached runtime without its manifest gets only that'
     foreach ($name in 'unapproved', 'damaged') {
         Check ($result[$name].Linux -like '*<TSR_APPIMAGE_RUNTIME=></bin/bash>*') "$($name): a damaged runtime and an import with another SHA-256 are never handed over"
     }
@@ -288,7 +293,8 @@ if ($env:FAKE_PARTS -match 'FAIL') { exit 1 }
         Check (-not $run.Linux -and $run.Calls.Count -le 1 -and -not @($run.Calls -like '*Ubuntu-24.04*').Count) "$($case.Name): no other distribution is tried"
     }
     Check ($result.failed.Text -match 'package-release-linux\.sh failed \(exit 7\)' -and $result.failed.Text -match 'Linux AppImage: FAILED') 'the exit code of the Linux half is reported'
-    Check (-not (Test-Path -LiteralPath (Join-Path $cases.failed.Tree 'dist\13SentinelsAegisRimPC-v9.9.9-x86_64.AppImage'))) 'and the AppImage of an earlier run is not left as its result'
+    $earlier = '13SentinelsAegisRimPC-v9.9.9-x86_64.AppImage'
+    Check ([IO.File]::ReadAllText((Join-Path $cases.failed.Tree "dist\$earlier")) -ceq 'of an earlier run' -and -not (Test-Path -LiteralPath (Join-Path $cases.failed.Tree "build\release\staging\$earlier"))) 'the AppImage of an earlier run stays, and is not the result of this one'
     Check ($result.default.Text -match 'Published versions: OK') 'the published versions are read'
     foreach ($name in 'noGit', 'noRepository') { Check ($result[$name].Text -match 'Published versions: FAILED' -and $result[$name].Text -match 'Linux AppImage: OK') "$($name): said, and the rest is still tried" }
     Check (-not $result.published.Calls.Count -and -not $result.unexpected.Calls.Count -and $result.unexpected.Text -match 'error: git went wrong') 'a published version, or an error nobody expected, ends it at once'

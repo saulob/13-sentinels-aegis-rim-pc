@@ -10,10 +10,19 @@
 #include <iterator>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
+#if !defined(_WIN32)
+#include <csignal>
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
+
+#include "trg/platform.h"
 #include "update_config.h"
+#include "updater/child_environment.h"
 #include "updater/github_release.h"
 #include "updater/install_transaction.h"
 #include "updater/sha256.h"
@@ -789,7 +798,167 @@ void TestAppImageUpdate() {
   CHECK(ReadAll(installed) == AppImageLike("NEW") && !Leftovers(installed.parent_path()));
   CHECK((std::filesystem::status(installed).permissions() & std::filesystem::perms::all) == std::filesystem::perms(0751));
 }
+
+// A download that cannot be written whole leaves no half AppImage beside the installed one.
+void TestAppImageCopyFailure() {
+  std::printf("AppImage update that cannot be written\n");
+  TempDir temp;
+  const std::filesystem::path installed = temp.path / "beside" / "13SentinelsAegisRimPC-v0.1.0-x86_64.AppImage";
+  const std::filesystem::path downloaded = temp.path / "download" / "13SentinelsAegisRimPC-v0.2.0-x86_64.AppImage";
+  WriteFile(installed, AppImageLike("OLD"));
+  WriteFile(downloaded, AppImageLike(std::string(1 << 20, 'N')));
+  const std::string old_image = ReadAll(installed);
+  rlimit limit{};
+  CHECK(getrlimit(RLIMIT_FSIZE, &limit) == 0);
+  const rlimit small{rlim_t(64 * 1024), limit.rlim_max};
+  const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+  CHECK(setrlimit(RLIMIT_FSIZE, &small) == 0);
+  std::string error;
+  const bool applied = ApplyAppImageUpdate(downloaded, installed, {}, error);
+  CHECK(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+  std::signal(SIGXFSZ, handler);
+  CHECK(!applied && error == "Cannot write the updated AppImage next to the installed one.");
+  CHECK(ReadAll(installed) == old_image && !Leftovers(installed.parent_path()));
+}
+
+// What the program started by LaunchApplication finds in LD_LIBRARY_PATH.
+std::string ChildLibraryPath(const std::filesystem::path& folder, bool clear_update_test_environment) {
+  const std::filesystem::path seen = folder / (clear_update_test_environment ? "cleared" : "kept");
+  std::string error;
+  CHECK(LaunchApplication("/bin/sh", {"-c", "printf '[%s]' \"$LD_LIBRARY_PATH\" > \"$0.part\" && mv \"$0.part\" \"$0\"", seen.string()},
+                          folder, error, clear_update_test_environment));
+  for (int wait = 0; wait < 200 && !std::filesystem::exists(seen); ++wait) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  return ReadAll(seen);
+}
+
+void TestRelaunchLeavesTheMount() {
+  std::printf("relaunch outside the AppImage's mount\n");
+  TempDir temp;
+  const std::string mount = (temp.path / "mount").string();
+  const char* before = std::getenv("LD_LIBRARY_PATH");
+  const std::string saved = before ? before : "";
+  setenv("APPDIR", mount.c_str(), 1);
+  setenv("LD_LIBRARY_PATH", (mount + "/usr/lib/compat:/opt/keep:" + mount + ":" + mount + "-other").c_str(), 1);
+  for (const bool clear : {false, true}) {
+    CHECK(ChildLibraryPath(temp.path, clear) == "[/opt/keep:" + mount + "-other]");
+  }
+  unsetenv("APPDIR");
+  before ? setenv("LD_LIBRARY_PATH", saved.c_str(), 1) : unsetenv("LD_LIBRARY_PATH");
+}
+
+class SavedVariable {
+ public:
+  explicit SavedVariable(const char* name) : name_(name) {
+    if (const char* value = std::getenv(name)) {
+      value_ = value;
+      set_ = true;
+    }
+  }
+  ~SavedVariable() { set_ ? setenv(name_, value_.c_str(), 1) : unsetenv(name_); }
+  SavedVariable(const SavedVariable&) = delete;
+  SavedVariable& operator=(const SavedVariable&) = delete;
+
+ private:
+  const char* name_;
+  std::string value_;
+  bool set_ = false;
+};
+
+// What the browser opened by the launcher's links finds in LD_LIBRARY_PATH. Only the stand-in is in PATH.
+std::string BrowserLibraryPath(const std::filesystem::path& folder) {
+  const std::filesystem::path browser = folder / "bin" / "xdg-open", seen = folder / "seen";
+  WriteFile(browser, "#!/bin/sh\nprintf '%s [%s]' \"$1\" \"${LD_LIBRARY_PATH-unset}\" > \"" + seen.string() + ".part\"\n/bin/mv \"" +
+                         seen.string() + ".part\" \"" + seen.string() + "\"\n");
+  std::filesystem::permissions(browser, std::filesystem::perms::owner_all);
+  std::filesystem::remove(seen);
+  const SavedVariable path("PATH");
+  setenv("PATH", browser.parent_path().c_str(), 1);
+  trg::OpenUrl("https://example.invalid/");
+  for (int wait = 0; wait < 200 && !std::filesystem::exists(seen); ++wait) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  return ReadAll(seen);
+}
+
+std::string InsideLibraryPath() {
+  std::string found = "unset";
+  for (const std::string& entry : EnvironmentInsideMount(environ)) {
+    if (entry.starts_with("LD_LIBRARY_PATH=")) {
+      found = found == "unset" ? entry.substr(16) : "twice";
+    }
+  }
+  return found;
+}
+
+void TestLinksLeaveTheMount() {
+  std::printf("links opened outside the AppImage's mount\n");
+  TempDir temp;
+  const SavedVariable library("LD_LIBRARY_PATH"), app_dir("APPDIR");
+  const std::filesystem::path real = temp.path / "real" / "mount", linked = temp.path / "linked";
+  std::filesystem::create_directories(real);
+  std::filesystem::create_directory_symlink(temp.path / "real", linked);
+  const std::string compat = (std::filesystem::canonical(real) / "usr/lib/compat").string();
+  const std::string opened = "https://example.invalid/ ";
+
+  // The defect: without the change at the start, the browser searches the mount.
+  setenv("APPDIR", real.c_str(), 1);
+  setenv("LD_LIBRARY_PATH", compat.c_str(), 1);
+  CHECK(BrowserLibraryPath(temp.path) == opened + "[" + compat + "]");
+
+  for (const std::filesystem::path& mount : {real, linked / "mount"}) {
+    setenv("APPDIR", mount.c_str(), 1);
+    setenv("LD_LIBRARY_PATH", compat.c_str(), 1);
+    HideMountFromChildren();
+    CHECK(BrowserLibraryPath(temp.path) == opened + "[unset]");
+    CHECK(InsideLibraryPath() == compat);
+    HiddenLibraryPath().clear();
+
+    setenv("LD_LIBRARY_PATH", (compat + ":/opt/keep").c_str(), 1);
+    HideMountFromChildren();
+    CHECK(BrowserLibraryPath(temp.path) == opened + "[/opt/keep]");
+    CHECK(InsideLibraryPath() == compat + ":/opt/keep");
+    HiddenLibraryPath().clear();
+  }
+
+  // Nothing of the mount, or no AppImage: the user's own value stays as it is.
+  setenv("LD_LIBRARY_PATH", "/opt/keep", 1);
+  HideMountFromChildren();
+  CHECK(HiddenLibraryPath().empty() && InsideLibraryPath() == "/opt/keep");
+  unsetenv("APPDIR");
+  setenv("LD_LIBRARY_PATH", compat.c_str(), 1);
+  HideMountFromChildren();
+  CHECK(HiddenLibraryPath().empty() && std::string(std::getenv("LD_LIBRARY_PATH")) == compat);
+  unsetenv("LD_LIBRARY_PATH");
+  HideMountFromChildren();
+  CHECK(HiddenLibraryPath().empty() && InsideLibraryPath() == "unset");
+}
 #endif
+
+void TestChildEnvironment() {
+  std::printf("environment of a program outside the mount\n");
+  const char* const environment[] = {"A=/tmp/m/usr", "LD_LIBRARY_PATH=/tmp/m/usr/lib/compat::/opt/x:/tmp/m", "B=1", nullptr};
+  CHECK((EnvironmentOutsideMount(environment, "/tmp/m") == std::vector<std::string>{"A=/tmp/m/usr", "LD_LIBRARY_PATH=/opt/x", "B=1"}));
+  const char* const only[] = {"LD_LIBRARY_PATH=/tmp/m/usr/lib/compat", nullptr};
+  CHECK(EnvironmentOutsideMount(only, "/tmp/m").empty());
+  for (const char* app_dir : {static_cast<const char*>(nullptr), ""}) {
+    CHECK((EnvironmentOutsideMount(only, app_dir) == std::vector<std::string>{only[0]}));
+  }
+}
+
+void TestPrivateFolder() {
+  std::printf("private folder of the update\n");
+  TempDir temp;
+  const std::filesystem::path folder = temp.path / "trg-update-1";
+  CHECK(CreatePrivateFolder(folder) && std::filesystem::is_directory(folder));
+  WriteFile(folder / "kept", "x");
+  CHECK(!CreatePrivateFolder(folder) && ReadFile(folder / "kept") == "x");
+  CHECK(!CreatePrivateFolder(temp.path / "missing" / "trg-update-2"));
+#if !defined(_WIN32)
+  CHECK((std::filesystem::status(folder).permissions() & std::filesystem::perms::all) == std::filesystem::perms::owner_all);
+#endif
+}
 
 }  // namespace
 
@@ -808,8 +977,13 @@ int main() {
   TestUrlPolicy();
   TestPaths();
   TestPortContract();
+  TestChildEnvironment();
+  TestPrivateFolder();
 #if !defined(_WIN32)
   TestAppImageUpdate();
+  TestAppImageCopyFailure();
+  TestRelaunchLeavesTheMount();
+  TestLinksLeaveTheMount();
 #endif
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

@@ -583,6 +583,7 @@ int main(int argc, char **argv) {
        non-PIE brk heap, i.e. below 1 TiB: the guest packs pointers into 40 bits. */
     mallopt(M_ARENA_MAX,1);
     mallopt(M_MMAP_THRESHOLD,32*1024*1024);
+    tsr_hide_mount_from_children();
 #endif
     /* The PS4 user range must stay free of host allocations (GPU driver, heaps). */
     runtime_memory_reserve();

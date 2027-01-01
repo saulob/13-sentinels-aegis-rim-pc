@@ -75,7 +75,11 @@ pins change.
 | `tools/test-linux.sh TEST...` | brings a Linux mirror of the checkout up to date, reading only what changed since the last run, and builds and runs only those tests there, one after another |
 | `tools/package-linux.sh` | `dist/13SentinelsAegisRimPC-v<version>-x86_64.AppImage` and `.sha256`; debug symbols in `dist/<name>-symbols/` |
 | `tools/package-linux.sh --self-test` | runs every release check on fixtures that must pass and fixtures that must fail |
+| `tools/package-linux.sh --verify-appimage FILE` | checks a finished AppImage, which is only read and never started (`docs/RELEASE_SECURITY.md`) |
 | `tools\package-release.ps1` (Windows) | the Windows ZIP and this AppImage in one run (below) |
+| `tools\package-release.ps1 -SkipTests` (Windows) | the same, compiled anew, without running the automated tests again (below) |
+| `tools\package-release.ps1 -LinuxOnly -SkipTests` (Windows) | this AppImage alone; the Windows ZIP in `dist\` is only read (below) |
+| `tools\package-release.ps1 -NotesOnly` (Windows) | checks the finished packages in `dist\` and writes their release notes again; builds nothing (below) |
 | `tools\test.ps1 -Issue 7` (Windows) | the tests of that GitHub issue, on Windows and through `tools/test-linux.sh` in `UbuntuBuild` (below) |
 | `tools\test.ps1 -Group UbuntuBuild` (Windows) | tests these scripts on temporary copies with stand-in commands: no build, download, package or WSL |
 
@@ -153,16 +157,71 @@ the runtime it warns, and the Linux half has to build one with the pinned SHA-25
    --self-test` and `tools/package-linux.sh`, and copies the AppImage, its `.sha256` and the symbols back into `dist\`.
 3. Gates: both `.sha256` files match, the Windows release folder is checked again, every name and contract carries the
    project VERSION, and the two feature contracts (`build\release\feature-contract-*.txt`) are identical.
-4. `dist\release-notes-v<version>.md` with the SHA-256 of every file to scan and each VirusTotal entry PENDING.
+4. `dist\release-notes-v<version>.md` with the SHA-256 of the ZIP and the AppImage and the links to their reports, and in
+   `build\release`, for this computer only, the manifest of both packages and the maintainer's report.
 
-If either platform fails, the release is not prepared. VirusTotal comes after it, by hand (`docs/RELEASE_SECURITY.md`).
+If either platform fails, the release is not prepared. The scans of the two packages come after it, by hand
+(`docs/RELEASE_SECURITY.md`).
+
+### Without running the tests again
+
+`tools\package-release.ps1 -SkipTests` is for sources whose tests already passed (`tools\test.ps1 -Group
+Release020Final`). It compiles both platforms and makes the same files:
+
+| | default | `-SkipTests` | `-SkipBuild` |
+| --- | --- | --- | --- |
+| Compiles Windows and Linux | yes | yes | no, packages the builds that are there |
+| Automated tests and the packaging fixtures | run | not run | tests not run; the fixtures run |
+| Feature contracts and their comparison | yes | yes | yes |
+| Checks of the ZIP, the AppImage, versions and SHA-256 | yes | yes | yes |
+| `dist\` changes | once, after every check passed | once, after every check passed | once, after every check passed |
+
+`-SkipTests` and `-SkipBuild` cannot be used together. With `-SkipTests`:
+
+- Ninja compiles what changed, and a second look must find nothing left to do, on each platform: an older program is not
+  packaged. The sources are also compared by SHA-256 before and after the run.
+- Of the test programs only `tsr-platform-parity-tests` is built, and it only writes the feature contract
+  (`--contract-only`).
+- The limits are those of the tests ([TESTING.md](TESTING.md)): 25% of the processors, 12 GB, at most four compilers by
+  the memory available when each platform starts, one platform at a time, below normal priority. It does not run beside
+  `tools\test.ps1`.
+- The log is `build\logs\release\run_NNN\release.log`, whose path is the last line on the terminal. It says that the
+  tests were not run and names the last validation with the files that changed since. It is not cleaned of personal paths
+  as `validation.log` is.
+
+The first run of the Linux half compiles everything, because the release has its own mirror; later ones only what changed.
+
+However it is run, the packages are made in `build\release\staging`. They take the place of the files of the same
+version in `dist\` together, and their SHA-256 is checked again there; if anything fails, the earlier files stay or are
+put back. A package that is replaced stays, with its `.sha256`, in `build\release\replaced\<sha256>` (its symbols do
+not).
+
+### Only the AppImage
+
+`tools\package-release.ps1 -LinuxOnly -SkipTests` is for a change of the AppImage when the published Windows ZIP is to
+stay as it is. It compiles the Linux half anew from the sources that are there, as `-SkipTests` does, and replaces the
+AppImage, its `.sha256`, its symbols and the release notes. Nothing of Windows is built, tested or written:
+
+- the ZIP in `dist\` is checked as `-VerifyOnly` does and must be the same bytes, with the same `.sha256`, afterwards;
+- the Linux feature contract must equal `build\release\feature-contract-windows.txt`, written by the run that made
+  the ZIP, so a change that the two platforms have to share stops the run;
+- in the manifest the origins of the ZIP's files are those an earlier manifest recorded for that very file, and are
+  otherwise named as not recorded.
+
+### Finished packages
+
+`tools\package-release.ps1 -NotesOnly` is for changes of `packaging\release-notes.md` or other documents: it compiles,
+tests and packages nothing. It checks both packages in `dist\` as [RELEASE_SECURITY.md](RELEASE_SECURITY.md#local-checks)
+describes, compares them with their manifest and replaces only the release notes. `-VerifyOnly` does the same checks, also
+of the notes, and writes only its log. Both keep to the limits above and end with the path of their log. Packages without a
+manifest are staged once more from the existing builds by `-NotesOnly`, and get one only when every file is the same.
 
 ## AppImage
 
 `usr/bin/13_sentinels_aegis_rim` has `DT_RPATH=$ORIGIN/../lib`; the bundled libraries (`usr/lib`) have
-`RUNPATH=$ORIGIN`. No `LD_LIBRARY_PATH` is set, so programs the launcher starts (`zenity`, `kdialog`, `xdg-open`, `curl`)
-are not affected. `libstdc++` and `libgcc_s` are carried in `usr/lib/compat` and used by `AppRun` only when the system's
-are older than the build needs.
+`RUNPATH=$ORIGIN`. `libstdc++` and `libgcc_s` are carried in `usr/lib/compat`; only where the system's are older than
+the build needs does `AppRun` set `LD_LIBRARY_PATH`, to that folder. The program the updater starts after it replaced
+the AppImage does not get the old mount's folders in it.
 
 Bundled: SDL3, FreeType, libpng, OpenSSL (libssl and libcrypto), fmt, Zydis and Zycore, xxHash, the pinned FFmpeg
 (libavcodec, libavutil, libswscale) and what they need. From the player's system: glibc, the Vulkan loader and drivers,
@@ -175,11 +234,13 @@ run time. `tools/package-linux.sh` checks, before and after writing the AppImage
 - no local path, `DEBUG_SAULO` marker, private key, token, RenderDoc or Vulkan layer;
 - every ELF (found by content): the newest `GLIBC_` version it needs, which may not be newer than 2.31; its
   RPATH/RUNPATH, which may only be the `$ORIGIN` ones above; every `DT_NEEDED` library, which must be bundled or one of
-  the listed host libraries; and no part of glibc and no host library in the package;
+  the listed host libraries; no bundled library that nothing needs; each bundled one loaded from the AppDir; and no
+  part of glibc and no host library in the package;
 - the licence texts: this project's, the built-in components', the Ubuntu package or source each bundled library comes
   from (`SYSTEM-PACKAGES.txt`), and FFmpeg's LGPL text with its exact source (`system/ffmpeg/SOURCE.txt`);
+- permissions, links, and that no text or picture is a program or script;
 - that the runtime at the front of the AppImage is the pinned runtime, byte for byte apart from the sections
-  `appimagetool` fills, and that the extracted AppImage holds exactly the checked AppDir.
+  `appimagetool` fills, that nothing follows the file system, and that the AppImage holds exactly the checked AppDir.
 
 ### The AppImage runtime
 
@@ -204,8 +265,9 @@ The same rules hold everywhere a runtime is taken from:
 - its SHA-256 must be the pinned `RUNTIME_SHA256`; this is what makes it authentic, and it is checked before the runtime
   is run. Any other file is refused, a stock upstream runtime included;
 - its manifest (`runtime.manifest` in the store, `<runtime>.manifest` elsewhere) records the origin. It may be missing,
-  as in caches made before there were manifests: the runtime is then accepted by its SHA-256 with a notice, and no
-  manifest is made up for it;
+  as in caches made before there were manifests: `tools\package-release.ps1` then copies the one of the runtime store beside
+  the cached runtime. Without one anywhere the runtime is accepted by its SHA-256 with a notice, and no manifest is made up
+  for it;
 - a manifest that exists must be complete and name the pinned source, tag, commit, patches, Alpine root and runtime
   SHA-256. Otherwise neither file is used. The runtime's file name in it may differ, since projects share the store.
 

@@ -14,6 +14,7 @@
 #
 # Missing tools or libraries are listed; UbuntuBuild has them, and packaging/linux/ci-deps.sh prepares another Ubuntu
 # 20.04 (the release baseline).
+# TSR_COMPILE_JOBS is the most compilers at once; without it Ninja decides.
 # FFmpeg is built from its pinned source into build/deps/linux by tools/build-ffmpeg-linux.sh.
 set -euo pipefail
 [[ -z ${UB_RUN_ID:-} && -x /opt/ubuntu-build/bin/ub-run ]] && exec /opt/ubuntu-build/bin/ub-run --project 13s --config dev -- bash "$0" "$@"
@@ -38,7 +39,7 @@ while (($#)); do
         --serve) orders_file=${2:-}; (($# < 2)) || shift ;;
         --only-tests) shift; only_tests=("$@"); (($#)) || { echo '--only-tests needs the name of a test' >&2; exit 2; }; break ;;
         --run) run=1; shift; loader_args=("$@"); break ;;
-        -h|--help) sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -281,7 +282,7 @@ fi
 step 'Building'
 targets=(tsr_game)
 ((test)) && targets+=("${linux_tests[@]}")
-ninja -C "$build_dir" "${targets[@]}"
+ninja -C "$build_dir" ${TSR_COMPILE_JOBS:+-j "$TSR_COMPILE_JOBS"} "${targets[@]}"
 loader=$build_dir/bin/13_sentinels_aegis_rim
 [[ -x $loader ]] || die "Missing $loader"
 

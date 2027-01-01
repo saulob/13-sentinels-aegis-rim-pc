@@ -7,6 +7,7 @@
   image. Every DLL the game loads ends up beside it. The one build configuration,
   RelWithDebInfo (-O2 -g -DNDEBUG), is what is tested and what a package must contain; nothing else is built.
   The game is installed from the launcher (Play page, Install game...), as in a release.
+  TSR_COMPILE_JOBS is the most compilers at once; without it Ninja decides.
 .PARAMETER Run
   Launches the loader that was just built and stays attached until the game is closed. The launcher opens first
   when its rules say so (docs\LAUNCHER.md). Logs to build\logs\13_sentinels_aegis_rim_NNN.log. The terminal stays
@@ -82,7 +83,8 @@ if (-not $configured) {
     if ($LASTEXITCODE -ne 0) { Stop-Tool 'CMake configuration failed' }
 }
 Write-Step 'Building'
-& ninja -C $buildDir tsr_game
+$jobs = @(if ($env:TSR_COMPILE_JOBS) { '-j', $env:TSR_COMPILE_JOBS })
+& ninja -C $buildDir @jobs tsr_game
 if ($LASTEXITCODE -ne 0) { Stop-Tool 'Build failed' }
 if (-not (Test-Path -LiteralPath $loader)) { Stop-Tool "Missing $loader" }
 Install-GameRuntime $loader $angleRuntime $tc.Bin

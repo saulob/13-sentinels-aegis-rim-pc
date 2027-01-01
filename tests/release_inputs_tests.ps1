@@ -154,25 +154,37 @@ try {
         "RUNTIME_REPO=repo`nRUNTIME_TAG=1`nRUNTIME_COMMIT=abc`nALPINE_VERSION=3`nALPINE_SHA256=def`nRUNTIME_SHA256=$pinned`n")
     $patch = Join-Path $scratch 'patches\appimage-runtime\0001-x.patch'
     [IO.File]::WriteAllText($patch, 'patch')
-    $manifest = @('AppImage runtime build manifest', 'upstream: repo tag 1 commit abc',
+    $approved = @('AppImage runtime build manifest', 'upstream: repo tag 1 commit abc',
         "patch: 0001-x.patch sha256 $((Get-FileHash -LiteralPath $patch -Algorithm SHA256).Hash.ToLowerInvariant())",
         'alpine: 3 minirootfs sha256 def', "runtime: runtime-other sha256 $pinned", 'installed in the build root', '  musl-1') -join "`n"
     Copy-Item -LiteralPath $runtimeFile $cached
     Check ((Resolve-ReviewedRuntime $scratch $null) -eq $cached -and -not (Test-Path -LiteralPath "$cached.manifest")) 'a runtime without a manifest is used and gets none'
-    foreach ($valid in $manifest, $manifest.Replace("`n", "`r`n")) {
+    foreach ($valid in $approved, $approved.Replace("`n", "`r`n")) {
         [IO.File]::WriteAllText("$cached.manifest", $valid)
         Check ((Resolve-ReviewedRuntime $scratch $null) -eq $cached) 'a matching manifest is accepted'
     }
     foreach ($change in @(@('repo tag', 'other tag'), @('tag 1', 'tag 2'), @('commit abc', 'commit abd'), @('0001-x', '0002-x'), @('def', 'dee'),
             @("sha256 $pinned", 'sha256 0'), @('AppImage runtime', 'Another'), @("`nalpine: 3 minirootfs sha256 def", ''))) {
-        [IO.File]::WriteAllText("$cached.manifest", $manifest.Replace($change[0], $change[1]))
+        [IO.File]::WriteAllText("$cached.manifest", $approved.Replace($change[0], $change[1]))
         Check ($null -eq (Resolve-ReviewedRuntime $scratch $null 3>$null) -and (Test-Path -LiteralPath $cached)) "a manifest with '$($change[1])' for '$($change[0].Trim())' is refused, and nothing deleted"
     }
     [IO.File]::WriteAllText("$cached.manifest", '')
     Check ($null -eq (Resolve-ReviewedRuntime $scratch $null 3>$null)) 'and so is an empty one'
     Remove-Item -LiteralPath "$cached.manifest"
-    [IO.File]::WriteAllText((Join-Path (Split-Path $cached) 'runtime.manifest'), $manifest.Replace('commit abc', 'commit abd'))
+    [IO.File]::WriteAllText((Join-Path (Split-Path $cached) 'runtime.manifest'), $approved.Replace('commit abc', 'commit abd'))
     Check ($null -eq (Resolve-ReviewedRuntime $scratch $null 3>$null)) 'a conflicting runtime.manifest, the name in the runtime store, is refused too'
+    Remove-Item -LiteralPath (Join-Path (Split-Path $cached) 'runtime.manifest')
+
+    # The release completes a runtime that came without its manifest, and never with one of another runtime.
+    $fill = { param($File, $Sha256) $script:imports++; if ($Sha256 -ceq $pinned) { [IO.File]::WriteAllText("$File.manifest", $approved) } }
+    $other = { param($File, $Sha256) [IO.File]::WriteAllText("$File.manifest", $approved.Replace('commit abc', 'commit abd')) }
+    Check ($null -eq (Resolve-RuntimeManifest $scratch $cached $none)) 'a manifest found nowhere stays missing'
+    Check ($null -eq (Resolve-RuntimeManifest $scratch $cached $other 3>$null)) 'one that names other pins does not count'
+    Check ([IO.File]::ReadAllText("$cached.manifest").Contains('commit abd')) 'and it was a whole manifest of another commit'
+    Remove-Item -LiteralPath "$cached.manifest"
+    Check ((Resolve-RuntimeManifest $scratch $cached $fill) -eq "$cached.manifest" -and [IO.File]::ReadAllText("$cached.manifest") -ceq $approved) 'a missing manifest is completed'
+    $script:imports = 0
+    Check ((Resolve-RuntimeManifest $scratch $cached $fill) -eq "$cached.manifest" -and $script:imports -eq 0) 'one that is there is used without an import'
 
     # The single release command: no mandatory argument, no temporary or other project's path.
     $release = Get-Content -LiteralPath (Join-Path $root 'tools\package-release.ps1') -Raw

@@ -26,6 +26,21 @@
 > or as the folder extracted from one. This project is not affiliated with Vanillaware, Atlus or Sony Interactive
 > Entertainment.
 
+## What's new in 0.2.0
+
+A major feature and compatibility update, for Windows and Linux alike:
+
+- **[Exclusive Brazilian Portuguese translation](#exclusive-brazilian-portuguese-translation)**, built into the port
+- **[True Ultrawide and True Aspect Ratio](#ultrawide-and-aspect-ratios)** for 21:9, 32:9, 16:10, 4:3 and 5:4
+- **[11 built-in cheats](#cheats)**, with their own panel on F10
+- **[Mod support](#mods-and-translations)**, including import of the Russian translation
+- **[Installation from an extracted folder](#installing-from-an-extracted-folder)** and combined base and update installs
+- **Japanese Menu Buttons**, a launcher that opens without Vulkan, and fixes for crashes, black save thumbnails,
+  OpenGL and Direct3D 11 shader loops, older processors and incomplete installations
+
+The full list, the downloads and their checksums are in the
+[release notes](https://github.com/saulob/13-sentinels-aegis-rim-pc/releases/latest).
+
 ## Exclusive Brazilian Portuguese Translation
 
 This PC port includes an exclusive Brazilian Portuguese translation developed specifically for the project.
@@ -413,7 +428,13 @@ version has one source of truth: `project(... VERSION ...)` in `CMakeLists.txt`.
 Linux (Ubuntu 20.04, the release baseline: the WSL2 distribution `UbuntuBuild`, or another system prepared by
 `packaging/linux/ci-deps.sh`): `tools/build.sh`, `tools/build.sh --test` and `tools/package-linux.sh`. A release of both
 platforms is prepared on Windows by `.\tools\package-release.ps1`, which builds the AppImage in WSL2; it publishes
-nothing ([docs/LINUX.md](docs/LINUX.md), [docs/RELEASE_SECURITY.md](docs/RELEASE_SECURITY.md)).
+nothing ([docs/LINUX.md](docs/LINUX.md), [docs/RELEASE_SECURITY.md](docs/RELEASE_SECURITY.md)). `-SkipTests` leaves the
+automated tests out, `-LinuxOnly -SkipTests` makes only the AppImage and leaves the Windows ZIP as it is, and
+`-NotesOnly` checks the finished packages and writes only their release notes again.
+
+A release has two files: `13SentinelsAegisRimPC-v<version>-windows-x64.zip` and
+`13SentinelsAegisRimPC-v<version>-x86_64.AppImage`. Its notes give the SHA-256 of both and a link to the VirusTotal report
+of each.
 
 With `-Run` (`--run` on Linux) the build scripts start the game and end with `Full log: <full path>` of that run's log,
 also after a crash. That log is kept even with Detailed logging off.

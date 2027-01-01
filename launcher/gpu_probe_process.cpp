@@ -10,6 +10,7 @@
 #include "game_process.h"
 #include "tsr_gpu_probe.h"
 #include "tsr_launcher.h"
+#include "updater/child_environment.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -205,9 +206,15 @@ bool ChildProbe::Start(const std::string& token) {
         argv.push_back(argument.data());
     }
     argv.push_back(nullptr);
+    std::vector<std::string> variables = trg::update::EnvironmentInsideMount(environ);
+    std::vector<char*> envp;
+    for (std::string& variable : variables) {
+        envp.push_back(variable.data());
+    }
+    envp.push_back(nullptr);
     pid_t pid = 0;
     const int error = pipe_ends[1] < 0 ? EBADF
-                                       : posix_spawn(&pid, program.c_str(), &actions, &attributes, argv.data(), environ);
+                                       : posix_spawn(&pid, program.c_str(), &actions, &attributes, argv.data(), envp.data());
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attributes);
     if (pipe_ends[1] >= 0) {
@@ -340,3 +347,9 @@ void EndProbeProcess(int exit_code) {
 extern "C" void tsr_end_probe_process(int exit_code) {
     tsr::EndProbeProcess(exit_code);
 }
+
+#ifndef _WIN32
+extern "C" void tsr_hide_mount_from_children(void) {
+    trg::update::HideMountFromChildren();
+}
+#endif

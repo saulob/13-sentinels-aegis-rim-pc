@@ -26,6 +26,8 @@ constexpr char kReport[] = "TSR_TEST_REPORT";
 constexpr char kScript[] = "TSR_TEST_SCRIPT";
 constexpr char kInstalled[] = "TSR_TEST_INSTALLED";
 constexpr char kVariant[] = "TSR_TEST_VARIANT";
+constexpr char kAppDir[] = "APPDIR";
+constexpr char kLibraryPath[] = "LD_LIBRARY_PATH";
 
 void Report(const std::string& text) {
     std::ofstream file(PathFromUtf8(Variable(kReport)), std::ios::app | std::ios::binary);
@@ -220,6 +222,24 @@ void OverlayPrograms() {
 #endif
 }
 
+// The launcher leaves the AppImage's libraries to this program only: its detection finds them, a browser does not.
+void MountHiddenFromOtherPrograms() {
+    Game game;
+    game.Set(kRendererKey, "vulkan");
+    const FakeVulkan vulkan("good");
+    const std::string mount = Utf8(game.folder.path() / "mount"), given = mount + "/usr/lib/compat:/opt/keep";
+    const Environment app_dir(kAppDir, mount), library(kLibraryPath, given);
+    CHECK(game.Run({}, "play") == 0);
+    CHECK(game.Processes(" started=[" + given + "]").size() >= 2);
+    CHECK(game.Processes(" started=") == game.Processes(" started=[" + given + "]"));
+#ifdef _WIN32
+    const std::string left = given;
+#else
+    const std::string left = "/opt/keep";
+#endif
+    CHECK(game.Times(" launcher\n") == 1 && game.Times(" library=[" + left + "]\n") == 1);
+}
+
 // -------------------------------------------------- 206-207 counterproofs ---
 
 bool OneLauncherProcess(const char* defect) {
@@ -254,6 +274,7 @@ const Scenario kScenarios[] = {
     {150, "loader: overlay programs get a game process that opens no launcher", OverlayPrograms},
     {206, "counterproof: the launcher started inside the detection process", LauncherInsideTheDetection},
     {207, "counterproof: Vulkan asked again after the fallback to OpenGL", VulkanAskedAgainAfterFallback},
+    {225, "loader: programs it opens do not search the AppImage, its detection does", MountHiddenFromOtherPrograms},
 };
 
 } // namespace
@@ -261,6 +282,9 @@ const Scenario kScenarios[] = {
 // ------------------------------------------------------- the loader's calls ---
 
 extern "C" int tsr_test_probe_child(int argc, char** argv) {
+    if (!Variable(kAppDir).empty()) {
+        Report("started=[" + Variable(kLibraryPath) + "]");
+    }
     return ProbeChild(argc, argv);
 }
 
@@ -274,6 +298,9 @@ extern "C" int tsr_test_memory_prepare(void) {
 
 extern "C" TsrLauncherResult tsr_test_launcher_run(const TsrLauncherConfig* config) {
     Report("launcher");
+    if (!Variable(kAppDir).empty()) {
+        Report("library=[" + Variable(kLibraryPath) + "]");
+    }
     const std::string script = Variable(kScript), defect = Variable(kVariant);
     LauncherSeams seams;
     seams.check_game = [](const GamePaths&) {

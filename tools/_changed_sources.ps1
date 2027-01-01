@@ -131,6 +131,8 @@ function Get-LinuxGraph([string[]]$Targets, [string]$Folder, [string]$Wsl) {
         'save-snapshot' = @{ Files = '^tests/save_snapshot_tests\.ps1$|^tools/_save_snapshot\.ps1$'; Inputs = @() }
         'linux-lane' = @{ Files = "$runner|^tests/linux_lane_tests\.(ps1|sh)$"; Inputs = @() }
         'ultrawide-title-runner' = @{ Files = "$runner|^tests/ultrawide_title_runner_tests\.ps1$"; Inputs = @() }
+        'package-skip-tests' = @{ Files = "$runner|^tests/(package_skip_tests_tests|runner_lab)\.ps1$|^tests/ubuntubuild_tests\.sh$|^tools/(package|release|build)[^/]*$|^gpu/angle-runtime\.txt$|^launcher/updater/update_paths\.cpp$"; Inputs = @() }
+        'package-integrity' = @{ Files = "$runner|^tests/package_(integrity_tests\.ps1|verify_tests\.sh)$|^tools/(package|release)[^/]*$|^(README\.md|docs/(RELEASE_SECURITY|LINUX)\.md|packaging/release-notes\.md)$|^patches/appimage-runtime/"; Inputs = @() }
         'ptbr-reports' = @{ Files = "$runner|^tests/(ptbr_reports_tests|runner_lab)\.ps1$|^tools/(package[^/]*|localization/.*)$|^packaging/"; Inputs = @() }
     }
     foreach ($name in 'bug-report-service', 'bug-report-admin-service', 'bugreports04-service', 'bugreports04-logs-service', 'bugreports04-missing-service') { $script:ScriptInputs[$name] = $service }

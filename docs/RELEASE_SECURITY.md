@@ -1,25 +1,50 @@
 # Release security checks
 
-Run these on the final artifacts, after the last package run. Repackaging changes the ZIP hash, so a scan only counts
-for the exact file that gets published.
+A release has two files that players download, and these two are what gets scanned and reported:
 
-A clean ZIP scan does not cover the programs inside it: an engine can flag an executable in a ZIP that scanned clean.
-Scan each file below on its own. Uploads stay manual: no script uploads, publishes or tags anything.
-
-| File | Why |
+| File | For |
 | --- | --- |
-| `13SentinelsAegisRimPC-v<version>-windows-x64.zip` | What Windows players download |
-| `13SentinelsAegisRimPC-v<version>-x86_64.AppImage` | What Linux players download |
-| `13_sentinels_aegis_rim.exe`, from the staged folder of that ZIP | The one program players open: launcher and game |
-| `trg-updater.exe`, from the same staged folder | The update helper that installs a newer release |
+| `13SentinelsAegisRimPC-v<version>-windows-x64.zip` | Windows |
+| `13SentinelsAegisRimPC-v<version>-x86_64.AppImage` | Linux and Steam Deck |
 
-`tools\package-release.ps1` prepares both platforms and prints the SHA-256 of all four files when it finishes; it also
-writes them into `dist\release-notes-v<version>.md`, whose VirusTotal entries stay PENDING until the scans are done.
-`tools\package.ps1` alone prints the ZIP and executable hashes, `tools/package-linux.sh` the AppImage's. Check that each
-file you upload has the hash printed. The staged folder is `dist\13SentinelsAegisRimPC-v<version>-windows-x64`. The
-AppImage is one file: scan it as published.
+Repackaging changes the SHA-256, so a report only counts for the exact file that gets published. The release notes give
+the SHA-256 of both files and a link to the report of that SHA-256. Uploads stay manual: no script uploads, publishes or
+tags anything.
 
-The DLLs in the ZIP are third-party files copied unchanged; scan them separately only if an engine names one.
+## Local checks
+
+What is inside the two packages is checked on the computer that makes them, each time they are packaged, and again at any
+time without building and without starting anything from them:
+
+```powershell
+.\tools\package-release.ps1 -VerifyOnly    # both packages in dist\, their notes and their manifest; changes none of them
+.\tools\package-release.ps1 -NotesOnly     # the same, and writes dist\release-notes-v<version>.md again
+.\tools\package.ps1 -VerifyOnly dist\13SentinelsAegisRimPC-v<version>-windows-x64.zip
+```
+
+```sh
+tools/package-linux.sh --verify-appimage dist/13SentinelsAegisRimPC-v<version>-x86_64.AppImage
+```
+
+| Checked | Windows ZIP | Linux AppImage |
+| --- | --- | --- |
+| The `.sha256` file beside it | yes | yes |
+| Only the files a release may hold; no game data, user data, local path or secret | yes | yes |
+| `13_sentinels_aegis_rim.exe` and `trg-updater.exe`: version, GUI subsystem, every DLL they load | yes | |
+| The program and libraries: glibc 2.31 baseline, RPATH, every library they need | | yes |
+| Permissions, links, and programs or scripts where there should be none | | yes |
+| The runtime in front is the one pinned in `patches/appimage-runtime/baseline.env` | | yes |
+| Nothing behind the file system, which is whole | | yes |
+| Every file against the manifest | yes | yes |
+
+Packaging writes the manifest, `build\release\package-manifest-v<version>.json`: the commit and local changes, the SHA-256
+of every source, the tools with their versions, the runtime with its tag, commit and build manifest, and every file of both
+packages with its size, SHA-256 and origin. A file of a package that was made without a known origin stops the release: a library has to be the file its
+MSYS2 or Ubuntu package installed, or one built here from a pinned source. Packages that were made before there was a
+manifest get one from `-NotesOnly`, and only when the existing builds give exactly the same files once more. `-LinuxOnly`
+makes only the AppImage: of the ZIP it records what it reads, and origins only where an earlier manifest told them of that
+very file. The manifest and
+`maintainer-report-v<version>.txt` beside it describe the computer that made the packages, and are not published.
 
 ## Self-updater
 
@@ -57,19 +82,19 @@ start, the backup is renamed back. `game`, `user` and `logs` next to the AppImag
 
 ## Release report
 
-Record all four values before publishing.
-
-| File | SHA-256 | VirusTotal URL |
+| File | SHA-256 | Report |
 | --- | --- | --- |
-| Windows ZIP | | |
-| Linux AppImage | | |
-| `13_sentinels_aegis_rim.exe` | | |
-| `trg-updater.exe` | | |
+| Windows ZIP | in the release notes | `https://www.virustotal.com/gui/file/<sha256>` |
+| Linux AppImage | in the release notes | `https://www.virustotal.com/gui/file/<sha256>` |
 
 ## Before publishing
 
-Do not publish while an engine flags any of these files, unless the detection has been investigated to a conclusion
+Do not publish while an engine flags either file, unless the detection has been investigated to a conclusion
 and that conclusion is written down.
+
+A build of unchanged sources differs from the one before in its file times, and so in its SHA-256. Another result for such
+a file says nothing about the cause of a detection and is no evidence of a fix. `build\release\replaced` keeps the
+packages that were replaced, to compare them with.
 
 Never work around a detection by packing, obfuscating or encrypting the program, by disabling a security product or
 by asking players to add an exclusion.

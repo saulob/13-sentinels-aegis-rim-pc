@@ -106,6 +106,9 @@
   -Group CheatsMenuParity is the cheat panel of F10: from the window's event to what the program's own overlay
   gives the renderer, never the Options menu: its place, size, rows and colours, with keyboard, mouse and controller,
   counterproofs and the tests of the Cheats key and pages. No window and no game.
+  -Group PackageIntegrity is what vouches for the two packages of a release: their manifest and notes, the checks of finished
+  packages, the release scripts on made-up checkouts (also -SkipTests and -LinuxOnly), the updater that replaces and starts
+  the program again, and the platforms' feature contract. It compiles those test programs; nothing is packaged.
   -Group Release020Final is the whole of version 0.2.0 on both platforms: every test of this script once, except those another
   one of them contains, which is also what -All and no option at all run. It leaves coverage.md beside validation.log, whose end
   has the same: each feature, renderer and language by
@@ -126,7 +129,7 @@
   BugReports05, BugReports06, PR09, CheatsWindowUltrawide, LauncherNoVulkan, UltrawideTitle,
   PtBrInfrastructure, PtBrInfrastructureFixes, PtBrT01, PtBrT02, PtBrT03, PtBrT04, PtBrT05, PtBrFinal, PtBrRun087Fixes,
   PtBrRun088Fixes, PtBrFinalReview, PtBrRun091Fixes, PtBrRuntimeObservation, PtBrRun093Fixes, PtBrRun094Fixes,
-  PtBrTitleAlignment, CheatsMenuParity, Release020Final, Release020Run101Fixes, or All
+  PtBrTitleAlignment, CheatsMenuParity, PackageIntegrity, Release020Final, Release020Run101Fixes, or All
   (the default).
   Several can be given.
 .PARAMETER All
@@ -179,6 +182,7 @@
   .\tools\test.ps1 -Group PtBrRun094Fixes
   .\tools\test.ps1 -Group PtBrTitleAlignment
   .\tools\test.ps1 -Group CheatsMenuParity
+  .\tools\test.ps1 -Group PackageIntegrity
   .\tools\test.ps1 -Group Release020Final
   .\tools\test.ps1 -All
   .\tools\test.ps1 -Filter cheats
@@ -228,7 +232,7 @@ try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch {
 trap { [Console]::WriteLine("error: $($_.Exception.Message) ($(Split-Path "$($_.InvocationInfo.ScriptName)" -Leaf):$($_.InvocationInfo.ScriptLineNumber))"); exit 1 }
 $root = $script:RepoRoot
 $buildDir = Join-Path $root 'build\cmake\clang64'
-$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09', 'CheatsWindowUltrawide', 'LauncherNoVulkan', 'UltrawideTitle', 'PtBrInfrastructure', 'PtBrInfrastructureFixes', 'PtBrT01', 'PtBrT02', 'PtBrT03', 'PtBrT04', 'PtBrT05', 'PtBrFinal', 'PtBrRun087Fixes', 'PtBrRun088Fixes', 'PtBrFinalReview', 'PtBrRun091Fixes', 'PtBrRuntimeObservation', 'PtBrRun093Fixes', 'PtBrRun094Fixes', 'PtBrTitleAlignment', 'CheatsMenuParity', 'Release020Final', 'Release020Run101Fixes')
+$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09', 'CheatsWindowUltrawide', 'LauncherNoVulkan', 'UltrawideTitle', 'PtBrInfrastructure', 'PtBrInfrastructureFixes', 'PtBrT01', 'PtBrT02', 'PtBrT03', 'PtBrT04', 'PtBrT05', 'PtBrFinal', 'PtBrRun087Fixes', 'PtBrRun088Fixes', 'PtBrFinalReview', 'PtBrRun091Fixes', 'PtBrRuntimeObservation', 'PtBrRun093Fixes', 'PtBrRun094Fixes', 'PtBrTitleAlignment', 'CheatsMenuParity', 'PackageIntegrity', 'Release020Final', 'Release020Run101Fixes')
 # powershell -File passes "-Group A,B" as one string.
 $Group = @($Group | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
 foreach ($name in $Group) {
@@ -488,6 +492,8 @@ $steps = @(
     (Step 'Packages' 'release scripts (static): ZIP and executable hashes, nothing uploaded or published, quiet run with a log file' -Block { Invoke-Script 'tests\release_script_tests.ps1' } -Name 'release-scripts'),
     (Step 'Packages' 'one program (static): launcher, game process, overlay mode and update restart in 13_sentinels_aegis_rim, GUI subsystem, no launcher program built or packaged' -Block { Invoke-Script 'tests\single_executable_tests.ps1' } -Name 'single-executable'),
     (Step 'Packages' 'release inputs: the nine real boot images found in cache\test-images, only the pinned AppImage runtime, one release command, cache\ never in the Linux mirror or a package' -Block { Invoke-Script 'tests\release_inputs_tests.ps1' } -Name 'release-inputs'),
+    (Step 'Packages' 'package-release.ps1 -SkipTests and -LinuxOnly on made-up checkouts: no test run, every check of the packages kept, dist\ changed only by a whole run, the Windows ZIP only read by -LinuxOnly, with defects' -Block { Invoke-Script 'tests\package_skip_tests_tests.ps1' } -Name 'package-skip-tests'),
+    (Step 'Packages' 'the two packages of a release: records and manifest, release notes, finished ZIP and AppImage, last validation, on made-up files with defects (the AppImage in UbuntuBuild)' -Block { Invoke-Script 'tests\package_integrity_tests.ps1' } -Name 'package-integrity'),
     (Step 'Launcher' 'tsr.ini persistence, validation, launcher gate, keys, languages, window sizes' 'tsr-launcher-tests'),
     (Step 'Launcher' 'Install game, Reinstall game and Install update: the PKG or folder choice by mouse, keyboard and controller, cancelling, the folder chooser, layout at 100, 150 and 225% (frames never shown)' 'tsr-install-source-tests'),
     (Step 'Launcher' 'two launchers at once: installing, updating, removing an update, icons, mods and settings while another launcher or the game holds the version, with defects' 'tsr-install-concurrency-tests'),
@@ -716,6 +722,8 @@ $ptBrTitleAlignment = [pscustomobject]@{ Number = 'PtBrTitleAlignment'; Title = 
     First = @('tsr-exit-game-editions-tests', 'tsr-ptbr-title-alignment-tests') }
 $cheatsMenuParity = [pscustomobject]@{ Number = 'CheatsMenuParity'; Title = 'the cheat panel of F10'; Tests = @('tsr-cheats-menu-parity-tests', 'tsr-cheats-menu-parity-counterproofs', 'tsr-cheats-hotkey-tests', 'tsr-cheats-hotkey-counterproofs', 'tsr-cheats-ui-tests', 'tsr-input-release-tests', 'tsr-input-release-counterproofs')
     First = @('tsr-cheats-menu-parity-tests', 'tsr-cheats-menu-parity-counterproofs') }
+$packageIntegrity = [pscustomobject]@{ Number = 'PackageIntegrity'; Title = 'the packages of a release, their manifest and notes, and the updater that replaces them'; Tests = @('tsr-update-tests', 'tsr-update-network-tests', 'tsr-update-helper-tests', 'tsr-platform-parity-tests', 'package-integrity', 'package-skip-tests', 'release-scripts', 'release-inputs', 'single-executable', 'ubuntubuild-guards', 'ubuntubuild-import', 'ubuntubuild-mirror', 'ubuntubuild-windows', 'ptbr-reports')
+    First = @('package-skip-tests', 'package-integrity') }
 # Every step once. Left out is what another of them runs whole: ptbr-batches the five batches, tsr-ptbr-tools-tests and
 # tsr-ptbr-real-tests the links and report files, bug-report-service every test of the service.
 $inAnother = 'ptbr-t01', 'ptbr-t02', 'ptbr-t03', 'ptbr-t04', 'ptbr-t05', 'ptbr-links', 'ptbr-report-files', 'bug-report-admin-service', 'bugreports04-service', 'bugreports04-logs-service', 'bugreports04-missing-service'
@@ -752,7 +760,7 @@ if ($Step) {
 $groups = @{}
 foreach ($one in $bugReportAdmin, $displayRuntimeLogs, $featureParity, $bugReports01, $bugReports02, $bugReports03, $bugReports04, $bugReports05, $bugReports06, $pr09, $cheatsWindowUltrawide, $launcherNoVulkan, $ultrawideTitle,
     $ptBrInfrastructure, $ptBrInfrastructureFixes, $ptBrT01, $ptBrT02, $ptBrT03, $ptBrT04, $ptBrT05, $ptBrFinal, $ptBrRun087Fixes, $ptBrRun088Fixes, $ptBrFinalReview, $ptBrRun091Fixes, $ptBrRuntimeObservation, $ptBrRun093Fixes, $ptBrRun094Fixes,
-    $ptBrTitleAlignment, $cheatsMenuParity, $release020Final) { $groups[$one.Number] = $one }
+    $ptBrTitleAlignment, $cheatsMenuParity, $packageIntegrity, $release020Final) { $groups[$one.Number] = $one }
 $groups['Release020Run101Fixes'] = $release020Run101Fixes
 $groups['All'] = [pscustomobject]@{ Number = 'All'; Title = 'every test'; Tests = $release020Final.Tests; LinuxTests = $release020Final.LinuxTests; First = $release020Final.First }
 foreach ($name in $groupOrder) { if (-not $groups[$name]) { $groups[$name] = [pscustomobject]@{ Number = $name; Title = 'the steps under that name'; Tests = @($steps | Where-Object { $_.Group -eq $name } | ForEach-Object { $_.Name }) } } }

@@ -81,6 +81,19 @@ function Get-RuntimeManifestConflict([string]$Root, [string]$File) {
     return $null
 }
 
+# The build manifest of the cached runtime: its path when it is there and names the pins, copied by $Import when it is missing.
+# Copies made before there were manifests have none; $null then, and the runtime still counts by its SHA-256.
+function Resolve-RuntimeManifest([string]$Root, [string]$Runtime, [scriptblock]$Import) {
+    $manifest = "$Runtime.manifest"
+    if (-not (Test-Path -LiteralPath $manifest) -and $Import) { $null = & $Import $Runtime (Get-PinnedRuntimeSha256 $Root) }
+    if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { return $null }
+    if (Get-RuntimeManifestConflict $Root $Runtime) {
+        Write-Warning "$manifest is malformed or names other pins than patches\appimage-runtime."
+        return $null
+    }
+    return $manifest
+}
+
 # cache\appimage-runtime\runtime-x86_64 when it has the pinned SHA-256 and no conflicting manifest. Otherwise $Import is
 # asked to place a copy there (from a WSL packaging cache). A file with any other hash is deleted, with its manifest; the
 # reviewed runtime beside a conflicting manifest is kept but not used. $null when there is nothing to use.
