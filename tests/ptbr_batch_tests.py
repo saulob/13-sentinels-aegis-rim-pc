@@ -231,6 +231,23 @@ def of_the_game(batch, files):
     return [name for name, text in files.items() if batch.tool._phrases(text) & lines]
 
 
+_LEFT = {}
+
+
+def of_no_other_version(batch, language, table):
+    """The ids of a table only this language has a text in, which the scans name and leave out: read from the game itself."""
+    import catalog
+    import fmsb
+    import game
+    if (language, table) not in _LEFT:
+        found = _LEFT[language, table] = set()
+        for (key, spoken), scan in batch.run.scans()[0].items():
+            if spoken == language and table in scan['left']:
+                held_there = game.Game(batch.run.place_of(key)[0], key, language)
+                found.update(catalog.ids(table, fmsb.parse(held_there.read(table))))
+    return _LEFT[language, table]
+
+
 def regions(batch, shipped):
     """What the program carries for each language against the installed editions: ids of that language alone, linked as proven."""
     import catalog
@@ -246,6 +263,8 @@ def regions(batch, shipped):
             continue
         for table, rows in one['tables'].items():
             plain = table.partition('@')[0]
+            if plain not in known:
+                known[plain] = of_no_other_version(batch, language, plain)
             whole = read.get(language, {}).get('links', {}).get(table, {}) if '@' in table else {name: english for name, (english, _) in links[language].get(table, {}).items()}
             for name, english in rows.items():
                 if name not in known.get(plain, ()):
@@ -475,6 +494,11 @@ def look_into(batch, chosen):
         unseen('a record written twice', False)
     except catalog.CatalogError:
         unseen('a record written twice', True)
+    clouds = 'fms/cloudthink.fms'
+    if any(language == 'japanese' for _, language in batch.run.scans()[0]):
+        unseen('a cloud no Japanese version has', len(regions(batch, {'japanese': {'tables': {clouds: {'cloudthink-0000000000-0': 'cloudfixname-0000000000-0'}}}})) == 1)
+        (one, english), (two, other) = [pair for pair in shipped['japanese']['tables'][clouds].items()][:2]
+        unseen('the names of two clouds exchanged', len(regions(batch, {'japanese': {'tables': {clouds: {one: other, two: english}}}})) == 2)
     if any(language == 'schinese' for _, language in batch.run.scans()[0]):
         unseen('traditional Chinese in the place of simplified', regions(batch, {'schinese': shipped['tchinese']}))
         table = 'fms/scripttext.fms'

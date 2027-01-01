@@ -80,6 +80,9 @@ private:
         if (kind_ == InstalledFolder::kImage || name == kPreparedMarker) {
             return IsInstalledName(kind_, name, builds_);
         }
+        if (replacement_.empty()) {
+            return IsInstalledName(kind_, name, builds_) || name.starts_with("sce_sys/") || name.starts_with("sce_module/");
+        }
         const bool named = IsInstalledName(kind_, name, builds_) || installfs::KindOf(replacement_ / relative) == EntryKind::kFile;
         return named && (marked_ || SameSize(top_ / relative, replacement_ / relative));
     }
@@ -106,6 +109,9 @@ fs::path FreeName(const fs::path& wanted) {
 bool IsInstalledName(InstalledFolder kind, std::string_view relative, std::span<const GameBuild> builds) {
     if (kind == InstalledFolder::kImage) {
         return std::ranges::find(kImageFiles, relative) != std::end(kImageFiles);
+    }
+    if (relative.ends_with(std::string(kUndo) + installfs::kReplacementSuffix)) {
+        relative.remove_suffix(std::string_view(installfs::kReplacementSuffix).size());
     }
     if (relative.ends_with(kUndo)) {
         relative.remove_suffix(kUndo.size());

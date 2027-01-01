@@ -281,6 +281,14 @@ void ForeignModule() {
     CHECK(Child("foreign") == kIllegalInstruction); // ud2 in a program's own code still ends it
 }
 void DriverCode() { CHECK(LeavesGeneratedCode()); }
+void RecoveryBesideCrashReport() {
+    CHECK(Child("watched") == kFineExit);
+#ifndef _WIN32
+    CHECK(Child("displaced") == kIllegalInstruction); // the report over the recovery
+    struct sigaction now {};
+    CHECK(!sigaction(SIGILL, nullptr, &now) && now.sa_sigaction == OnFault);
+#endif
+}
 void UnknownInstruction() { CHECK(RefusesUnknown() && Child("unknown") == kIllegalInstruction); }
 void TruncatedInstruction() { CHECK(RefusesTruncated()); }
 // The code ends with a page and the next one cannot be read; and an instruction in two pages.
@@ -727,6 +735,7 @@ constexpr Scenario kScenarios[] = {
     {118, "without LZCNT", OneProcessor<17>},
     {119, "every extension", OneProcessor<18>},
     {120, "below the game's needs", OneProcessor<19>},
+    {176, "the crash report of the tests leaves the recovery in place", RecoveryBesideCrashReport},
 };
 
 } // namespace

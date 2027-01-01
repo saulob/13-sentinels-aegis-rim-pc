@@ -51,6 +51,10 @@ typedef struct {
 /* 0 when the executable's folder is unknown, a path does not fit or TSR_GAME_BUILD cannot be used. */
 int tsr_resolve_paths(const TsrPathRequest *request, TsrPaths *paths);
 
+/* The same for the game about to run, whose folder no launcher changes from here until this process ends. 0 also when one
+ * is changing it now (`error` says so). */
+int tsr_hold_game(const TsrPathRequest *request, TsrPaths *paths);
+
 /* The folder holding this run's log: the log_file's parent when one is given, else logs_dir. 0 when
  * neither yields a path. */
 int tsr_logs_directory(const char *logs_dir, const char *log_file, char *out, size_t size);

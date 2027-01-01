@@ -14,7 +14,7 @@
 
 <img width="1281" height="762" alt="2026-11-08_19-05" src="https://github.com/user-attachments/assets/8925d899-5758-47c0-89a2-402e7531b96c" />
 
-> **Version 0.1.0, the first release**, for Windows (ZIP) and Linux (AppImage) together. The game installs, boots and
+> **Version 0.2.0**, for Windows (ZIP) and Linux (AppImage) together. The game installs, boots and
 > plays on Windows with the Vulkan renderer. The Linux AppImage has the same applicable feature set; it is
 > built and checked headlessly and has not been played through yet. See [docs/LINUX.md](docs/LINUX.md).
 >
@@ -43,7 +43,7 @@ releases, preserving the original artwork and environmental details while transl
 | **Archives and ending** | Event Archive, Mystery Files, the final events and what follows them |
 | **Pictures with words** | The title menu, interface and battle graphics, character cards and all 25 pages of the built-in manual that have text to translate, with PlayStation or Xbox icons |
 | **Original artwork** | Signs, packages, posters and the labels of scenery and objects stay as they were drawn, as in the official Spanish version; the description of each object is in Portuguese |
-| **The port itself** | The launcher, the in-game Options menu, the Cheats page, Exit Game and the names of the trophies |
+| **The port itself** | The launcher, the in-game Options menu, the Cheats page and the F10 cheat panel, Exit Game and the names of the trophies |
 | **Supported versions** | All nine: USA, Europe, Japan and Asia, on Windows and Linux |
 
 The original voice tracks remain available independently of the selected text language.
@@ -97,7 +97,7 @@ edition the launcher makes a technical report, which is what is needed to look i
 ## Using it
 
 1. Windows: run `13_sentinels_aegis_rim.exe`; the launcher opens. Linux: put the AppImage in a folder you can write to,
-   `chmod +x 13SentinelsAegisRimPC-v0.1.0-x86_64.AppImage` and start it; the launcher opens.
+   `chmod +x 13SentinelsAegisRimPC-v0.2.0-x86_64.AppImage` and start it; the launcher opens.
 2. **Play → Install game...**, then **From PKG file...** or **From extracted folder...**, and select your region's base
    game. It is installed into `game\` next to the program (Linux: next to the AppImage) (3.5 to 5 GB).
 3. Optional: **Play → Install update...**, from either source, with an update of the same region (USA 1.01 or 1.02,
@@ -106,7 +106,7 @@ edition the launcher makes a technical report, which is what is needed to look i
 4. Installed builds are detected automatically. The launcher starts the newest installed update of the region; with
    several regions installed, the region installed last (installing another region's base package again switches back
    to it). Every region and version has a folder of its own; there is no version to choose. **Remove update** returns the
-   active region to its base game, keeping the base, saves and settings.
+   active region to its base game, keeping the base, saves and settings. The base must be complete, and the game closed.
 5. **Play**.
 
 The installer stages everything next to the active installation, verifies it (identity, required archives, eboot hash,
@@ -261,7 +261,7 @@ what looks wrong. How they work: [docs/CHEATS.md](docs/CHEATS.md).
 ## Ultrawide and aspect ratios
 
 Available in all nine supported versions ([#1](https://github.com/saulob/13-sentinels-aegis-rim-pc/issues/1)) and checked
-against the code of each, but not yet played on a real ultrawide display. Everything is off until you turn it on.
+against the code of each. It was played at 21:9 with USA 1.00 and Vulkan only. Everything is off until you turn it on.
 
 | Your display | Do this |
 | --- | --- |
@@ -403,6 +403,8 @@ Windows 10 1903+ with [MSYS2](https://www.msys2.org/) CLANG64:
 .\tools\test.ps1 -Group PtBrRun094Fixes        # the two programs that failed in run_094
 .\tools\test.ps1 -Group PtBrTitleAlignment     # the three rows of the title menu in Portuguese, with pictures
 ```
+
+A test run goes on from the earlier ones and holds itself to a part of the computer: [docs/TESTING.md](docs/TESTING.md).
 
 The output is `build\cmake\clang64\bin\13_sentinels_aegis_rim.exe` (launcher and game in one program) and the update
 helper `trg-updater.exe`. The PC port

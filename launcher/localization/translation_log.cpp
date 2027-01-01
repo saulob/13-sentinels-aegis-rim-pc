@@ -184,6 +184,7 @@ void TranslationLog::TellTexts(const TextRequests::Presented& seen, bool partial
 
 // What reached the drawing of the texts, in one line: each count is of different texts that the queue took, but for the
 // repeats (Requests to Dropped). Whether the picture covers a text or cuts it is not known.
+constexpr char kOnlyPictures[] = "no text element was given or drawn, as on the title screen, whose words are pictures";
 void TranslationLog::TellPresented(const TextRequests::Presented& seen, bool partial) const {
     const auto number = [](uint64_t value) { return std::to_string(value); };
     const auto drawn = [&](TextClass text_class) { return number(seen.Drawn(text_class)); };
@@ -203,7 +204,8 @@ void TranslationLog::TellPresented(const TextRequests::Presented& seen, bool par
                                   {"Refused", drawn(TextClass::kRefused)}, {"OtherVersion", drawn(TextClass::kOtherVersion)}, {"Partial", drawn(TextClass::kPartial)}, {"ForeignScript", drawn(TextClass::kForeignScript)},
                                   {"Unknown", drawn(TextClass::kUnknown)}, {"UnknownLikeOriginal", number(seen.looks_original)}, {"WithoutLetters", number(seen.times.without_letters)}, {"Unreadable", number(seen.times.unreadable)},
                                   {"LostTexts", number(seen.times.strangers_lost + seen.times.seen_lost)}, {"LostRequests", number(seen.times.requests_lost)}, {"PossibleCuts", number(estimates)}, {"ProvenCuts", "not-measured"}, {"WatchBytes", number(requests_->memory())},
-                                  {"OriginalLanguage", translating_ ? seen.OriginalLanguage() : "not-translating"}}, 1);
+                                  {"OriginalLanguage", translating_ ? seen.OriginalLanguage() : "not-translating"},
+                                  {"Note", seen.times.given || seen.times.drawn || seen.times.dropped ? "none" : kOnlyPictures}}, 1);
 }
 
 void TranslationLog::Checkpoint() {

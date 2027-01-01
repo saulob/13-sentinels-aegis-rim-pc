@@ -18,6 +18,7 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -27,9 +28,12 @@
 #include "controller_prompts.h"
 #include "cpk_patch.h"
 #include "crypto.h"
+#include "executable_identity.h"
 #include "game_files.h"
 #include "game_install.h"
 #include "pkg_extract.h"
+#include "install_fixture.h"
+#include "real_files.h"
 #include "utf8.h"
 #include "language_support.h"
 
@@ -40,6 +44,7 @@ namespace {
 
 int failures = 0;
 
+#undef CHECK // the fixture counts for its own programs
 #define CHECK(condition) \
     do { \
         if (!(condition)) { \
@@ -475,6 +480,45 @@ void TestRealPackages(const fs::path& scratch) {
     }
 }
 
+// Every real package here that is a base or an update of a supported build: what it says of itself, and its executable.
+void TestEveryRealPackage() {
+    const char* folder = std::getenv("TSR_TEST_PACKAGES");
+    if (!folder || !*folder) {
+        return; // told by TestRealPackages
+    }
+    std::set<std::string> found;
+    std::vector<std::string> broken;
+    std::vector<realfiles::RealPackage> changed;
+    const auto identify = [](const realfiles::RealPackage& each) {
+        Package package;
+        std::vector<uint8_t> eboot;
+        CHECK(package.Open(each.path).ok() && package.LoadFiles().ok() && package.ReadFile("eboot.bin", 64u << 20, eboot).ok());
+        CHECK(SfoString(package.sfo(), "CONTENT_ID") == each.build->content_id);
+        return IdentifyExecutable(eboot, each.build, each.build->title_id, SupportedBuilds());
+    };
+    for (const realfiles::RealPackage& package : realfiles::Packages(&broken, &changed)) {
+        const int before = failures;
+        const FileIdentity identity = identify(package);
+        CHECK(identity.accepted() && identity.build == package.build);
+        if (failures == before) {
+            found.insert(BuildKey(*package.build));
+        }
+    }
+    for (const std::string& package : broken) {
+        std::printf("%s\n", package.c_str());
+    }
+    CHECK(broken.empty());
+    for (const realfiles::RealPackage& package : changed) {
+        const FileIdentity identity = identify(package);
+        CHECK(!identity.accepted());
+        std::printf("note: %s has archives of its own and is no official %s\n", Utf8(package.path.filename()).c_str(), package.build->label);
+    }
+    for (const GameBuild& build : SupportedBuilds()) {
+        const std::string key = BuildKey(build);
+        std::printf(found.contains(key) ? "coverage: Real package and its executable recognized | %s\n" : "skipped: no usable real package of %s in TSR_TEST_PACKAGES\n", key.c_str());
+    }
+}
+
 // The voice table an update's executable reads (Other/ScriptText.bin from the patch archive it binds last): a Japanese
 // and an English cue per line, where the base's table has the Japanese one only. Both list the same lines.
 void TestVoiceTable(const fs::path& base_app0, const fs::path& table_archive) {
@@ -560,7 +604,8 @@ void TestRealInstall() {
     const char* folder = std::getenv("TSR_TEST_PACKAGES");
     const char* target = std::getenv("TSR_TEST_INSTALL");
     if (!folder || !*folder || !target || !*target) {
-        std::printf("skipped: TSR_TEST_PACKAGES and TSR_TEST_INSTALL are not both set\n");
+        // tsr-folder-install-tests installs the same executables and updates; TestLocalInstalls compares whole games in place.
+        std::printf("optional: 5 GB of real packages unpacked into an empty folder (TSR_TEST_INSTALL names it)\n");
         return;
     }
     const RealPackages packages = FindRealPackages(folder);
@@ -1015,51 +1060,143 @@ void TestRemoveUpdateSafety(const fs::path& scratch) {
     const fs::path elsewhere = root / "elsewhere";
     const GameRoots linked_roots{root / "linked-prepared", roots.image};
     Write(elsewhere / first.folder / "sce_sys" / "param.sfo", first_sfo);
-    fs::create_directory_symlink(elsewhere, linked_roots.prepared, ec);
-    if (!ec) {
-        CHECK(RemoveInstalledUpdate(linked_roots, first).status == RemoveStatus::kForeignFolder);
-        CHECK(fs::exists(elsewhere / first.folder / "sce_sys" / "param.sfo"));
-    } else {
-        std::printf("skipped: directory symbolic links need Developer Mode or rights here (link-root refusal)\n");
-    }
+    fixture::LinkFolder(elsewhere, linked_roots.prepared);
+    CHECK(RemoveInstalledUpdate(linked_roots, first).status == RemoveStatus::kForeignFolder);
+    CHECK(fs::exists(elsewhere / first.folder / "sce_sys" / "param.sfo"));
     std::printf("removal (synthetic): base, foreign and busy folders refused, hard-linked base data and saves kept, "
                 "leftovers finished\n");
     fs::remove_all(root, ec);
 }
 
-// The local install (game\prepared and build\image), only read: valid as is, rebuilt byte for byte in scratch, and refused
-// with a wrong content profile signature.
-void TestLocalInstall(const fs::path& scratch) {
-    const GameBuild& base = Build("1.00");
-    const fs::path repo = TSR_SOURCE_DIR;
-    const GamePaths local{repo / "game" / "prepared" / base.folder, repo / "build" / "image" / base.folder};
+// What the controller icons replaced inside an archive: its own table of contents and header, and where they were.
+std::vector<std::pair<uint64_t, std::string>> ReplacedTables(const fs::path& archive) {
+    const std::string undo = Read(fs::path(archive) += ".undo");
+    std::vector<std::pair<uint64_t, std::string>> tables;
+    for (size_t at = 16; tables.size() < 2 && at + 12 <= undo.size(); at += 12 + tables.back().second.size()) {
+        uint64_t place = 0;
+        uint32_t size = 0;
+        std::memcpy(&place, &undo[at], 8);
+        std::memcpy(&size, &undo[at + 8], 4);
+        tables.emplace_back(place, undo.substr(at + 12, size));
+    }
+    return tables;
+}
+
+// The installed game next to the package it is from, archives with controller icons as they were before those.
+void CompareWithPackage(const fs::path& app0, const fs::path& path) {
+    Package package;
+    CHECK(package.Open(path).ok() && package.LoadFiles().ok());
+    size_t whole = 0, sampled = 0;
     std::error_code ec;
-    if (!fs::exists(local.app0 / "eboot.bin", ec) || !fs::exists(local.image_dir / "boot.bin", ec)) {
-        std::printf("skipped: no local install of %s %s (game\\prepared and build\\image)\n", base.title_id, base.version);
-        return;
+    for (const PackageFile& file : package.Files()) {
+        const fs::path installed = app0 / PathFromUtf8(file.path);
+        const bool archive = file.path.ends_with(".CPK");
+        if (!archive && file.path != "eboot.bin" && !file.path.ends_with(".plt") && !file.path.starts_with("sce_module/")) {
+            continue;
+        }
+        const int before = failures;
+        CpkArchive original;
+        CHECK((archive && original.OpenOriginal(installed) ? original.length() : fs::file_size(installed, ec)) == file.size);
+        if (!archive) {
+            std::vector<uint8_t> bytes;
+            CHECK(package.ReadFile(file.path, 64u << 20, bytes).ok() && Read(installed) == std::string(bytes.begin(), bytes.end()));
+            ++whole;
+        } else {
+            constexpr uint64_t kPart = 1u << 20;
+            const auto tables = ReplacedTables(installed);
+            std::ifstream in(installed, std::ios::binary);
+            for (int i = 0; i < 16; ++i) {
+                const uint64_t length = std::min(kPart, file.size), at = (file.size - length) / 15 * i;
+                std::vector<uint8_t> bytes;
+                std::vector<char> own(length);
+                in.seekg(std::streamoff(at));
+                in.read(own.data(), std::streamsize(length));
+                for (const auto& [place, stored] : tables) {
+                    for (uint64_t k = 0; k < stored.size(); ++k) {
+                        if (place + k >= at && place + k < at + length) own[size_t(place + k - at)] = char(stored[size_t(k)]);
+                    }
+                }
+                CHECK(in.good() && package.ReadFileRange(file.path, at, length, bytes).ok() && bytes.size() == length &&
+                      std::memcmp(own.data(), bytes.data(), length) == 0);
+            }
+            ++sampled;
+        }
+        if (failures != before) {
+            std::printf("  %s\n", file.path.c_str());
+        }
     }
-    const GameCheck check = CheckGameFiles(local);
-    CHECK(check.state == GameFileState::kValid);
-    CHECK(check.build == &base);
-    CHECK(check.eboot_sha256 == base.eboot_sha256);
+    CHECK(whole >= std::size(kSharedGameFiles) - 1);
+    std::printf("note: %s: %zu files as in the package, %zu archives compared in 16 places\n", Utf8(app0.filename()).c_str(), whole, sampled);
+}
 
-    const fs::path rebuilt = scratch / "rebuilt-image";
-    CHECK(BuildBootImage(local.app0, rebuilt).empty());
-    CHECK(Read(rebuilt / "boot.bin") == Read(local.image_dir / "boot.bin"));
-    CHECK(Read(rebuilt / "content.bin") == Read(local.image_dir / "content.bin"));
-    CHECK(Read(rebuilt / "boot.bin").compare(0, kBootImageMagic.size(), kBootImageMagic) == 0);
-    CHECK(CheckGameFiles({local.app0, rebuilt}).state == GameFileState::kValid);
+// Every complete game that is prepared here, used in place and only read: valid, as its package, its boot image rebuilt byte
+// for byte in scratch, and a wrong content profile refused.
+void TestLocalInstalls(const fs::path& scratch) {
+    const std::vector<realfiles::RealPackage> packages = realfiles::Packages();
+    size_t found = 0;
+    for (const GameBuild& build : SupportedBuilds()) {
+        const GamePaths local{realfiles::PreparedGames() / build.folder, realfiles::ImageOf(build)};
+        std::error_code ec;
+        if (!fs::exists(local.app0 / "eboot.bin", ec)) {
+            continue;
+        }
+        ++found;
+        const FileSnapshot before = Snapshot(local.app0);
+        const int failures_before = failures;
+        const fs::path rebuilt = scratch / "rebuilt-image" / build.folder;
+        CHECK(BuildBootImage(local.app0, rebuilt).empty());
+        const GameCheck check = CheckGameFiles({local.app0, rebuilt});
+        CHECK(check.state == GameFileState::kValid && check.build == &build);
+        const char* const images = std::getenv("TSR_TEST_IMAGES");
+        for (const fs::path& known : {local.image_dir, images && *images ? PathFromUtf8(images) / BuildKey(build) : fs::path()}) {
+            if (known.empty() || !fs::exists(known / "boot.bin", ec)) {
+                continue;
+            }
+            CHECK(Read(rebuilt / "boot.bin") == Read(known / "boot.bin"));
+            CHECK(!fs::exists(known / "content.bin", ec) || Read(rebuilt / "content.bin") == Read(known / "content.bin"));
+        }
+        if (!local.image_dir.empty()) {
+            CHECK(CheckGameFiles(local).state == GameFileState::kValid);
+        }
+        std::string content = Read(rebuilt / "content.bin");
+        content.replace(0, 3, "DCP");
+        Write(rebuilt / "content.bin", content);
+        const GameCheck stale = CheckGameFiles({local.app0, rebuilt});
+        CHECK(stale.state == GameFileState::kMissing && stale.detail.find("outdated format") != std::string::npos);
 
-    std::string content = Read(rebuilt / "content.bin");
-    content.replace(0, 3, "DCP");
-    {
-        std::ofstream out(rebuilt / "content.bin", std::ios::binary | std::ios::trunc);
-        out << content;
+        const auto package = std::ranges::find(packages, &build, &realfiles::RealPackage::build);
+        if (package != packages.end() && !BaseBuildOf(build, SupportedBuilds())) {
+            CompareWithPackage(local.app0, package->path);
+        }
+        CHECK(Snapshot(local.app0) == before);
+        fs::remove_all(rebuilt, ec);
+        std::printf("local install %s: %s\n", build.label, failures == failures_before ? "valid, boot image reproduced, wrong signature refused, untouched" : "wrong");
     }
-    const GameCheck stale = CheckGameFiles({local.app0, rebuilt});
-    CHECK(stale.state == GameFileState::kMissing);
-    CHECK(stale.detail.find("outdated format") != std::string::npos);
-    std::printf("local install %s %s: valid, boot image reproduced, wrong signature refused\n", base.title_id, base.version);
+    if (!found) {
+        std::printf("skipped: no complete game in game\\prepared (TSR_TEST_GAMES)\n");
+    }
+}
+
+// The folder of a prepared game, or its executable alone out of the package.
+fs::path FolderWithExecutable(const GameBuild& build, const fs::path& scratch) {
+    const fs::path prepared = realfiles::PreparedGames() / build.folder;
+    std::error_code ec;
+    if (fs::is_regular_file(prepared / "eboot.bin", ec)) {
+        return prepared;
+    }
+    for (const realfiles::RealPackage& package : realfiles::Packages()) {
+        if (package.build != &build) {
+            continue;
+        }
+        if (const std::optional<realfiles::SmallFiles> files = realfiles::FromPackage(package.path)) {
+            const fs::path folder = scratch / "from-package" / build.folder;
+            for (const auto& [name, contents] : *files) {
+                Write(folder / PathFromUtf8(name), contents);
+            }
+            return folder;
+        }
+    }
+    return {};
 }
 
 bool AnyLine(const std::vector<std::string>& lines, std::string_view text) {
@@ -1086,11 +1223,10 @@ void TestBuildDiagnostics(const fs::path& scratch) {
     CHECK(AnyLine(report.lines, "Skip Intro, Exit Game and Render resolution are tied to a supported build's exact code and stay off"));
     CHECK(!DiagnoseUnsupportedBuild(*OpenFolderSource(odd), PackageSfo("CUSA00000", "XX0000-CUSA00000_00-OTHERGAME", "gd", "01.00", "01.00")).recognized);
 
-    const fs::path prepared = fs::path(TSR_SOURCE_DIR) / "game" / "prepared";
-    const fs::path real100 = prepared / Build("1.00").folder, real102 = prepared / Build("1.02").folder;
+    const fs::path real100 = FolderWithExecutable(Build("1.00"), scratch), real102 = FolderWithExecutable(Build("1.02"), scratch);
     std::error_code ec;
-    if (!fs::is_regular_file(real100 / "eboot.bin", ec) || !fs::is_regular_file(real102 / "eboot.bin", ec)) {
-        std::printf("skipped: no installed USA 1.00 and 1.02 (game\\prepared): executable recognition checks\n");
+    if (real100.empty() || real102.empty()) {
+        std::printf("skipped: no real USA 1.00 and 1.02 (game\\prepared, TSR_TEST_PACKAGES): executable recognition checks\n");
         return;
     }
     const std::string sfo100 = PackageSfo(kTitle, kContent, "gd", "01.00", "01.00");
@@ -1145,11 +1281,12 @@ int main() {
     TestScriptsAgree();
     TestBuildDiagnostics(scratch);
     TestRealPackages(scratch);
+    TestEveryRealPackage();
     TestRealInstall();
     TestRemoveUpdateSafety(scratch);
     TestRemoveAllUpdates(scratch);
     TestUpdateTitleGate(scratch);
-    TestLocalInstall(scratch);
+    TestLocalInstalls(scratch);
     fs::remove_all(scratch, ec);
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;

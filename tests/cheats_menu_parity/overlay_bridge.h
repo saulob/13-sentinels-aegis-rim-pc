@@ -4,6 +4,9 @@
 
 #include <SDL3/SDL_events.h>
 
+#include <string>
+#include <vector>
+
 struct ImDrawData;
 
 namespace parity {
@@ -15,7 +18,10 @@ bool Send(const SDL_Event& event);
 const ImDrawData* Present(int width, int height);
 void Dialog(bool shown); // the game's text entry
 void Loading(bool shown);
+void SaveList(const std::string& title, const std::vector<std::string>& items); // until Escape
 void DisplayScale(float scale);
+void CoverOutside(float kept); // the game asks, while it makes a picture
+void PictureShown();           // after each Present of a game picture
 bool CapturesInput();
 
 } // namespace parity

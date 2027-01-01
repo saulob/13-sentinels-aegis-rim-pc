@@ -17,7 +17,7 @@ namespace fs = std::filesystem;
 using installfs::FsError;
 
 constexpr char kStaging[] = ".staging", kOld[] = ".old", kRemoved[] = ".removed", kCache[] = ".cache";
-constexpr char kCacheVersion[] = "13S-MOD-CACHE-1";
+constexpr char kCacheVersion[] = "13S-MOD-CACHE-2";
 
 bool ReadFile(const fs::path& file, uint64_t most, std::vector<uint8_t>& out) {
     installfs::FsError ignored;
@@ -222,10 +222,10 @@ bool ActivateStagedMod(const fs::path& mods, std::string_view id, FsError& error
     std::error_code ec;
     const bool replaces = fs::exists(fs::symlink_status(installfs::Extended(live), ec));
     if (replaces && (!installfs::CreateDirectories(old.parent_path(), error) || !installfs::RemoveTree(old, error) ||
-                     !installfs::Rename(live, old, error))) {
+                     !installfs::RenameWithRetry(live, old, error))) {
         return GiveUp(old.parent_path());
     }
-    if (!installfs::Rename(StagingFolder(mods, id), live, error)) {
+    if (!installfs::RenameWithRetry(StagingFolder(mods, id), live, error)) {
         FsError ignored;
         if (replaces) installfs::Rename(old, live, ignored);
         return GiveUp(old.parent_path());

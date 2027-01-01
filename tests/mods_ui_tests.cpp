@@ -1344,6 +1344,21 @@ void Persistence() {
     CHECK(launcher.SavedMods().empty() && ListMods(port.mods).size() == 2);
 }
 
+// Another launcher changes the list of mods while this one shows its own.
+void AnotherLauncherEnables() {
+    const ModPort port;
+    PutMod(port.mods, MadeUpTranslation());
+    PutMod(port.mods, Picture("picture"));
+    ModsLauncher launcher(port);
+    LauncherSettings other(launcher.settings.file());
+    REQUIRE(other.SaveNow({{kEnabledModsKey, "picture"}}));
+    launcher.Do(kTranslationId, "Enable", Input::kKeyboard);
+    CHECK(ParseModList(launcher.SavedMods()) == std::vector<std::string>({"picture", kTranslationId}));
+    REQUIRE(LauncherSettings(launcher.settings.file()).SaveNow({{kEnabledModsKey, std::string(kTranslationId)}}));
+    launcher.Do(kTranslationId, "Disable", Input::kKeyboard);
+    CHECK(launcher.SavedMods().empty()); // what the other one disabled does not come back
+}
+
 // ------------------------------------------------------ the Text Language row ---
 
 void LanguageRow() {
@@ -1695,6 +1710,7 @@ constexpr Scenario kScenarios[] = {
     {143, "cancelling", Cancelling},
     {144, "confirming a removal", ConfirmRemoval},
     {145, "the choice is kept", Persistence},
+    {1331, "another launcher enables and disables mods meanwhile", AnotherLauncherEnables},
     {181, "translations in Text Language", LanguageRow},
     {411, "Portuguese (Brazil) in Text Language at 100%", [] { PortugueseRow(1.0f); }},
     {412, "Portuguese (Brazil) in Text Language at 150%", [] { PortugueseRow(1.5f); }},

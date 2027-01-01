@@ -217,6 +217,8 @@ EOF
     echo 'exit 0' >"$tree/tools/build-ffmpeg-linux.sh"
     for tool in clang clang++ cmake pkg-config git make curl xz glslang; do printf '#!/usr/bin/env bash\nexit 0\n' | stub "$tool"; done
     printf '#!/usr/bin/env bash\necho "ninja $*" >>"$FAKE_LOG"\n[[ " $* " != *" %s "* ]]\n' "$broken" | stub ninja
+    # MSYS2 has none; tests/linux_lane_tests.sh checks the real one.
+    printf '#!/usr/bin/env bash\nwhile [[ $1 == --* ]]; do echo "prlimit $1" >>"$FAKE_LOG"; shift; done\nexec "$@"\n' | stub prlimit
     printf '#!/usr/bin/env bash\necho "old program" >>"$FAKE_LOG"\n' >"$bin/$broken"
     printf '#!/usr/bin/env bash\necho "its output"\necho "its errors" >&2\nexit "${FAKE_TEST_EXIT:-0}"\n' >"$bin/$good"
     chmod +x "$bin/$broken" "$bin/$good"
@@ -226,6 +228,7 @@ EOF
     check 'which is said' grep -q "^TEST-RESULT $broken FAIL [0-9]* it did not build" <<<"$said"
     check_not 'and never runs an older program' grep -q 'old program' "$FAKE_LOG"
     check 'the other test still runs' grep -q "^TEST-RESULT $good PASS " <<<"$said"
+    check 'without a core dump' grep -qx 'prlimit --core=1:1' "$FAKE_LOG"
     check_not 'the program itself is not built' grep -q tsr_game "$FAKE_LOG"
     said=$(UB_RUN_ID=1 bash "$tree/tools/build.sh" --only-tests "$good" 2>/dev/null)
     check '--only-tests ends with 0 when its tests pass' test $? = 0
@@ -719,6 +722,11 @@ part_rsync() {
     rm "$dev/$file"
     update
     check 'a file that is gone from the mirror comes back' same
+    mkdir -p "$dev/build"; echo object >"$dev/build/object"
+    mv "$tree/launcher/new.cpp" "$tree/launcher/renamed 日本.cpp"
+    update
+    check 'a renamed file is there under its new name alone' same
+    check 'the build tree stays through a whole comparison' grep -qx object "$dev/build/object"
     rm "$tree/launcher/gone.cpp"
     echo stale >"$dev/launcher/stale.cpp"
     update

@@ -1,6 +1,6 @@
 // The three rows of the title menu in Brazilian Portuguese as each of the nine builds draws them: their letters measured on the
 // real title files with the port's own picture and layout edits in place, in every state and frame, and what has to be noticed
-// when it is damaged. TSR_TITLE_PROOF or --proof <folder> says where the frames go that tests/ptbr_title_alignment_proof.py
+// when it is damaged. TSR_PTBR_TITLE_PROOF or --proof <folder> says where the frames go that tests/ptbr_title_alignment_proof.py
 // makes pictures of.
 #include "announced.h"
 #include "bc7_alpha.h"
@@ -503,6 +503,7 @@ void NineBuilds() {
         CHECK(common.widths.at({false, 'O'}) > common.widths.at({false, 'E'}));
         std::printf("note: %s %s: middles %+.2f %+.2f %+.2f, widths %.1f %.1f %.1f\n", menu.build.c_str(), menu.entry.c_str(), common.off[0], common.off[1], common.off[2],
                     common.width[0], common.width[1], common.width[2]);
+        std::printf("coverage: Portuguese (Brazil) in place of %s: title menu | %s\n", menu.language.c_str(), menu.build.c_str());
         builds.insert(menu.build);
     });
     std::printf("note: menus measured in %zu/%zu builds\n", builds.size(), std::size(kBuilds));
@@ -1066,8 +1067,9 @@ bool WriteFrames(const fs::path& folder) {
     return true;
 }
 void Pictures() {
-    const char* const folder = std::getenv("TSR_TITLE_PROOF");
-    if (folder && *folder) WriteFrames(PathFromUtf8(folder));
+    const char* const folder = std::getenv("TSR_PTBR_TITLE_PROOF");
+    if (!folder || !*folder) return fixture::NotApplicable("no folder was named for the frames of the pictures (TSR_PTBR_TITLE_PROOF)");
+    CHECK(WriteFrames(PathFromUtf8(folder)));
 }
 
 constexpr fixture::Scenario kScenarios[] = {
@@ -1096,7 +1098,7 @@ constexpr fixture::Scenario kScenarios[] = {
     {24, "counterproof: the plates' black rectangle over the picture", Counterproof<PlatesOnThePicture>},
     {25, "counterproof: the light of a letter on another letter of its plate", Counterproof<LightOnAnotherLetter>},
     {26, "counterproof: light that jumps when it starts again", Counterproof<LightThatJumps>},
-    {20, "the frames of the pictures, when TSR_TITLE_PROOF names a folder", Pictures},
+    {20, "the frames of the pictures, when TSR_PTBR_TITLE_PROOF names a folder", Pictures},
 };
 
 } // namespace menu

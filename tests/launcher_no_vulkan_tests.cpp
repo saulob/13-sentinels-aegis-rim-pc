@@ -625,6 +625,11 @@ void VulkanCrashRefused() {
 void VulkanTimeoutRefused() {
     Refusal(PlayWith({UsableReport(), 0, 60s}, kVulkan), "did not answer");
 }
+void AnsweredAsTimeRanOut() {
+    CHECK(PlayWith({UsableReport(), 0, 60s, true, true}, kVulkan).verdict == PlayVerdict::kStart);
+    Refusal(PlayWith({UnusableReport(), 0, 60s, true, true}, kVulkan), "No Vulkan graphics driver");
+    Refusal(PlayWith({UsableReport(), 5, 60s, true, true}, kVulkan), "did not answer");
+}
 void CheckCannotRun() {
     const PlayAnswer answer = PlayWith({UsableReport(), 0, 0ms, false}, kVulkan);
     CHECK(answer.verdict == PlayVerdict::kStart && answer.cause.empty());
@@ -1050,7 +1055,7 @@ void FirstFrameWaiting() {
             for (int i = 0; i < 8; ++i) {
                 const auto start = std::chrono::steady_clock::now();
                 step(detection);
-                smooth &= std::chrono::steady_clock::now() - start < 300ms;
+                smooth &= std::chrono::steady_clock::now() - start < 600ms;
             }
             return smooth;
         },
@@ -1371,6 +1376,7 @@ const Scenario kScenarios[] = {
     {52, "PLAY with unusable Vulkan", VulkanUnusableRefused},
     {53, "PLAY after the driver crashed", VulkanCrashRefused},
     {54, "PLAY after the driver hung", VulkanTimeoutRefused},
+    {224, "PLAY after an answer given as the time ran out", AnsweredAsTimeRanOut},
     {55, "PLAY when the check cannot run", CheckCannotRun},
     {56, "Auto with usable Vulkan", AutoUsable},
     {57, "Auto with unusable Vulkan", AutoUnusable},

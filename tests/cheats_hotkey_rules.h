@@ -88,8 +88,8 @@ public:
             cheat_set_unavailable(CheatId(id), nullptr);
         }
         max_chips_dismiss();
-        if (open()) {
-            Tap(SDL_SCANCODE_F1);
+        for (int i = 0; i < 2 && open(); ++i) { // Escape closes either menu, after its question
+            Tap(SDL_SCANCODE_ESCAPE);
         }
         SDL_Event unplugged{};
         unplugged.type = SDL_EVENT_GAMEPAD_REMOVED;
@@ -262,6 +262,14 @@ inline Problems Closes() {
     if (reached) problems.insert("input of the menu reaches the game");
     if (play.open()) problems.insert("does not close");
     if (!play.Key(SDL_SCANCODE_Z, true)) problems.insert("the game gets nothing afterwards");
+    play.Tap(SDL_SCANCODE_F10);
+    reached = play.Key(SDL_SCANCODE_ESCAPE, true);
+    play.Frames(20);
+    if (!play.open()) problems.insert("the game reads Escape still held in the menu");
+    reached |= play.Key(SDL_SCANCODE_ESCAPE, false);
+    play.Frames(2);
+    if (reached) problems.insert("Escape reaches the game");
+    if (play.open()) problems.insert("Escape does not close");
     if (InEffect() != before) problems.insert("changes a cheat");
     return problems;
 }

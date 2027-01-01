@@ -685,7 +685,7 @@ int main(int argc, char **argv) {
             fail(message);
         }
     }
-    if (!tsr_resolve_paths(&request,&paths)) fail(paths.error[0] ? paths.error : "cannot locate the game folders");
+    if (!tsr_hold_game(&request,&paths)) fail(paths.error[0] ? paths.error : "cannot locate the game folders");
     boot=paths.boot; content_profile=paths.content_profile; app0=paths.app0;
     tsr_prepare_sdl_gamepad();
     TsrGameBuild game_build;

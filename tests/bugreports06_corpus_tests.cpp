@@ -56,6 +56,17 @@ template <size_t index> void TestBuild() {
     CHECK(translated * 100 >= all.size() * 95);
     std::printf("note: %s: %zu shaders, %zu different, %zu translated both ways: %zu the same program, %zu corrected\n", kBuilds[index].label, all.size(), different.size(),
                 translated, same, corrected);
+    if (translated == all.size()) std::printf("coverage: Shaders for Vulkan | %s\n", kBuilds[index].key);
+    else std::printf("not covered: %zu shaders of %s that were not translated\n", all.size() - translated, kBuilds[index].key);
+}
+// Names the builds each of whose shaders of these kinds is accepted.
+void TellBuilds(const Results& results, const char* renderer, bool (*accepted)(const CorpusShader& shader, const Judged& judged)) {
+    for (size_t index = 0; index < std::size(kBuilds); ++index) {
+        const auto& all = results.corpus.builds[index];
+        const size_t good = size_t(std::ranges::count_if(all, [&](const auto& entry) { return accepted(results.corpus.shaders[entry.shader], results.shaders[entry.shader]); }));
+        if (!all.empty() && good == all.size()) std::printf("coverage: Shaders for %s | %s\n", renderer, kBuilds[index].key);
+        else std::printf("not covered: %zu of %zu shaders of %s for %s\n", all.size() - good, all.size(), kBuilds[index].key, renderer);
+    }
 }
 
 // ------------------------------------------------------------- each renderer ---
@@ -89,6 +100,7 @@ template <size_t target> void TestGlsl() {
     }
     CHECK(written == asked && asked > 1300);
     std::printf("note: %zu of %zu different vertex and pixel shaders written and accepted\n", written, asked);
+    if (target) TellBuilds(*results, "OpenGL", [](const auto& shader, const auto& judged) { return shader.kind == Compute || (judged.done && judged.accepted[target]); });
 }
 void TestDirect3D() {
     const auto* results = Here();
@@ -106,6 +118,7 @@ void TestDirect3D() {
     }
     if (!kDirect3D) return NoDirect3D();
     CHECK(loops == 10 && verdicts[Hlsl::OtherError] == 0);
+    TellBuilds(*results, "Direct3D 11, with loops", [](const auto& shader, const auto& judged) { return shader.kind != Pixel || !shader.loops || judged.hlsl == Hlsl::Accepted; });
     std::printf("note: ps_5_0 accepted %zu pixel shaders, among them the %zu with loops; %zu not converted\n", verdicts[Hlsl::Accepted], loops, verdicts[Hlsl::NotConverted]);
 }
 

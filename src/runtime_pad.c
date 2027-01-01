@@ -60,17 +60,29 @@ _Static_assert(sizeof(ControllerInfo)==28,"OrbisPadControllerInformation layout"
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 static int initialized, sdl_ready;
 static size_t reads;
+/* What is held as a menu or a dialog gives the input back is hidden from the game until it is let go, each on its own, so
+ * that one which never comes up blocks nothing else. */
+typedef struct {
+    uint32_t buttons, scripted; /* by SDL gamepad button; scripted input by PS4 button */
+    uint8_t triggers, sticks, fingers;
+} HeldInputs;
+_Static_assert(SDL_GAMEPAD_BUTTON_COUNT<=32,"gamepad buttons fit a mask");
 typedef struct {
     bool opened;
     int32_t user;
     SDL_Gamepad *gamepad;
     uint8_t connected_count;
-    int hold_after_capture;
+    HeldInputs hidden;
+    bool captured;            /* the overlay had the input at the last read */
+    uint32_t captures;        /* tsrgpu_overlay_captures() then */
+    struct { uint64_t since, tapped; } clicks[2]; /* of the left and right stick */
 } PadSlot;
 static PadSlot slots[MAX_PADS]; /* slots[N-1]: player N, pad handle N */
+static bool hidden_keys[SDL_SCANCODE_COUNT]; /* player 1's */
 
 static uint64_t now_us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return (uint64_t)t.tv_sec*1000000u+(uint64_t)t.tv_nsec/1000u; }
 #define STICK_DEADZONE 0.10f
+#define STICK_MOVED 8192 /* the menus' dead zone: a worn stick at rest is within it */
 static uint8_t axis(int16_t v) {
     float f=(float)v/32767.f;
     if (f>1) f=1;
@@ -110,6 +122,8 @@ static void refresh_gamepads(void) {
         printf("Runtime: gamepad %d disconnected\n",i+1);
         SDL_CloseGamepad(slots[i].gamepad);
         slots[i].gamepad=NULL;
+        slots[i].hidden=(HeldInputs){.scripted=slots[i].hidden.scripted};
+        memset(slots[i].clicks,0,sizeof(slots[i].clicks));
     }
     static uint64_t last_scan;
     const uint64_t now=now_us();
@@ -235,51 +249,92 @@ int runtime_pad_slot_human(int slot) {
     if (slot==0) return 1;
     return slot>0 && slot<MAX_PADS && slots[slot].gamepad;
 }
-static void sample_host(int slot, PadData *d) {
-    memset(d,0,sizeof(*d));
-    d->left_x=d->left_y=d->right_x=d->right_y=128;
-    d->orientation[3]=1.0f;
-    d->timestamp=now_us();
-    refresh_gamepads();
-    SDL_Gamepad *g=slots[slot].gamepad;
-    d->connected=slot_connected(slot);
-    d->connected_count=slots[slot].connected_count ? slots[slot].connected_count : d->connected;
-    if (tsrgpu_overlay_captures_input()) return; /* settings menu open: neutral input */
-    const bool *k=slot==0 && SDL_WasInit(SDL_INIT_VIDEO) ? SDL_GetKeyboardState(NULL) : NULL;
-    load_button_maps();
-    if (g) {
-        /* L3 and R3 together belong to the Options menu: the game never sees the pair. */
-        const bool chord=SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_LEFT_STICK) && SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_RIGHT_STICK);
-        for (size_t i=0;i<pad_map.count;++i) {
-            const int source=pad_map.entries[i].source;
-            if (chord && (source==SDL_GAMEPAD_BUTTON_LEFT_STICK || source==SDL_GAMEPAD_BUTTON_RIGHT_STICK)) continue;
-            if (SDL_GetGamepadButton(g,(SDL_GamepadButton)source)) d->buttons|=pad_map.entries[i].ps;
-        }
-        const uint32_t mapped=d->buttons;
-        d->left_x=axis(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFTX)); d->left_y=axis(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFTY));
-        d->right_x=axis(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHTX)); d->right_y=axis(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHTY));
-        d->l2=trigger(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFT_TRIGGER)); d->r2=trigger(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
-        if (d->l2>30) d->buttons|=BTN_L2;
-        if (d->r2>30) d->buttons|=BTN_R2;
-        if (mapped & BTN_L2) d->l2=255;
-        if (mapped & BTN_R2) d->r2=255;
-        if (SDL_GetNumGamepadTouchpads(g)>0) {
-            const int fingers=SDL_GetNumGamepadTouchpadFingers(g,0);
-            for (int finger=0;finger<fingers && d->touch_count<2;++finger) {
-                bool down=false;
-                float x=0, y=0;
-                if (SDL_GetGamepadTouchpadFinger(g,0,finger,&down,&x,&y,NULL) && down) {
-                    d->touches[d->touch_count++]=(PadTouch){.x=touch_axis(x,1919),
-                        .y=touch_axis(y,942),.id=(uint8_t)finger};
-                }
-            }
-        }
-        // Back/Select on pads without a touch surface is a left-side click.
-        if ((d->buttons & BTN_TOUCHPAD) && !d->touch_count) touch_click(d,0);
+#define STICK_CLICKS (1u<<SDL_GAMEPAD_BUTTON_LEFT_STICK | 1u<<SDL_GAMEPAD_BUTTON_RIGHT_STICK)
+#define CHORD_WINDOW_US 80000u /* L3 and R3 are seldom pressed at the same instant */
+#define TAP_US 50000u
+/* L3 and R3 together belong to the Options menu: the game sees neither until both came up. One alone reaches it once the
+ * other can no longer follow, or as a short press when it was let go sooner. */
+static uint32_t stick_clicks(PadSlot *s, uint32_t down) {
+    if ((down & STICK_CLICKS)==STICK_CLICKS) {
+        s->hidden.buttons|=STICK_CLICKS;
+        memset(s->clicks,0,sizeof(s->clicks));
     }
-    /* The keyboard works with or without a gamepad: its buttons add to the pad's, and a stick
-     * follows the keys only while one of them is held. */
-    if (!k) return;
+    const uint64_t now=now_us();
+    uint32_t given=0;
+    for (int i=0;i<2;++i) {
+        const uint32_t click=1u<<(i ? SDL_GAMEPAD_BUTTON_RIGHT_STICK : SDL_GAMEPAD_BUTTON_LEFT_STICK);
+        if (s->hidden.buttons & click) continue;
+        if (down & click) {
+            if (!s->clicks[i].since) s->clicks[i].since=now;
+            s->clicks[i].tapped=0;
+            if (now-s->clicks[i].since>=CHORD_WINDOW_US) given|=click;
+        } else {
+            if (s->clicks[i].since && now-s->clicks[i].since<CHORD_WINDOW_US) s->clicks[i].tapped=now;
+            s->clicks[i].since=0;
+            if (s->clicks[i].tapped && now-s->clicks[i].tapped<TAP_US) given|=click;
+        }
+    }
+    return given;
+}
+/* What of `held` the game gets; `hide` hides all of it until it comes up. */
+static uint32_t not_hidden(uint32_t held, uint32_t *hidden, bool hide) {
+    *hidden=hide ? held : *hidden & held;
+    return held & ~*hidden;
+}
+static bool stick_moved(SDL_Gamepad *g, SDL_GamepadAxis x) {
+    return abs(SDL_GetGamepadAxis(g,x))>STICK_MOVED || abs(SDL_GetGamepadAxis(g,x+1))>STICK_MOVED;
+}
+static void sample_gamepad(PadSlot *s, SDL_Gamepad *g, PadData *d, bool hide) {
+    uint32_t held=0;
+    for (int i=0;i<SDL_GAMEPAD_BUTTON_COUNT;++i) if (SDL_GetGamepadButton(g,(SDL_GamepadButton)i)) held|=1u<<i;
+    if (hide) memset(s->clicks,0,sizeof(s->clicks));
+    uint32_t down=not_hidden(held,&s->hidden.buttons,hide);
+    down=(down & ~STICK_CLICKS) | stick_clicks(s,held);
+    for (size_t i=0;i<pad_map.count;++i) if (down>>pad_map.entries[i].source & 1) d->buttons|=pad_map.entries[i].ps;
+    const uint32_t mapped=d->buttons;
+
+    const uint8_t l2=trigger(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFT_TRIGGER)), r2=trigger(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
+    uint32_t analog=s->hidden.triggers;
+    const uint32_t triggers=not_hidden((l2>30 ? 1 : 0) | (r2>30 ? 2 : 0),&analog,hide);
+    s->hidden.triggers=(uint8_t)analog;
+    if (!(analog & 1)) d->l2=l2;
+    if (!(analog & 2)) d->r2=r2;
+    if (triggers & 1) d->buttons|=BTN_L2;
+    if (triggers & 2) d->buttons|=BTN_R2;
+    if (mapped & BTN_L2) d->l2=255;
+    if (mapped & BTN_R2) d->r2=255;
+
+    analog=s->hidden.sticks;
+    not_hidden((stick_moved(g,SDL_GAMEPAD_AXIS_LEFTX) ? 1 : 0) | (stick_moved(g,SDL_GAMEPAD_AXIS_RIGHTX) ? 2 : 0),&analog,hide);
+    s->hidden.sticks=(uint8_t)analog;
+    if (!(analog & 1)) { d->left_x=axis(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFTX)); d->left_y=axis(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFTY)); }
+    if (!(analog & 2)) { d->right_x=axis(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHTX)); d->right_y=axis(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHTY)); }
+
+    const int fingers=SDL_GetNumGamepadTouchpads(g)>0 ? SDL_GetNumGamepadTouchpadFingers(g,0) : 0;
+    PadTouch touches[8];
+    uint32_t touching=0;
+    for (int i=0;i<fingers && i<8;++i) {
+        bool finger=false;
+        float x=0, y=0;
+        if (!SDL_GetGamepadTouchpadFinger(g,0,i,&finger,&x,&y,NULL) || !finger) continue;
+        touching|=1u<<i;
+        touches[i]=(PadTouch){.x=touch_axis(x,1919),.y=touch_axis(y,942),.id=(uint8_t)i};
+    }
+    analog=s->hidden.fingers;
+    touching=not_hidden(touching,&analog,hide);
+    s->hidden.fingers=(uint8_t)analog;
+    for (int i=0;i<8 && d->touch_count<2;++i) if (touching>>i & 1) d->touches[d->touch_count++]=touches[i];
+    // Back/Select on pads without a touch surface is a left-side click.
+    if ((d->buttons & BTN_TOUCHPAD) && !d->touch_count) touch_click(d,0);
+}
+/* The keyboard works with or without a gamepad: its buttons add to the pad's, and a stick follows the keys only while one
+ * of them is held. */
+static void sample_keyboard(const bool *held, PadData *d, bool hide) {
+    static bool k[SDL_SCANCODE_COUNT];
+    for (int i=0;i<SDL_SCANCODE_COUNT;++i) {
+        hidden_keys[i]=held[i] && (hide || hidden_keys[i]);
+        k[i]=held[i] && !hidden_keys[i];
+    }
     for (size_t i=0;i<key_map.count;++i) if (k[key_map.entries[i].source]) d->buttons|=key_map.entries[i].ps;
     if (k[keys.scancode[TSR_KEY_TOUCHPAD_LEFT]]) touch_click(d,0);
     if ((d->buttons & BTN_TOUCHPAD) && !d->touch_count) touch_click(d,0); /* a remapped touchpad key */
@@ -290,6 +345,21 @@ static void sample_host(int slot, PadData *d) {
     key_axis(&d->left_y,k[keys.scancode[TSR_KEY_LEFT_STICK_UP]],k[keys.scancode[TSR_KEY_LEFT_STICK_DOWN]]);
     key_axis(&d->right_x,k[keys.scancode[TSR_KEY_RIGHT_STICK_LEFT]],k[keys.scancode[TSR_KEY_RIGHT_STICK_RIGHT]]);
     key_axis(&d->right_y,k[keys.scancode[TSR_KEY_RIGHT_STICK_UP]],k[keys.scancode[TSR_KEY_RIGHT_STICK_DOWN]]);
+}
+static void sample_host(int slot, PadData *d, bool neutral, bool hide) {
+    memset(d,0,sizeof(*d));
+    d->left_x=d->left_y=d->right_x=d->right_y=128;
+    d->orientation[3]=1.0f;
+    d->timestamp=now_us();
+    refresh_gamepads();
+    SDL_Gamepad *g=slots[slot].gamepad;
+    d->connected=slot_connected(slot);
+    d->connected_count=slots[slot].connected_count ? slots[slot].connected_count : d->connected;
+    if (neutral) return;
+    const bool *k=slot==0 && SDL_WasInit(SDL_INIT_VIDEO) ? SDL_GetKeyboardState(NULL) : NULL;
+    load_button_maps();
+    if (g) sample_gamepad(&slots[slot],g,d,hide);
+    if (k) sample_keyboard(k,d,hide);
 }
 
 /* TSR_PAD_FILE=<file>: scripted input for automated runs. The file holds whitespace-separated
@@ -373,8 +443,9 @@ static void record_sample(const PadData *d) {
     fflush(record_file);
 }
 static PadSample *replay; static size_t replay_count, replay_next;
-static void replay_sample(PadData *d) {
-    if (!replay_armed) return;
+/* Whether the recording took the place of the player's input. */
+static bool replay_sample(PadData *d) {
+    if (!replay_armed) return false;
     if (!replay_start) {
         static int loaded;
         if (!loaded) {
@@ -395,15 +466,16 @@ static void replay_sample(PadData *d) {
     }
     const uint32_t ms=(uint32_t)((now_us()-replay_start)/1000);
     while (replay_next<replay_count && replay[replay_next].ms<=ms) ++replay_next;
-    if (!replay_next) return;
+    if (!replay_next) return false;
     if (replay_next==replay_count && ms>replay[replay_count-1].ms+500) {
         if (replay_armed==1) { puts("Runtime: pad replay finished"); replay_armed=2; }
-        return;
+        return false;
     }
     const PadSample *s=&replay[replay_next-1];
     d->buttons=s->buttons;
     d->left_x=s->axes[0]; d->left_y=s->axes[1]; d->right_x=s->axes[2]; d->right_y=s->axes[3];
     d->l2=s->l2; d->r2=s->r2;
+    return true;
 }
 /* Keys with a meaning of their own in the save list, whatever they are mapped to. */
 static bool list_key(int scancode) {
@@ -453,30 +525,30 @@ static uint32_t list_buttons(void) {
     pthread_mutex_unlock(&lock);
     return buttons;
 }
-static void sample_player1_scripts(PadData *d) {
+static void sample_player1_scripts(PadSlot *s, PadData *d, bool hide) {
     record_sample(d);
     read_inject();
-    replay_sample(d);
-    d->buttons|=injected.buttons;
-    if (injected.touch_side>=0) touch_click(d,injected.touch_side);
+    const bool replayed=replay_sample(d);
+    const uint32_t scripted=not_hidden(injected.buttons | (replayed ? d->buttons : 0),&s->hidden.scripted,hide);
+    d->buttons=(replayed ? 0 : d->buttons) | scripted;
+    if (injected.touch_side>=0 && (scripted & BTN_TOUCHPAD)) touch_click(d,injected.touch_side);
     else if ((d->buttons & BTN_TOUCHPAD) && !d->touch_count) touch_click(d,0);
-    if (injected.buttons & BTN_L2) d->l2=255;
-    if (injected.buttons & BTN_R2) d->r2=255;
+    if (scripted & BTN_L2) d->l2=255;
+    if (scripted & BTN_R2) d->r2=255;
     uint8_t *axes[4]={&d->left_x,&d->left_y,&d->right_x,&d->right_y};
     for (int i=0;i<4;++i) if (injected.stick[i]>=0) *axes[i]=(uint8_t)injected.stick[i];
 }
 
 static void sample(int slot, PadData *d) {
     PadSlot *s=&slots[slot];
-    sample_host(slot,d);
-    /* After the menu or the text dialog closes, buttons still held (the Cross that accepted a
-     * name) stay hidden until released: the game would take them as a new press. */
-    if (tsrgpu_overlay_captures_input()) { s->hold_after_capture=1; return; }
-    if (slot==0) sample_player1_scripts(d);
-    if (s->hold_after_capture) {
-        if (d->buttons) d->buttons=0;
-        else s->hold_after_capture=0;
-    }
+    const bool captured=tsrgpu_overlay_captures_input();
+    const uint32_t captures=tsrgpu_overlay_captures();
+    /* The game may not read at all while a dialog is up: the count tells that there was one. */
+    const bool hide=s->captured || s->captures!=captures;
+    s->captured=captured;
+    s->captures=captures;
+    sample_host(slot,d,captured,hide);
+    if (!captured && slot==0) sample_player1_scripts(s,d,hide);
 }
 
 /* TSR_INPUT_LATENCY_TRACE=1: from the host press the window thread saw to the game's first read of it. */

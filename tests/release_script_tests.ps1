@@ -126,7 +126,47 @@ function Test-PackagingReadme {
     Check ($readme -match 'no version to pick') 'the package README says the version is not picked'
 }
 
+# The version comes from CMakeLists.txt alone: every place that names a package of this version names that one.
+function Get-VersionProblems([string]$Version, [hashtable]$Texts) {
+    foreach ($file in $Texts.Keys | Sort-Object) {
+        foreach ($match in [regex]::Matches($Texts[$file], '13SentinelsAegisRimPC-v(\d+\.\d+\.\d+)-')) {
+            if ($match.Groups[1].Value -ne $Version) { "$file names v$($match.Groups[1].Value)" }
+        }
+    }
+    if ($Texts['README.md'] -notmatch "Version $([regex]::Escape($Version))\b") { "README.md does not name version $Version" }
+    if ($Version -ne '0.1.0' -and ($Texts['README.md'] + $Texts['packaging\release-notes.md']) -match '(?i)first release') { 'a later version is called the first release' }
+    foreach ($needed in 'Exclusive built-in Brazilian Portuguese translation', 'F10', 'True Ultrawide', '## New since v', '## Fixed since v') {
+        if (-not $Texts['packaging\release-notes.md'].Contains($needed)) { "the release notes do not name: $needed" }
+    }
+}
+
+function Test-ReleaseVersion {
+    $null = (Read-Source 'CMakeLists.txt') -match 'project\(\w+ VERSION (\d+\.\d+\.\d+)'
+    $version = $Matches[1]
+    $texts = @{}
+    foreach ($file in 'README.md', 'docs\LINUX.md', 'tools\package.ps1', 'packaging\release-notes.md', 'packaging\README.txt', 'packaging\README-linux.txt') { $texts[$file] = Read-Source $file }
+    $problems = @(Get-VersionProblems $version $texts)
+    Check ($problems.Count -eq 0) "one version everywhere: $($problems -join '; ')"
+    Check (@(Get-VersionProblems '0.0.9' $texts).Count -gt 4) 'counterproof: another version is noticed'
+    . (Join-Path $root 'tools\release-inputs.ps1')
+    $tags = @{ '0.1.0' = 'aaa'; '0.2.0' = 'bbb' }
+    Check (-not (Get-PublishedVersionProblem '0.3.0' $tags 'ccc') -and -not (Get-PublishedVersionProblem '0.2.0' $tags 'bbb')) 'a new version, or the tagged commit itself, can be packaged'
+    Check ((Get-PublishedVersionProblem '0.2.0' $tags 'ccc') -match 'already published') 'a published version is not packaged from another commit'
+    Check ((Get-PublishedVersionProblem '0.1.5' $tags 'ccc') -match 'older than') 'a version older than the published one is refused'
+    Check (-not (Get-PublishedVersionProblem '0.1.0' @{} 'ccc')) 'nothing published yet'
+    Check ((Read-Source 'tools\package-release.ps1').Contains('Get-PublishedVersionProblem $version $published ')) 'the release asks for it'
+    $nowhere = Join-Path ([IO.Path]::GetTempPath()) ('tsr-no-repository-' + [guid]::NewGuid().ToString('n'))
+    Check ($null -eq (Get-PublishedVersions $nowhere)) 'a folder Git knows nothing of is not one without versions'
+    $old = $texts.Clone()
+    $old['packaging\release-notes.md'] = $old['packaging\release-notes.md'] + "`n**v0.1.0 is the first release.**"
+    Check (@(Get-VersionProblems $version $old).Count -gt 0) 'counterproof: notes of the first release are noticed'
+    foreach ($file in 'packaging\README.txt', 'packaging\README-linux.txt') {
+        Check ($texts[$file] -match 'F10 opens and closes the cheat panel' -and $texts[$file] -notmatch 'F10 opens (and closes )?the Cheats page') "$file says what F10 opens"
+    }
+}
+
 Test-ReleaseSecurity
+Test-ReleaseVersion
 Test-NothingIsSent
 Test-QuietRun
 Test-PackagingReadme

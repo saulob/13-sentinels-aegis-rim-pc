@@ -164,11 +164,63 @@ u32 FormatBytes(u32 format) {
 
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetProc(VkInstance, const char* name);
 
+/// Zeros that take memory of this computer only where they were written, or all of them once they are mapped.
+class DeviceMemory {
+public:
+    static constexpr u64 kPage = 64 * 1024;
+    explicit DeviceMemory(u64 size = 0) : size_(size) {}
+    void Write(u64 at, const u8* bytes, u64 count) {
+        if (mapped_) {
+            std::memcpy(mapped_.get() + at, bytes, count);
+            return;
+        }
+        while (count) {
+            const u64 n = std::min(count, kPage - at % kPage);
+            auto& page = pages_[at / kPage];
+            page.resize(kPage);
+            std::memcpy(page.data() + at % kPage, bytes, n);
+            at += n, bytes += n, count -= n;
+        }
+    }
+    void Read(u64 at, u8* out, u64 count) const {
+        if (mapped_) {
+            std::memcpy(out, mapped_.get() + at, count);
+            return;
+        }
+        while (count) {
+            const u64 n = std::min(count, kPage - at % kPage);
+            const auto page = pages_.find(at / kPage);
+            page == pages_.end() ? std::memset(out, 0, n) : std::memcpy(out, page->second.data() + at % kPage, n);
+            at += n, out += n, count -= n;
+        }
+    }
+    u8* Map() {
+        if (!mapped_) {
+            mapped_.reset(static_cast<u8*>(std::calloc(size_, 1)));
+            for (const auto& [index, page] : pages_) {
+                if (mapped_) {
+                    std::memcpy(mapped_.get() + index * kPage, page.data(), std::min(kPage, size_ - index * kPage));
+                }
+            }
+            if (mapped_) {
+                pages_.clear();
+            }
+        }
+        return mapped_.get();
+    }
+    u64 Resident() const { return mapped_ ? size_ : pages_.size() * kPage; }
+
+private:
+    u64 size_;
+    std::map<u64, std::vector<u8>> pages_;
+    std::unique_ptr<u8[], decltype(&std::free)> mapped_{nullptr, &std::free};
+};
+
 struct Driver {
     std::mutex mutex;
     Gpu gpu = kRx6600;
     u64 next = 0x1000;
-    std::map<u64, int> live;
+    std::map<u64, const char*> live; // what each handle is
     std::vector<std::string> misuse;
     std::vector<std::vector<Attribute>> pipelines; // the vertex inputs of each graphics pipeline
     std::vector<VkSamplerCreateInfo> samplers{};
@@ -181,7 +233,7 @@ struct Driver {
     };
     struct BufferState {
         u64 size = 0, memory = 0, memory_offset = 0;
-        std::map<u64, std::vector<u8>> pages; // sparse buffers: what was copied into them
+        DeviceMemory sparse; // what was copied into a buffer without memory of its own
     };
     struct VertexBuffer {
         u64 buffer = 0, offset = 0, stride = 0;
@@ -205,7 +257,7 @@ struct Driver {
     };
     std::map<u64, PipelineState> pipeline_states;
     std::map<u64, BufferState> buffers;
-    std::map<u64, std::unique_ptr<u8[], decltype(&std::free)>> memories;
+    std::map<u64, DeviceMemory> memories;
     std::map<u64, u64> image_sizes;
     std::map<u64, u32> image_formats, view_formats;
     std::map<u64, VkExtent2D> image_extents, view_extents;
@@ -217,9 +269,9 @@ struct Driver {
     u32 refuse_pipelines = 0; // the next ones fail
     std::function<void(std::span<const u32>)> on_module; // called with each module's code before it exists
 
-    u64 New() {
+    u64 New(const char* kind) {
         std::scoped_lock lock{mutex};
-        live[++next] = 1;
+        live[++next] = kind;
         return next;
     }
     void Gone(u64 handle) {
@@ -255,34 +307,33 @@ struct Driver {
         on_module = nullptr;
     }
 
-    static constexpr u64 kPage = 64 * 1024;
+    u64 Resident() {
+        std::scoped_lock lock{mutex};
+        u64 bytes = 0;
+        for (const auto& [handle, memory] : memories) {
+            bytes += memory.Resident();
+        }
+        for (const auto& [handle, buffer] : buffers) {
+            bytes += buffer.sparse.Resident();
+        }
+        return bytes;
+    }
+
     void Copy(BufferState& from, u64 from_offset, BufferState& to, u64 to_offset, u64 size) {
         while (size) {
-            const u64 n = std::min({size, kPage - from_offset % kPage, kPage - to_offset % kPage});
-            std::array<u8, kPage> bytes{};
+            std::array<u8, DeviceMemory::kPage> bytes;
+            const u64 n = std::min<u64>(size, bytes.size());
             ReadBuffer(from, from_offset, bytes.data(), n);
-            if (to.memory) {
-                std::memcpy(memories.at(to.memory).get() + to.memory_offset + to_offset, bytes.data(), n);
-            } else {
-                auto& page = to.pages[to_offset / kPage];
-                page.resize(kPage);
-                std::memcpy(page.data() + to_offset % kPage, bytes.data(), n);
-            }
+            to.memory ? memories.at(to.memory).Write(to.memory_offset + to_offset, bytes.data(), n) : to.sparse.Write(to_offset, bytes.data(), n);
             from_offset += n, to_offset += n, size -= n;
         }
     }
     void ReadBuffer(const BufferState& buffer, u64 offset, u8* out, u64 size) {
         // Past the end reads zero, as robustBufferAccess2 promises.
-        for (u64 i = 0; i < size; ++i, ++offset) {
-            out[i] = 0;
-            if (offset >= buffer.size) {
-                continue;
-            }
-            if (buffer.memory) {
-                out[i] = memories.at(buffer.memory)[buffer.memory_offset + offset];
-            } else if (const auto page = buffer.pages.find(offset / kPage); page != buffer.pages.end()) {
-                out[i] = page->second[offset % kPage];
-            }
+        const u64 within = offset < buffer.size ? std::min(size, buffer.size - offset) : 0;
+        std::memset(out + within, 0, size - within);
+        if (within) {
+            buffer.memory ? memories.at(buffer.memory).Read(buffer.memory_offset + offset, out, within) : buffer.sparse.Read(offset, out, within);
         }
     }
     // The vertex fetch of a real GPU: format, stride, offset, step rate and divisor as the renderer gave them.
@@ -331,7 +382,7 @@ Driver driver;
 
 template <typename Info, typename Handle>
 VKAPI_ATTR VkResult VKAPI_CALL CreateObject(VkDevice, const Info*, const VkAllocationCallbacks*, Handle* out) {
-    *out = reinterpret_cast<Handle>(driver.New());
+    *out = reinterpret_cast<Handle>(driver.New(__PRETTY_FUNCTION__));
     return VK_SUCCESS;
 }
 template <typename Handle> VKAPI_ATTR void VKAPI_CALL DestroyObject(VkDevice, Handle handle, const VkAllocationCallbacks*) {
@@ -346,7 +397,7 @@ VKAPI_ATTR VkResult VKAPI_CALL EnumerateNoLayers(uint32_t* count, VkLayerPropert
 VKAPI_ATTR VkResult VKAPI_CALL EnumerateNoExtensions(const char*, uint32_t* count, VkExtensionProperties*) { return *count = 0, VK_SUCCESS; }
 VKAPI_ATTR VkResult VKAPI_CALL EnumerateNoTools(VkPhysicalDevice, uint32_t* count, VkPhysicalDeviceToolProperties*) { return *count = 0, VK_SUCCESS; }
 VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo*, const VkAllocationCallbacks*, VkInstance* out) {
-    *out = reinterpret_cast<VkInstance>(driver.New());
+    *out = reinterpret_cast<VkInstance>(driver.New("CreateInstance"));
     return VK_SUCCESS;
 }
 VKAPI_ATTR VkResult VKAPI_CALL EnumeratePhysicalDevices(VkInstance, uint32_t* count, VkPhysicalDevice* devices) {
@@ -451,13 +502,13 @@ VKAPI_ATTR void VKAPI_CALL GetQueueFamilies(VkPhysicalDevice, uint32_t* count, V
     *count = 1;
 }
 VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice, const VkDeviceCreateInfo*, const VkAllocationCallbacks*, VkDevice* out) {
-    *out = reinterpret_cast<VkDevice>(driver.New());
+    *out = reinterpret_cast<VkDevice>(driver.New("CreateDevice"));
     return VK_SUCCESS;
 }
 VKAPI_ATTR void VKAPI_CALL GetQueue(VkDevice, uint32_t, uint32_t, VkQueue* out) { *out = reinterpret_cast<VkQueue>(u64{0x20}); }
 VKAPI_ATTR VkResult VKAPI_CALL AllocateCommandBuffers(VkDevice, const VkCommandBufferAllocateInfo* info, VkCommandBuffer* out) {
     for (uint32_t i = 0; i < info->commandBufferCount; ++i) {
-        out[i] = reinterpret_cast<VkCommandBuffer>(driver.New());
+        out[i] = reinterpret_cast<VkCommandBuffer>(driver.New("AllocateCommandBuffers"));
     }
     return VK_SUCCESS;
 }
@@ -514,14 +565,14 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphics(VkDevice, VkPipelineCache, uint32_
             state.streams.push_back(stream);
         }
     }
-    *out = reinterpret_cast<VkPipeline>(driver.New());
+    *out = reinterpret_cast<VkPipeline>(driver.New("CreateGraphics"));
     std::scoped_lock lock{driver.mutex};
     driver.pipelines.push_back(std::move(inputs));
     driver.pipeline_states[reinterpret_cast<u64>(*out)] = std::move(state);
     return VK_SUCCESS;
 }
 VKAPI_ATTR VkResult VKAPI_CALL CreateSampler(VkDevice, const VkSamplerCreateInfo* info, const VkAllocationCallbacks*, VkSampler* out) {
-    *out = reinterpret_cast<VkSampler>(driver.New());
+    *out = reinterpret_cast<VkSampler>(driver.New("CreateSampler"));
     std::scoped_lock lock{driver.mutex};
     driver.samplers.push_back(*info);
     driver.sampler_infos[reinterpret_cast<u64>(*out)] = *info;
@@ -536,11 +587,11 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSampler(VkDevice, const VkSamplerCreateInfo
 
 // Memory, buffers, images and the commands a draw's result depends on.
 VKAPI_ATTR VkResult VKAPI_CALL AllocateMemory(VkDevice, const VkMemoryAllocateInfo* info, const VkAllocationCallbacks*, VkDeviceMemory* out) {
-    const u64 handle = driver.New();
+    const u64 handle = driver.New("AllocateMemory");
     std::scoped_lock lock{driver.mutex};
-    driver.memories.emplace(handle, std::unique_ptr<u8[], decltype(&std::free)>(static_cast<u8*>(std::calloc(info->allocationSize, 1)), &std::free));
+    driver.memories.emplace(handle, DeviceMemory(info->allocationSize));
     *out = reinterpret_cast<VkDeviceMemory>(handle);
-    return driver.memories.at(handle) ? VK_SUCCESS : VK_ERROR_OUT_OF_HOST_MEMORY;
+    return VK_SUCCESS;
 }
 VKAPI_ATTR void VKAPI_CALL FreeMemory(VkDevice, VkDeviceMemory memory, const VkAllocationCallbacks*) {
     driver.Gone(reinterpret_cast<u64>(memory));
@@ -549,11 +600,12 @@ VKAPI_ATTR void VKAPI_CALL FreeMemory(VkDevice, VkDeviceMemory memory, const VkA
 }
 VKAPI_ATTR VkResult VKAPI_CALL MapMemory(VkDevice, VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize, VkMemoryMapFlags, void** out) {
     std::scoped_lock lock{driver.mutex};
-    *out = driver.memories.at(reinterpret_cast<u64>(memory)).get() + offset;
-    return VK_SUCCESS;
+    u8* const bytes = driver.memories.at(reinterpret_cast<u64>(memory)).Map();
+    *out = bytes ? bytes + offset : nullptr;
+    return bytes ? VK_SUCCESS : VK_ERROR_MEMORY_MAP_FAILED;
 }
 VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice, const VkBufferCreateInfo* info, const VkAllocationCallbacks*, VkBuffer* out) {
-    const u64 handle = driver.New();
+    const u64 handle = driver.New("CreateBuffer");
     std::scoped_lock lock{driver.mutex};
     driver.buffers[handle].size = info->size;
     *out = reinterpret_cast<VkBuffer>(handle);
@@ -589,7 +641,7 @@ VKAPI_ATTR VkResult VKAPI_CALL BindBufferMemory2(VkDevice device, uint32_t count
     return VK_SUCCESS;
 }
 VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice, const VkImageCreateInfo* info, const VkAllocationCallbacks*, VkImage* out) {
-    const u64 handle = driver.New();
+    const u64 handle = driver.New("CreateImage");
     std::scoped_lock lock{driver.mutex};
     driver.image_formats[handle] = u32(info->format);
     driver.image_extents[handle] = {info->extent.width, info->extent.height};
@@ -607,7 +659,7 @@ VKAPI_ATTR VkResult VKAPI_CALL ImageFormatProperties2(VkPhysicalDevice, const Vk
     return VK_SUCCESS;
 }
 VKAPI_ATTR VkResult VKAPI_CALL CreateView(VkDevice, const VkImageViewCreateInfo* info, const VkAllocationCallbacks*, VkImageView* out) {
-    const u64 handle = driver.New();
+    const u64 handle = driver.New("CreateView");
     std::scoped_lock lock{driver.mutex};
     driver.view_formats[handle] = u32(info->format);
     driver.view_extents[handle] = driver.image_extents[reinterpret_cast<u64>(info->image)];
@@ -621,7 +673,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateModule(VkDevice, const VkShaderModuleCreate
     if (driver.on_module) {
         driver.on_module({info->pCode, info->codeSize / sizeof(u32)});
     }
-    const u64 handle = driver.New();
+    const u64 handle = driver.New("CreateModule");
     std::scoped_lock lock{driver.mutex};
     driver.modules[handle] = XXH3_64bits(info->pCode, info->codeSize);
     driver.module_code[handle] = std::make_shared<const std::vector<u32>>(info->pCode, info->pCode + info->codeSize / sizeof(u32));
@@ -767,7 +819,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Submit(VkQueue, uint32_t count, const VkSubmitInf
 }
 VKAPI_ATTR VkResult VKAPI_CALL AllocateSets(VkDevice, const VkDescriptorSetAllocateInfo* info, VkDescriptorSet* out) {
     for (u32 i = 0; i < info->descriptorSetCount; ++i) {
-        out[i] = reinterpret_cast<VkDescriptorSet>(driver.New());
+        out[i] = reinterpret_cast<VkDescriptorSet>(driver.New("AllocateSets"));
     }
     return VK_SUCCESS;
 }

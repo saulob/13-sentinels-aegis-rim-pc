@@ -3,10 +3,13 @@
 #include <algorithm>
 #include <fstream>
 #include <iterator>
+#include <memory>
+#include <optional>
 #include <system_error>
 #include <utility>
 
 #include "incident_report.h"
+#include "install_lock.h"
 #include "json_lite.h"
 #include "localization/ui_text.h"
 
@@ -137,33 +140,71 @@ std::string ReportHistory::Dump() const {
     return "{\"version\":" + std::to_string(kHistoryVersion) + ",\"reports\":[" + list + "]}";
 }
 
-void ReportHistory::Load() {
-    reports_.clear();
-    std::error_code ec;
-    if (!fs::exists(file_, ec)) return;
+// Nothing when the file is not a history.
+static std::optional<std::vector<TrackedReport>> ReadHistory(const fs::path& file) {
     std::string text;
     {
         // Closed before parsing: Windows cannot rename a damaged file while this stream holds it.
-        std::ifstream in(file_, std::ios::binary);
+        std::ifstream in(file, std::ios::binary);
         text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     }
     const std::optional<json::Value> root = json::Parse(text);
     const json::Value* list = root && root->IsObject() ? root->Find("reports") : nullptr;
-    if (!list || !list->IsArray()) {
-        SetAside(file_);
-        return;
-    }
+    if (!list || !list->IsArray()) return std::nullopt;
+    std::vector<TrackedReport> reports;
     for (const json::Value& entry : list->array) {
         if (!entry.IsObject()) continue;
         TrackedReport report = EntryOf(entry);
-        if (IsTicket(report.ticket) && IsReceipt(report.receipt) && ReportStatusText(report.status)) reports_.push_back(std::move(report));
+        if (IsTicket(report.ticket) && IsReceipt(report.receipt) && ReportStatusText(report.status)) reports.push_back(std::move(report));
+    }
+    NewestFirst(reports);
+    return reports;
+}
+
+static bool Holds(const std::vector<std::string>& tickets, const std::string& ticket) {
+    return std::find(tickets.begin(), tickets.end(), ticket) != tickets.end();
+}
+
+void ReportHistory::RememberSaved() {
+    saved_.clear();
+    for (const TrackedReport& report : reports_) saved_.push_back(report.ticket);
+    removed_.clear();
+}
+
+void ReportHistory::Load() {
+    reports_.clear();
+    std::error_code ec;
+    if (fs::exists(file_, ec)) {
+        if (std::optional<std::vector<TrackedReport>> stored = ReadHistory(file_)) reports_ = std::move(*stored);
+        else SetAside(file_);
+    }
+    RememberSaved();
+}
+
+void ReportHistory::TakeInSaved() {
+    std::error_code ec;
+    const std::optional<std::vector<TrackedReport>> stored = fs::exists(file_, ec) ? ReadHistory(file_) : std::nullopt;
+    if (!stored) return;
+    std::erase_if(reports_, [&](const TrackedReport& mine) {
+        const bool there = std::any_of(stored->begin(), stored->end(), [&](const TrackedReport& theirs) { return theirs.ticket == mine.ticket; });
+        return !there && Holds(saved_, mine.ticket);
+    });
+    for (const TrackedReport& theirs : *stored) {
+        TrackedReport* mine = Find(theirs.ticket);
+        if (mine && theirs.status_updated_at > mine->status_updated_at) *mine = theirs;
+        if (!mine && !Holds(removed_, theirs.ticket)) reports_.push_back(theirs);
     }
     NewestFirst(reports_);
 }
 
-bool ReportHistory::Save() const {
+bool ReportHistory::Save() {
     std::error_code ec;
     fs::create_directories(file_.parent_path(), ec);
+    fs::path lock_file = file_;
+    lock_file += ".lock";
+    const std::unique_ptr<FileLock> lock = WaitForLock(lock_file);
+    if (!lock) return false;
+    TakeInSaved();
     fs::path temporary = file_;
     temporary += ".new";
     {
@@ -178,7 +219,10 @@ bool ReportHistory::Save() const {
     }
     fs::permissions(temporary, fs::perms::owner_read | fs::perms::owner_write, ec);
     fs::rename(temporary, file_, ec);
-    if (!ec) return true;
+    if (!ec) {
+        RememberSaved();
+        return true;
+    }
     std::error_code ignored;
     fs::remove(temporary, ignored);
     return false;
@@ -209,6 +253,7 @@ TrackedReport* ReportHistory::Find(std::string_view ticket) {
 
 bool ReportHistory::Add(TrackedReport report) {
     Remove(report.ticket);
+    std::erase(removed_, report.ticket);
     reports_.push_back(std::move(report));
     NewestFirst(reports_);
     return Save();
@@ -269,6 +314,7 @@ bool ReportHistory::MarkSeen(std::string_view ticket) {
 }
 
 bool ReportHistory::Remove(std::string_view ticket) {
+    if (Find(ticket)) removed_.emplace_back(ticket);
     return std::erase_if(reports_, [&](const TrackedReport& r) { return r.ticket == ticket; }) > 0;
 }
 

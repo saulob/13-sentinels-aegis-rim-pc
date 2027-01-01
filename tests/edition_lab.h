@@ -374,23 +374,4 @@ inline bool BeginsWith(const FeatureSurvey& feature, std::string_view reason) {
     return begins || Because(feature, std::string(reason) + "...");
 }
 
-// ---------------------------------------------------------------- real files ---
-
-inline constexpr char kNotHere[] =
-    "no file of the real CUSA18093 VERSION 01.02 is on this system, so everything about it stays unproven "
-    "(TSR_TEST_ASIA_102 can name an extracted folder of it, which is only read)";
-
-// Runs the check on the real edition where the player has it.
-inline void OnRealEdition(void (*check)(const GameSource& source, const std::string& sfo)) {
-    const char* named = std::getenv("TSR_TEST_ASIA_102");
-    if (!named || !*named) {
-        Skip(kNotHere);
-        return;
-    }
-    const fs::path folder = PathFromUtf8(named);
-    const std::string sfo = fixture::Read(folder / "sce_sys" / "param.sfo");
-    CHECK(EditionOfSfo(sfo) != nullptr);
-    check(*OpenFolderSource(folder), sfo);
-}
-
 } // namespace edition

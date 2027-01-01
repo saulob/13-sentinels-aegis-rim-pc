@@ -287,7 +287,7 @@ void TestOtherProcessRunning() {
                          &startup, &process));
     if (process.hProcess) {
         CHECK(tsr::OtherProcessRunning(self));
-        CHECK(WaitForSingleObject(process.hProcess, 10000) == WAIT_OBJECT_0);
+        CHECK(TerminateProcess(process.hProcess, 0) && WaitForSingleObject(process.hProcess, 30000) == WAIT_OBJECT_0);
         CHECK(!tsr::OtherProcessRunning(self));
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
@@ -300,7 +300,7 @@ void TestOtherProcessRunning() {
 int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "--hold") {
 #ifdef _WIN32
-        Sleep(1500);
+        Sleep(120000); // the parent ends it
 #endif
         return 0;
     }

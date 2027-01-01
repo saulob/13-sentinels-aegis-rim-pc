@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <memory>
 #include <system_error>
 
+#include "install_lock.h"
 #include "prompts_patch.h"
 #include "utf8.h"
 
@@ -306,7 +308,9 @@ PromptsResult SetPromptStyle(const fs::path& app0, const GameBuild& build, Promp
         }
         PatchResult step;
         if (patch) {
-            step = ApplyBlockPatch(archive, *patch, hooks, links.options);
+            PatchHooks recorded = hooks;
+            recorded.recorded = [&] { SyncUndo(archive, links); };
+            step = ApplyBlockPatch(archive, *patch, recorded, links.options);
             if (step.ok && !ReadsBackPatched(archive, *patch)) {
                 step.ok = false;
                 step.detail = file + ": an entry does not read back as the patch's result";
@@ -330,6 +334,46 @@ PromptsResult SetPromptStyle(const fs::path& app0, const GameBuild& build, Promp
     }
     result.ok = true;
     return result;
+}
+
+PromptsResult SetInstalledPromptStyle(const GameRoots& roots, const GameBuild& build, PromptStyle style,
+                                      std::span<const uint8_t> xbox_patch, const PatchHooks& hooks, std::span<const GameBuild> builds) {
+    const auto busy = [](std::string why) {
+        PromptsResult result;
+        result.busy = true;
+        result.detail = std::move(why);
+        return result;
+    };
+    const FileLock lock(InstallLockPath(roots));
+    if (!lock.held()) {
+        return busy("another launcher is changing the game files");
+    }
+    const fs::path app0 = BuildPaths(roots, build).app0;
+    const std::vector<fs::path> archives = PromptArchives(app0, build);
+    std::vector<fs::path> linked;
+    std::vector<std::unique_ptr<FileLock>> alone;
+    const auto take = [&](const fs::path& folder) {
+        alone.push_back(ChangeGameFolder(folder));
+        return alone.back() != nullptr;
+    };
+    if (!take(app0)) {
+        return busy("a game runs from " + Utf8(app0));
+    }
+    for (const GameBuild* other : PreparedBuilds(roots, builds)) {
+        const fs::path folder = BuildPaths(roots, *other).app0;
+        if (folder == app0) {
+            continue;
+        }
+        linked.push_back(folder);
+        const bool shares = std::any_of(archives.begin(), archives.end(), [&](const fs::path& archive) {
+            std::error_code ec;
+            return fs::equivalent(folder / archive.filename(), archive, ec) && !ec;
+        });
+        if (shares && !take(folder)) {
+            return busy("a game runs from " + Utf8(folder));
+        }
+    }
+    return SetPromptStyle(app0, build, style, xbox_patch, hooks, linked);
 }
 
 } // namespace tsr

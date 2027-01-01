@@ -416,6 +416,13 @@ void EveryRealImage() {
     if (const std::optional<Gaps> gaps = RealImages(World{})) {
         const About about("the matrix", [&] { return Shown(*gaps); });
         CHECK(gaps->empty());
+        for (const GameBuild& build : SupportedBuilds()) {
+            const std::string name = BuildKey(build);
+            if (!OpenGuest(BootOf(name))) continue;
+            for (const char* feature : {kResolution, kIntro, kExit, kThumbnails, kButtons, kCpu, kUltrawide, kAspectRatio}) {
+                if (!gaps->contains(name + ": " + feature)) std::printf("coverage: In the game's own code beside the others: %s | %s\n", feature, name.c_str());
+            }
+        }
         std::printf("real boot images: every feature of the loader installed together, in 16:9, True Ultrawide and True Aspect Ratio\n");
     }
 }
@@ -582,7 +589,7 @@ void Wording() {
 // Code that asks for one title or region. The builds' own tables are the only place for that.
 std::vector<std::string> RegionalCode(const std::string& name, const std::string& text) {
     static constexpr const char* kTables[] = {"launcher/game_profile.cpp", "launcher/mods/glyph_tables.cpp", "src/capture_readback.c", "src/cheat_sites.c",
-                                              "src/exit_game.c", "src/lzcnt_compat.c", "src/menu_buttons.c", "src/skip_intro.c", "src/wide_view.c"};
+                                              "src/exit_game.c", "src/lzcnt_compat.c", "src/menu_buttons.c", "src/skip_intro.c", "src/text_watch.c", "src/wide_view.c"};
     std::vector<std::string> found;
     if (std::ranges::find(kTables, name) != std::end(kTables)) {
         return found;

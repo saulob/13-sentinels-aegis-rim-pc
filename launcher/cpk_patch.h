@@ -164,6 +164,7 @@ std::vector<std::string> PatchedEntries(const std::filesystem::path& cpk);
 struct PatchHooks {
     std::function<void(const char* text)> phase;                     // "Reading stage/Interface_US.ftx..."
     std::function<bool(uint64_t done, uint64_t total)> progress;     // false cancels
+    std::function<void()> recorded;                                  // the undo record is there, the archive still unchanged
 };
 
 struct PatchResult {

@@ -13,6 +13,7 @@
 
 #include <zlib.h>
 
+#include "install_fs.h"
 #include "utf8.h"
 
 namespace tsr {
@@ -633,13 +634,6 @@ struct UndoRecord {
     }
 };
 
-bool WriteWhole(const std::filesystem::path& path, const std::vector<uint8_t>& bytes) {
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
-    out.flush();
-    return out.good();
-}
-
 bool ReadWhole(const std::filesystem::path& path, std::vector<uint8_t>& bytes) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
     if (!in) return false;
@@ -767,19 +761,14 @@ bool Unshare(const std::filesystem::path& file, std::string* error) {
     std::filesystem::remove(copy, ec);
     std::filesystem::copy_file(file, copy, std::filesystem::copy_options::none, ec);
     if (!ec) {
-        std::filesystem::rename(copy, file, ec);
-        if (ec) {
-            std::filesystem::remove(file, ec);
-            std::filesystem::rename(copy, file, ec);
-        }
+        installfs::FsError failed;
+        if (installfs::SyncFile(copy, failed) && installfs::RenameWithRetry(copy, file, failed)) return true;
+        ec = failed.code;
     }
-    if (ec) {
-        std::error_code ignored;
-        std::filesystem::remove(copy, ignored);
-        *error = "cannot make a file of its own (" + ec.message() + ")";
-        return false;
-    }
-    return true;
+    std::error_code ignored;
+    std::filesystem::remove(copy, ignored);
+    *error = "cannot make a file of its own (" + ec.message() + ")";
+    return false;
 }
 
 } // namespace
@@ -930,10 +919,11 @@ PatchResult PatchWriter::Apply(const std::filesystem::path& cpk, const BlockPatc
     undo.header_pos = archive.header_.file_pos;
     undo.header = PatchWriter::Stored(archive.header_);
     for (const auto& [entry, data] : patched) undo.entries.push_back(entry->path);
-    if (!WriteWhole(UndoPath(cpk), undo.Serialize())) {
-        std::filesystem::remove(UndoPath(cpk), ec);
-        return fail(name + ": cannot write the undo record");
+    const std::vector<uint8_t> record = undo.Serialize();
+    if (installfs::FsError error; !installfs::WriteOver(UndoPath(cpk), record.data(), record.size(), error)) {
+        return fail(name + ": cannot write the undo record: " + error.Describe());
     }
+    if (hooks.recorded) hooks.recorded();
 
     std::fstream out(cpk, std::ios::binary | std::ios::in | std::ios::out);
     const auto fail_undone = [&](std::string why) {
@@ -1057,6 +1047,10 @@ PatchResult RevertBlockPatch(const std::filesystem::path& cpk, const PatchOption
     std::filesystem::resize_file(cpk, undo.original_len, ec);
     if (ec) {
         result.detail = name + ": cannot truncate: " + ec.message();
+        return result;
+    }
+    if (installfs::FsError error; !installfs::SyncFile(cpk, error)) {
+        result.detail = name + ": " + error.Describe();
         return result;
     }
     std::filesystem::remove(undo_path, ec);

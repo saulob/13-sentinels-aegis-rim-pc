@@ -140,6 +140,22 @@ std::string FitProblem(const InstalledMod& mod, const GameBuild& build, const La
     return {};
 }
 
+std::string TextProblem(const InstalledMod& mod, const GameBuild& build, const LanguageArchives& game) {
+    for (const ModResource* resource : mod.manifest.ResourcesFor(build)) {
+        const LanguageArchives::Entry own = resource->path.ends_with(".fms") ? game.Find(resource->path) : LanguageArchives::Entry();
+        if (!own) continue;
+        std::vector<uint8_t> bytes;
+        installfs::FsError error;
+        if (!installfs::ReadWholeFile(mod.FileOf(*resource), resource->size, bytes, error)) return resource->path + " cannot be read";
+        const auto mine = ParseTextTable(bytes), theirs = ParseTextTable(own.archive->original.Read(*own.entry));
+        if (!mine || !theirs || mine->size() != theirs->size()) return resource->path + " is not a table like the installed game's";
+        if (const std::optional<size_t> record = FirstFormatMismatch(*theirs, *mine)) {
+            return "text " + std::to_string(*record) + " of " + resource->path + " does not have the values the game fills in";
+        }
+    }
+    return {};
+}
+
 std::string SourceProblem(const InstalledMod& mod, const GameBuild& build, const LanguageArchives& game, const ModProgress& progress) {
     const std::string key = BuildKey(build);
     const std::vector<const ModResource*> resources = mod.manifest.ResourcesFor(build);
@@ -157,7 +173,7 @@ std::string SourceProblem(const InstalledMod& mod, const GameBuild& build, const
             return "the installed game's " + resource->path + " is not the file the mod was made for";
         }
     }
-    return {};
+    return TextProblem(mod, build, game);
 }
 
 bool ComposeOverlay(std::span<const InstalledMod* const> mods, const GameBuild& build, const LanguageArchives& game, ModOverlay& out,

@@ -1139,10 +1139,8 @@ void NothingLeaks() {
         game.OpenCheats();
         const auto close = [&](bool down) { return pad ? game.Button(kB, down) : game.Key(ImGuiKey_Escape, down); };
         CHECK(!close(true));
-        if (pad) {
-            game.Frames(20);
-            CHECK(game.open()); // until the button that closed it is up
-        }
+        game.Frames(20);
+        CHECK(game.open()); // until what closed it is up
         CHECK(!close(false));
         game.Frames(2);
         CHECK(!game.open());

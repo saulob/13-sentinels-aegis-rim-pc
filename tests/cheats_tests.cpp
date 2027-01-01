@@ -1428,7 +1428,7 @@ bool Overlap(const std::vector<Range>& a, const std::vector<Range>& b) {
         return std::any_of(b.begin(), b.end(), [&](const Range& y) { return x.first < y.second && y.first < x.second; });
     });
 }
-enum Patch { kResolutionPatch, kIntroPatch, kExitPatch, kLzcntPatch, kReadbackPatch, kCheatsPatch, kPatchCount };
+enum Patch { kResolutionPatch, kIntroPatch, kExitPatch, kLzcntPatch, kReadbackPatch, kCheatsPatch, kTextsPatch, kPatchCount };
 
 // Every feature of the port on one image, one after the other as the loader does it, and what each of them changed.
 std::array<std::vector<Range>, kPatchCount> AllPatches(const std::string& boot, const char* key) {
@@ -1459,6 +1459,11 @@ std::array<std::vector<Range>, kPatchCount> AllPatches(const std::string& boot, 
     step(kCheatsPatch, cheat_sites_stub_bytes(), [&](uint8_t* at) {
         return HookImage(guest.image(), guest.size, guest.entry, key, at, cheat_sites_stub_bytes()) == CHEAT_COUNT;
     });
+    static WatchedTexts texts;
+    step(kTextsPatch, text_watch_stub_bytes(), [&](uint8_t* at) {
+        return text_watch_install(guest.image(), guest.size, guest.entry, key, at, text_watch_stub_bytes(), &texts.list);
+    });
+    text_watch_use(nullptr);
     ReleaseHooks();
     return changed;
 }
@@ -1488,6 +1493,101 @@ void Battery(Game& g) {
     }
 }
 
+// What each cheat does to the value the game itself keeps, off, on and off again, by the game's own code and functions.
+void EffectInMemory(Game& g) {
+    Unit sentinel = g.Sentinel(), enemy = g.Enemy(), terminal = g.Terminal();
+    g.Turn(&sentinel);
+    g.Defend(&terminal);
+    const auto health = [&](Unit& target, const Unit& attacker, int hp, int amount) {
+        target.hp() = hp;
+        return g.HealthAfter(target, &attacker, amount, hp);
+    };
+    const auto ep = [&](Unit& unit, float cost) {
+        unit.ep() = 80.0f;
+        return g.EpAfter(unit, cost, 100.0f);
+    };
+    const auto experience = [&](int gain) { return g.Experience(gain, 900000); };
+    struct Effect {
+        CheatId cheat;
+        int value;
+        std::function<int64_t()> run;
+        int64_t off, on;
+    };
+    const auto chips = [&](CheatSite site, int64_t have) { return [&g, site, have] { return g.ChipsAfter(site, have, 500); }; };
+    const Effect effects[] = {
+        {CHEAT_INFINITE_HEALTH, 1, [&] { return health(sentinel, enemy, 1000, 300); }, 700, 1000},
+        {CHEAT_INFINITE_HEALTH, 1, [&] { return health(sentinel, enemy, 1000, 5000); }, 0, 1000},
+        {CHEAT_INFINITE_HEALTH, 1, [&] { return health(enemy, sentinel, 1000, 300); }, 700, 700},
+        {CHEAT_INFINITE_HEALTH, 1, [&] { return health(terminal, enemy, 1000, 300); }, 700, 700},
+        {CHEAT_INFINITE_TERMINAL_HEALTH, 1, [&] { return health(terminal, enemy, 1000, 300); }, 700, 1000},
+        {CHEAT_INFINITE_TERMINAL_HEALTH, 1, [&] { return health(sentinel, enemy, 1000, 300); }, 700, 700},
+        {CHEAT_DAMAGE_MULTIPLIER, 10, [&] { return health(enemy, sentinel, 5000, 123); }, 4877, 3770},
+        {CHEAT_DAMAGE_MULTIPLIER, 100, [&] { return health(enemy, sentinel, 5000, 123); }, 4877, 0},
+        {CHEAT_DAMAGE_MULTIPLIER, 100, [&] { return health(sentinel, enemy, 5000, 123); }, 4877, 4877},
+        {CHEAT_ONE_HIT_KILL, 1, [&] { return health(enemy, sentinel, 2000000000, 1); }, 1999999999, 0},
+        {CHEAT_ONE_HIT_KILL, 1, [&] { return health(sentinel, enemy, 1000, 1); }, 999, 999},
+        {CHEAT_INFINITE_EP, 1, [&] { return int64_t(ep(sentinel, 30.0f)); }, 50, 80},
+        {CHEAT_INFINITE_EP, 1, [&] { return int64_t(ep(enemy, 30.0f)); }, 50, 50},
+        {CHEAT_INSTANT_WEAPON_COOLDOWN, 1, [&] { return int64_t(g.WaitAfter(sentinel, 240, 0.0f)); }, 240, 0},
+        {CHEAT_INSTANT_WEAPON_COOLDOWN, 1, [&] { return int64_t(g.WaitAfter(enemy, 240, 0.0f)); }, 240, 240},
+        {CHEAT_NO_BRAIN_OVERLOAD, 1, [&] { return g.BrainLoadAfter(400, 90); }, 490, 400},
+        {CHEAT_NO_BRAIN_OVERLOAD, 1, [&] { return g.BrainLoadAfter(9990, 90); }, 10000, 9990},
+        {CHEAT_EXPERIENCE_MULTIPLIER, 25, [&] { return experience(1200); }, 1200, 30000},
+        {CHEAT_EXPERIENCE_MULTIPLIER, 100, [&] { return experience(100000); }, 100000, 900000},
+        {CHEAT_META_CHIPS_MULTIPLIER, 25, chips(CHEAT_SITE_CHIPS_PICKUP, 1000), 1500, 13500},
+        {CHEAT_META_CHIPS_MULTIPLIER, 25, chips(CHEAT_SITE_CHIPS_BONUS, 1000), 1500, 13500},
+        {CHEAT_META_CHIPS_MULTIPLIER, 25, chips(CHEAT_SITE_CHIPS_STORY, 1000), 1500, 13500},
+        {CHEAT_META_CHIPS_MULTIPLIER, 100, chips(CHEAT_SITE_CHIPS_PICKUP, Game::kMostChips - 9000), Game::kMostChips - 8500, Game::kMostChips},
+        {CHEAT_META_CHIPS_MULTIPLIER, 100, chips(CHEAT_SITE_CHIPS_BONUS, Game::kMostChips - 9000), Game::kMostChips - 8500, Game::kMostChips},
+        {CHEAT_META_CHIPS_MULTIPLIER, 100, chips(CHEAT_SITE_CHIPS_STORY, Game::kMostChips - 9000), Game::kMostChips - 8500, Game::kMostChips},
+        {CHEAT_INFINITE_META_SKILLS, 1, [&] { return g.UsesAfter(3); }, 2, 3},
+        {CHEAT_INFINITE_META_SKILLS, 1, [&] { return int64_t(g.GaugeAfter(9, 9)); }, 0, 9},
+    };
+    for (const Effect& effect : effects) {
+        const About about(std::string(cheat_info(effect.cheat)->name) + ", effect " + std::to_string(&effect - effects + 1), [&g] { return g.State(); });
+        Cheat();
+        CHECK(effect.run() == effect.off);
+        Cheat({{effect.cheat, effect.value}});
+        CHECK(effect.run() == effect.on);
+        CHECK(cheat_choose(effect.cheat, 0) && effect.run() == effect.off);
+    }
+    Cheat();
+    g.chips() = 12345;
+    CHECK(max_chips_request());
+    g.ShownChips();
+    CHECK(g.chips() == Game::kMostChips && max_chips_state() == MAX_CHIPS_DONE);
+    max_chips_dismiss();
+    g.chips() = 12345;
+    g.ShownChips();
+    CHECK(g.chips() == 12345); // once for each request
+}
+// The loader makes a cheat available while the menu, on its own thread, turns it on: neither may undo the other.
+void MenuAndLoaderAtOnce() {
+    int lost = 0;
+    for (int round = 0; round < 20000; ++round) {
+        Cheat();
+        cheat_set_unavailable(CHEAT_DAMAGE_MULTIPLIER, nullptr);
+        std::atomic<int> ready{0};
+        const auto together = [&ready] {
+            for (++ready; ready < 2;) {
+            }
+        };
+        std::thread loader([&] {
+            together();
+            cheat_set_unavailable(CHEAT_DAMAGE_MULTIPLIER, nullptr);
+        });
+        together();
+        cheat_choose(CHEAT_DAMAGE_MULTIPLIER, 4);
+        loader.join();
+        lost += cheat_value(CHEAT_DAMAGE_MULTIPLIER) != 4;
+    }
+    CHECK(lost == 0);
+    cheat_set_unavailable(CHEAT_DAMAGE_MULTIPLIER, "test"); // and what is chosen comes back with the cheat
+    CHECK(cheat_value(CHEAT_DAMAGE_MULTIPLIER) == 0 && !cheat_choose(CHEAT_DAMAGE_MULTIPLIER, 2));
+    cheat_set_unavailable(CHEAT_DAMAGE_MULTIPLIER, nullptr);
+    CHECK(cheat_value(CHEAT_DAMAGE_MULTIPLIER) == 4);
+}
+
 void SupportedBuild(const char* key) {
     const std::string code = CodeKeyOf(key);
     const Form& form = FormOf(code);
@@ -1508,6 +1608,16 @@ void SupportedBuild(const char* key) {
     {
         Game real(form, &*boot);
         Battery(real);
+        Step(real.Name() + ": effect in memory");
+        EffectInMemory(real.Ready());
+        for (int id = 0; id < CHEAT_COUNT; ++id) std::printf("coverage: Cheats: %s | %s\n", cheat_info(CheatId(id))->name, key);
+        Step(real.Name() + ": the same with Portuguese (Brazil)");
+        const int before_texts = failures;
+        CHECK(real.Ready().WatchTexts());
+        EffectInMemory(real);
+        text_watch_use(nullptr);
+        if (failures == before_texts) std::printf("coverage: Cheats beside Portuguese (Brazil): every effect | %s\n", key);
+        real.Uninstall();
         Step(real.Name() + ": every class");
         RealClasses(real.Ready());
         Watched seen = Watch(real.Ready());
@@ -1521,6 +1631,13 @@ void SupportedBuild(const char* key) {
     CHECK(survey.check_count == 8 && std::all_of(survey.checks, survey.checks + survey.check_count,
                                                  [](const CodeCheck& check) { return check.found == check.expected; }));
     CHECK(Sha256(ReadWhole(RealImages() / key / "boot.bin")) == before);
+}
+void SkipBuildsNotRun() {
+    for (const char* key : kBuildKeys) {
+        if (!real_builds.contains(key)) {
+            Skip(std::string(key) + ": its real code did not run here");
+        }
+    }
 }
 void EnemyClassesOfEveryBuild() {
     for (const auto& [key, seen] : real_builds) {
@@ -1536,9 +1653,7 @@ void EnemyClassesOfEveryBuild() {
     cheat_set_unavailable(CHEAT_DAMAGE_MULTIPLIER, nullptr);
     CHECK(cheat_value(CHEAT_DAMAGE_MULTIPLIER) == 0);
     CHECK(g.Damage(g.Enemy().address(), g.Sentinel().address(), 50) == 50);
-    if (real_builds.empty()) {
-        Skip(kNoImages);
-    }
+    SkipBuildsNotRun();
 }
 void MadeUpLikeReal() {
     for (const auto& [key, real] : real_builds) {
@@ -1565,9 +1680,7 @@ void MadeUpLikeReal() {
             CHECK(made_up.answers[kind] == real.answers[kind]);
         }
     }
-    if (real_builds.empty()) {
-        Skip(kNoImages);
-    }
+    SkipBuildsNotRun();
 }
 void AlternateEurope() {
     const GameBuild& europe = LabBuild("CUSA19620-1.01");
@@ -1942,10 +2055,10 @@ void NoCommonBytes() {
     CHECK(guest_hooks_verify(image.data(), image.size(), 0, nullptr, hooks, 2, nullptr) == GUEST_HOOK_OVERLAP);
 }
 void WithTheOtherPatches(std::initializer_list<Patch> others) {
-    size_t checked = 0;
     for (const char* key : kBuildKeys) {
         const std::optional<std::string> boot = RealBoot(RealImages(), key);
         if (!boot) {
+            Skip(std::string(key) + ": " + kNoImages);
             continue;
         }
         const About about(key);
@@ -1958,13 +2071,9 @@ void WithTheOtherPatches(std::initializer_list<Patch> others) {
             CHECK(!Overlap(found->second[other], found->second[kCheatsPatch]));
         }
         CHECK(found->second[kCheatsPatch].size() >= CHEAT_SITE_ACTIVE_UNIT);
-        ++checked;
-    }
-    if (!checked) {
-        Skip(kNoImages);
     }
 }
-void AllPatchesTogether() { WithTheOtherPatches({kResolutionPatch, kIntroPatch, kExitPatch, kLzcntPatch, kReadbackPatch}); }
+void AllPatchesTogether() { WithTheOtherPatches({kResolutionPatch, kIntroPatch, kExitPatch, kLzcntPatch, kReadbackPatch, kTextsPatch}); }
 void AllOrNothing() {
     const char* const build = "CUSA19610-1.02";
     const std::vector<uint8_t> image = Image(build);
@@ -2735,7 +2844,9 @@ void MissingImage() {
     CHECK(!RealBoot(images, "CUSA19610-1.00"));
     Write(images / "CUSA19610-1.00" / "boot.bin", std::string(4096, 'x'));
     CHECK(!RealBoot(images, "CUSA19610-1.00"));
-    CHECK(real_builds.size() <= std::size(kBuildKeys));
+    for (const auto& [key, seen] : real_builds) {
+        CHECK(RealBoot(RealImages(), key).has_value());
+    }
     std::printf("builds whose real code ran: %zu of %zu\n", real_builds.size(), std::size(kBuildKeys));
 }
 
@@ -2909,6 +3020,7 @@ constexpr Scenario kScenarios[] = {
     {197, "both health cheats on everything that can be hit", OnMain<HealthMatrix>},
     {198, "every attacker on every target", OnMain<EveryHitAsPromised>},
     {199, "counterproof: the terminal or the turn not found", TerminalNotFound},
+    {201, "the menu and the loader change a cheat at once", MenuAndLoaderAtOnce},
     {200, "counterproof: a register spoiled, or a leftover in the save", SpoiledRegister},
 };
 

@@ -479,6 +479,10 @@ Port hotkeys	Atalhos do port
 Your trophies on this PC.	Os seus troféus neste PC.
 Reset to defaults	Restaurar padrões
 Shows the frame rate in the window title: 13 Sentinels: Aegis Rim | CUSA19610 1.00 | FPS: 60.00	Mostra a taxa de quadros no título da janela: 13 Sentinels: Aegis Rim | CUSA19610 1.00 | FPS: 60.00
+The game is running, or another launcher window is changing its files. Close it, then try again.	O jogo está aberto ou outra janela do launcher está alterando os arquivos dele. Feche e tente novamente.
+The base game is not complete. Install it again before removing the update.	O jogo base não está completo. Instale-o de novo antes de remover a atualização.
+The game is running	O jogo está aberto
+Close the game before changing its files. Nothing was installed.	Feche o jogo antes de alterar os arquivos dele. Nada foi instalado.
 Close the game before removing installed updates	Feche o jogo antes de remover as atualizações instaladas
 Install the game first	Instale o jogo primeiro
 Install failed:\s	Falha na instalação:\s
@@ -1117,6 +1121,25 @@ no free space	sem espaço livre
 not found	não encontrado
 by	por
 for	para
+You can also choose OpenGL or Direct3D 11 under Display > Renderer; they do not use Vulkan.	Você também pode escolher OpenGL ou Direct3D 11 em Vídeo > Renderizador; eles não usam Vulkan.
+You can also choose OpenGL under Display > Renderer; it does not use Vulkan.	Você também pode escolher OpenGL em Vídeo > Renderizador; ele não usa Vulkan.
+The system does not enable AVX, which this processor has and the game's PS4 code needs.	O sistema não ativa o AVX, que este processador tem e o código de PS4 do jogo precisa usar.
+Turn AVX on in the system or in the settings of the virtual machine.	Ative o AVX no sistema ou nas configurações da máquina virtual.
+This processor lacks %s, which the game's PS4 code needs.	Este processador não tem %s, que o código de PS4 do jogo precisa usar.
+The game needs an Intel Core 2nd generation (Sandy Bridge), AMD FX or newer processor.	O jogo precisa de um processador Intel Core de 2ª geração (Sandy Bridge), AMD FX ou mais recente.
+%s has %s texts and the installed game's has %s	%s tem %s textos, e o do jogo instalado tem %s
+%s has %s texts, the installed game's %s	%s tem %s textos; o do jogo instalado, %s
+%s has another size than the installed game's	%s tem um tamanho diferente do arquivo do jogo instalado
+%s is not a table like the installed game's	%s não é uma tabela como a do jogo instalado
+%s has another size	%s tem outro tamanho
+it has no %s	ele não tem %s
+text %s of %s does not have the values the game fills in	o texto %s de %s não tem os valores que o jogo preenche
+%s is for a build the mod is not for	%s é para uma versão do jogo que o mod não atende
+the installed game: %s	o jogo instalado: %s
+New save	Novo save
+Save game	Salvar jogo
+Load game	Carregar jogo
+Delete save	Excluir save
 )PTBR";
 
 } // namespace tsr::localization

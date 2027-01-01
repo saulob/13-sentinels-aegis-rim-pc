@@ -660,7 +660,8 @@ void TestPortContract() {
   WriteFile(temp.path / "trg-updater.exe", "helper");
   const UpdateConfig config = tsr::MakeUpdateConfig(temp.path);
   CHECK(config.current_version == TSR_PORT_VERSION);
-  CHECK(ParseVersion(config.current_version).has_value());
+  const std::optional<SemanticVersion> current = ParseVersion(config.current_version), first = ParseVersion("0.1.0");
+  CHECK(current && first && *first < *current);  // an installed 0.1.0 is offered this one
   CHECK(config.releases_url == "https://api.github.com/repos/saulob/13-sentinels-aegis-rim-pc/releases/latest");
   CHECK(UrlHostAllowed(config.releases_url, config.allowed_hosts));
   CHECK(config.download_url_prefix == "https://github.com/saulob/13-sentinels-aegis-rim-pc/releases/download/");

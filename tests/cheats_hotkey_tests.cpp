@@ -158,6 +158,25 @@ void AnotherKey() {
     play.Tap(SDL_SCANCODE_F10);
     CHECK(play.OnPanel() && play.Shows("F10 Close"));
 }
+// The game never replaces a settings file it cannot read by one with its own change only.
+void UnreadableSettings() {
+    const std::string text = "vsync = 1\nhotkey_cheats_menu = F8\n# mine\n";
+    const Folder folder(text);
+    TsrSettings::Load(Utf8(folder.ini));
+#ifdef _WIN32
+    const HANDLE held = CreateFileW(folder.ini.c_str(), GENERIC_READ, FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr); // read by nobody, replaced by anybody
+    REQUIRE(held != INVALID_HANDLE_VALUE);
+    const bool saved = TsrSettings::SaveEntries({{"vsync", "0"}});
+    CloseHandle(held);
+#else
+    fs::permissions(folder.ini, fs::perms::none);
+    if (std::ifstream(folder.ini)) return fixture::NotApplicable("this user reads every file");
+    const bool saved = TsrSettings::SaveEntries({{"vsync", "0"}});
+    fs::permissions(folder.ini, fs::perms::owner_read | fs::perms::owner_write);
+#endif
+    CHECK(!saved && Read(folder.ini) == text);
+    CHECK(TsrSettings::SaveEntries({{"vsync", "0"}}) && Read(folder.ini) == "vsync = 0\nhotkey_cheats_menu = F8\n# mine\n");
+}
 void OlderSettings() {
     // 0.1.0 wrote every key but this one.
     std::string text = "# 13 Sentinels: Aegis Rim user settings\nvsync = 1\n";
@@ -223,6 +242,7 @@ constexpr Scenario kScenarios[] = {
     {814, "a key that something else has", [] { Rule(Conflict); }},
     {815, "no two defaults share a key", NoDefaultIsShared},
     {816, "the launcher's page tells the key that is set", [] { Rule(Description); }},
+    {1333, "a settings file the game cannot read stays as it is", UnreadableSettings},
     {817, "100, 150 and 225 percent", Scales},
     {818, "F10 while no frame is drawn, as before the first one and in a loading transition", [] { Rule(Stalled); }},
 };

@@ -1,5 +1,5 @@
-// F10's cheat panel through the program's own overlay: from the window's event to what reaches the renderer, compared with
-// Dragon's Crown Pro's panel. No window and no GPU.
+// F10's cheat panel through the program's own overlay: from the window's event to what reaches the renderer. No window and no
+// GPU.
 #include "cheats_menu_parity/rules.h"
 
 #include "announced.h"
@@ -14,40 +14,41 @@ void Rule(Problems (*rule)()) {
     CHECK(problems.empty());
 }
 
-void Compare(std::initializer_list<Screen> screens) {
-    const fs::path pictures = PathFromUtf8(TSR_PROOF_DIR);
+void LaidOut(std::initializer_list<Screen> screens) {
     for (const Screen& screen : screens) {
-        const Problems problems = LikeDragon(screen, &pictures);
+        const Problems problems = Layout(screen);
         const About wrong(std::string(screen.name) + ", wrong: " + Shown(problems));
         CHECK(problems.empty());
     }
 }
 
 void AspectRatios() {
-    Compare({{"16x9-1280x720", {1280, 720}},
-             {"16x9-1920x1080", {1920, 1080}},
-             {"16x9-2560x1440", {2560, 1440}},
-             {"21x9-3414x1440", {3414, 1440}},
-             {"21x9-3440x1440", {3440, 1440}},
-             {"24x10-3456x1440", {3456, 1440}},
-             {"32x9-5120x1440", {5120, 1440}}});
+    LaidOut({{"16:9 1280x720", {1280, 720}, 367.5f},
+             {"16:9 1920x1080", {1920, 1080}, 472.5f},
+             {"16:9 2560x1440", {2560, 1440}, 630.0f},
+             {"16:10 1920x1200", {1920, 1200}, 525.0f},
+             {"21:9 3414x1440", {3414, 1440}, 630.0f},
+             {"21:9 3440x1440", {3440, 1440}, 630.0f},
+             {"24:10 3456x1440", {3456, 1440}, 630.0f},
+             {"32:9 5120x1440", {5120, 1440}, 630.0f}});
 }
 void Scales() {
-    Compare({{"dpi-100", {1920, 1080}, 1.0f},
-             {"dpi-150", {2560, 1440}, 1.5f},
-             {"dpi-225", {2560, 1440}, 2.25f},
-             {"dpi-225-narrow", {1280, 720}, 2.25f}});
+    LaidOut({{"100%", {1920, 1080}, 472.5f, 1.0f},
+             {"150%", {2560, 1440}, 630.0f, 1.5f},
+             {"225%", {2560, 1440}, 850.5f, 2.25f},
+             {"225%, narrow", {1280, 720}, 496.125f, 2.25f}});
 }
 void SmallAndScrolled() {
-    Compare({{"small-640x360", {640, 360}},
-             {"small-640x360-last-row", {640, 360}, 1.0f, -1, false, CHEAT_COUNT - 1},
-             {"small-800x600-row-4", {800, 600}, 1.0f, -1, false, 4}});
+    LaidOut({{"640x360", {640, 360}, 294.0f},
+             {"640x360, last row", {640, 360}, 294.0f, 1.0f, -1, false, CHEAT_COUNT - 1},
+             {"800x600, row 4", {800, 600}, 360.0f, 1.0f, -1, false, 4}});
 }
 void CounterAndPortuguese() {
-    Compare({{"fps-top-right", {1920, 1080}, 1.0f, 1},
-             {"fps-top-left", {1920, 1080}, 1.0f, 0},
-             {"portuguese", {1920, 1080}, 1.0f, -1, true},
-             {"portuguese-fps-640x360", {640, 360}, 1.0f, 1, true}});
+    LaidOut({{"counter at the top right", {1920, 1080}, 472.5f, 1.0f, 1},
+             {"counter at the top left", {1920, 1080}, 472.5f, 1.0f, 0},
+             {"Portuguese", {1920, 1080}, 472.5f, 1.0f, -1, true},
+             {"Portuguese, 225%", {2560, 1440}, 850.5f, 2.25f, -1, true},
+             {"Portuguese, counter, 640x360", {640, 360}, 294.0f, 1.0f, 1, true}});
 }
 
 void ElevenCheats() {
@@ -142,13 +143,10 @@ void Keyboard() {
     }
     const Stored before = InEffect();
     for (const SDL_Scancode key : {SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_E, SDL_SCANCODE_Q}) {
-        game.Tap(key); // Dragon's panel has no use for them
+        game.Tap(key); // the panel has no use for them
     }
     CHECK(InEffect() == before && game.OnRow("Infinite Health"));
-    CHECK(!game.Key(kEscape, true)); // as in Dragon's panel, Escape does not wait for its release
-    game.Frames(3);
-    CHECK(!game.captures() && !game.now().Draws(kPanel));
-    game.Key(kEscape, false);
+    CHECK(!game.Tap(kEscape) && !game.captures() && !game.now().Draws(kPanel));
     CHECK(game.Tap(kEscape) && game.Tap(kEnter)); // the game's again
 }
 
@@ -322,6 +320,31 @@ void DialogsFramesAndWindow() {
     CHECK(!game.captures() && !game.now().Draws(kPanel));
 }
 
+// A window dragged smaller and larger again, a step at a time: the spacing comes back as it was.
+void ManySizes() {
+    const Folder folder;
+    Game game(folder.ini);
+    game.Tap(kF10);
+    const auto height = [&] {
+        const List* const panel = game.Settled().Window(kPanel);
+        REQUIRE(panel != nullptr);
+        Bounds drawn;
+        for (const ImDrawVert& vertex : panel->vertices) {
+            drawn.Add(vertex.pos);
+        }
+        return drawn.y1 - drawn.y0;
+    };
+    const float before = height();
+    for (const int step : {-20, 20}) {
+        for (int i = 0; i < 12; ++i) {
+            const int tall = (step < 0 ? 1080 : 840) + step * (i + 1);
+            game.Resize({float(tall * 16 / 9), float(tall)});
+        }
+    }
+    game.Resize({1920, 1080});
+    CHECK(height() == before);
+}
+
 void CounterAbove() {
     const Folder folder;
     Game game(folder.ini);
@@ -375,11 +398,49 @@ void Portuguese() {
     CHECK(game.Shows(tsr::Tr(TsrCheatActions::kMaxChipsQuestion)) && game.Shows("Cancelar") && game.Shows("Dar o máximo de Meta-Chips"));
     localization::SetActiveLanguage("english");
     CHECK(game.Shows(kQuestion) && game.Shows("Cancel") && game.Shows("CHEATS"));
+    game.Tap(kEscape);
+    game.Tap(kF10);
+    localization::SetActiveLanguage(localization::kPortugueseBrazilKey);
+    parity::SaveList("Load game", {"New save", "A save's own name"});
+    game.Frames(3);
+    const std::string list = game.Read("##choice");
+    CHECK(Tells(list, "Carregar jogo") && Tells(list, "Novo save") && Tells(list, "A save's own name") && !Tells(list, "Load game"));
+    game.Tap(kEscape);
+    CHECK(!game.captures());
+    localization::SetActiveLanguage("english");
+}
+
+// The black sides of a picture whose scene has nothing there: at once, and away when the pictures before were shown.
+void BlackSides() {
+    const Folder folder;
+    Game game(folder.ini, {3440, 1440});
+    TsrSettings::Get().image_width = 2580;
+    TsrSettings::Get().image_height = 1080;
+    const auto sides = [&](float asked) {
+        parity::CoverOutside(asked);
+        game.Frames(1);
+        const List* const list = game.now().Window("##Background");
+        float nearest = 0;
+        for (const ImDrawVert& vertex : list ? list->vertices : std::vector<ImDrawVert>()) {
+            const float away = std::abs(vertex.pos.x - 1720);
+            nearest = vertex.col == IM_COL32_BLACK && (nearest == 0 || away < nearest) ? away : nearest;
+        }
+        parity::PictureShown();
+        return int(std::lround(nearest)); // from the middle of the window to the black, 0 without any
+    };
+    CHECK(sides(0) == 0);
+    CHECK(std::abs(sides(16.0f / 9) - 1280) <= 2 && std::abs(sides(16.0f / 9) - 1280) <= 2);
+    game.Tap(kF10);
+    CHECK(game.now().Draws(kPanel) && std::abs(sides(16.0f / 9) - 1280) <= 2); // the panel over them
+    CHECK(sides(0) > 0 && sides(0) > 0 && sides(0) == 0);
+    CHECK(sides(0) == 0 && sides(16.0f / 9) > 0 && sides(0) > 0 && sides(16.0f / 9) > 0); // one picture between two
+    CHECK(sides(0) > 0 && sides(0) > 0 && sides(0) == 0);
+    TsrSettings::Get().image_width = TsrSettings::Get().image_height = 0;
 }
 
 void SessionAndSettings() {
     // 0.1.0 had no key for the panel; the file is left as it is.
-    for (const std::string text : {std::string("vsync = 1\ncheat_infinite_ep = 1\n"), std::string("hotkey_cheats_menu = NotAKey\ncheat_infinite_ep = 1\n")}) {
+    for (const std::string& text : {std::string("vsync = 1\ncheat_infinite_ep = 1\n"), std::string("hotkey_cheats_menu = NotAKey\ncheat_infinite_ep = 1\n")}) {
         const Folder folder(text);
         {
             Game game(folder.ini);
@@ -399,10 +460,10 @@ void SessionAndSettings() {
 constexpr Scenario kScenarios[] = {
     {1001, "F10 draws the cheat panel alone, never the Options menu", [] { Rule(Independent); }},
     {1002, "F1 and L3 + R3 keep the Options menu; never two menus", [] { Rule(BothMenus); }},
-    {1003, "Dragon's panel at 16:9, 21:9, 24:10 and 32:9", AspectRatios},
-    {1004, "Dragon's panel at 100, 150 and 225 percent", Scales},
-    {1005, "Dragon's panel on a small screen, scrolled", SmallAndScrolled},
-    {1006, "Dragon's panel under the frame counter and in Portuguese", CounterAndPortuguese},
+    {1003, "the panel's place and rows at 16:9, 16:10, 21:9, 24:10 and 32:9", AspectRatios},
+    {1004, "the panel at 100, 150 and 225 percent", Scales},
+    {1005, "the panel on a small screen, scrolled", SmallAndScrolled},
+    {1006, "the panel under the frame counter and in Portuguese", CounterAndPortuguese},
     {1007, "the eleven cheats in order, each on its own", ElevenCheats},
     {1008, "one state for F10 and for the Options menu's page", SharedState},
     {1009, "Max Meta-Chips is never given without its question", [] { Rule(Confirmation); }},
@@ -417,6 +478,9 @@ constexpr Scenario kScenarios[] = {
     {1018, "game dialogs, loading, no frames and a window that changes size", DialogsFramesAndWindow},
     {1019, "the frame counter in each corner", CounterAbove},
     {1020, "Portuguese (Brazil)", Portuguese},
+    {1022, "spacing after the window went through many sizes", ManySizes},
+    {1023, "what an earlier request for Meta-Chips came to is not told again", [] { Rule(LateOutcome); }},
+    {1024, "the black sides of a wide picture, under the panel", BlackSides},
     {1021, "changes last for the run; older settings keep working", SessionAndSettings},
 };
 

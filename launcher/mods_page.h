@@ -72,6 +72,7 @@ private:
     enum class Action { kNone, kEnable, kDisable, kRemove };
 
     std::vector<std::string> EnabledIds() const;
+    bool SaveEnabled(const std::vector<std::string>& wanted, Values values = {});
     std::string Problem(const std::string& id) const; // why an enabled mod is not used
     bool InUse(const std::string& id) const;
     std::string NameOf(const std::string& id) const;

@@ -606,7 +606,9 @@ private:
         const std::string language = manifest_.replaces_language;
         for (InstalledBuild& installed : installed_) {
             if (!OpenOne(installed, language)) return false;
-            if (const std::string problem = FitProblem(mod, *installed.build, installed.game); !problem.empty()) Exclude(installed, problem);
+            std::string problem = FitProblem(mod, *installed.build, installed.game);
+            if (problem.empty()) problem = TextProblem(mod, *installed.build, installed.game);
+            if (!problem.empty()) Exclude(installed, problem);
         }
         std::erase_if(installed_, [&](const InstalledBuild& installed) { return excluded_.contains(BuildKey(*installed.build)); });
         if (installed_.empty()) return Fail(ImportStatus::kIncompatible, "Its files do not fit the installed game: " + excluded_.begin()->second + ".");
@@ -663,7 +665,7 @@ private:
         if (check.cancelled) return Cancelled();
         if (!check.problem.empty()) return Fail(ImportStatus::kWriteFailed, "", "read back: " + check.problem);
         const fs::path ready = StagingFolder(mods_, manifest_.id);
-        if (ready != staging_ && (!installfs::RemoveTree(ready, error) || !installfs::Rename(staging_, ready, error))) return FailFile(error);
+        if (ready != staging_ && (!installfs::RemoveTree(ready, error) || !installfs::RenameWithRetry(staging_, ready, error))) return FailFile(error);
         staging_ = ready;
         if (!ActivateStagedMod(mods_, manifest_.id, error)) return FailFile(error);
         staging_.clear();

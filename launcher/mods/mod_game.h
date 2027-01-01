@@ -53,7 +53,9 @@ private:
 // Why the mod's files cannot take the place of the game's, empty when they can: every entry exists, textures have the
 // same size, text tables the same number of records. Reads only a few bytes of each file.
 std::string FitProblem(const InstalledMod& mod, const GameBuild& build, const LanguageArchives& game);
-// Why the mod was made for other game files, empty when they are the ones its manifest names. Reads every one of them.
+// Why a text of the mod's tables would not take what the game fills in, empty when every one does. Reads the tables.
+std::string TextProblem(const InstalledMod& mod, const GameBuild& build, const LanguageArchives& game);
+// Why the mod was made for other game files, empty when they are the ones its manifest names, or its TextProblem. Reads every one of them.
 std::string SourceProblem(const InstalledMod& mod, const GameBuild& build, const LanguageArchives& game,
                           const ModProgress& progress = {});
 

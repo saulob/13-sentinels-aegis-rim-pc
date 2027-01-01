@@ -106,11 +106,7 @@ bool IsWithin(const fs::path& child, const fs::path& parent) {
     return !relative.empty() && *relative.begin() != "..";
 }
 
-fs::path Normal(const fs::path& path) {
-    std::error_code ec;
-    const fs::path absolute = fs::weakly_canonical(fs::absolute(path, ec), ec);
-    return (ec ? path : absolute).lexically_normal();
-}
+using installfs::Normal;
 
 // The same for one of the installer's own folders. A link with its name is not followed.
 fs::path OwnFolder(const fs::path& path) { return Normal(path.parent_path()) / path.filename(); }
@@ -354,19 +350,24 @@ bool RecoverInstalls(const GameRoots& roots, std::span<const GameBuild> builds, 
     bool interrupted = false;
     for (const GameBuild& build : builds) {
         if (const Layout layout(BuildPaths(roots, build)); layout.Interrupted()) {
-            RecoverInstall(layout, builds, build, kept);
-            interrupted = true;
+            if (const std::unique_ptr<FileLock> alone = ChangeGameFolder(layout.app0)) {
+                RecoverInstall(layout, builds, build, kept);
+                interrupted = true;
+            }
         }
     }
     return interrupted;
 }
 
-fs::path LockFile(const GameRoots& roots) {
-    return Normal(roots.prepared).parent_path() / kInstallLockFile;
+InstallResult GameRunning(const Layout& layout) {
+    return Failure(InstallStatus::kGameRunning, "a game runs from " + Utf8(layout.app0));
 }
 
 // Creates the parent folders and clears old staging folders.
 InstallResult PrepareStaging(const Layout& layout) {
+    if (!GameFolderFree(layout.app0)) {
+        return GameRunning(layout);
+    }
     installfs::FsError error;
     for (const fs::path& dir : {layout.app0.parent_path(), layout.image.parent_path()}) {
         if (!installfs::CreateDirectories(dir, error)) {
@@ -442,6 +443,10 @@ InstallResult BuildAndActivate(const Layout& layout, StagingGuard& app0_guard, S
 // Puts the staged folders in place of the installed ones. A failed step puts the installed folders back.
 InstallResult Activate(const Layout& layout, StagingGuard& app0_guard, StagingGuard& image_guard, std::span<const GameBuild> builds,
                        const GameBuild& build) {
+    const std::unique_ptr<FileLock> alone = ChangeGameFolder(layout.app0);
+    if (!alone) {
+        return GameRunning(layout);
+    }
     const fs::path &app0 = layout.app0, &image = layout.image;
     const bool had_app0 = Occupied(app0), had_image = Occupied(image);
     const GameCheck earlier = CheckGameFiles({app0, image}, builds);
@@ -850,18 +855,66 @@ bool OwnedFolders(const GameRoots& roots, const GameBuild& build, const Layout& 
     return owned(layout.app0, roots.prepared) && owned(layout.image, roots.image);
 }
 
-bool RemoveAside(const fs::path& aside, std::string& detail) {
-    installfs::FsError error;
-    if (!installfs::RemoveTree(aside, error)) {
-        detail += (detail.empty() ? "" : "; ") + Utf8(aside) + " left for later: " + error.Describe();
-        return false;
-    }
-    return true;
+void AddDetail(std::string& detail, const std::string& text) {
+    detail += (detail.empty() ? "" : "; ") + text;
 }
 
-} // namespace
+// The two folders of an update on their way out. Files the installer did not put there are kept beside them.
+class RemovedFolders {
+public:
+    RemovedFolders(const GameBuild& build, std::span<const GameBuild> builds, const Layout& layout)
+        : build_(build), builds_(builds), layout_(layout),
+          app0_(WithSuffix(layout.app0, kRemovingSuffix)), image_(WithSuffix(layout.image, kRemovingSuffix)) {}
 
-RemoveResult RemoveInstalledUpdate(const GameRoots& roots, const GameBuild& build, std::span<const GameBuild> builds) {
+    bool MoveAside(std::string& detail) const {
+        if (Occupied(layout_.app0) && !RenameWithRetry(layout_.app0, app0_)) {
+            AddDetail(detail, Utf8(layout_.app0) + " is in use");
+            return false;
+        }
+        if (Occupied(layout_.image) && !RenameWithRetry(layout_.image, image_)) {
+            if (Occupied(app0_)) {
+                RenameWithRetry(app0_, layout_.app0);
+            }
+            AddDetail(detail, Utf8(layout_.image) + " is in use");
+            return false;
+        }
+        return true;
+    }
+
+    // A removal that ended between its two renames left the image behind.
+    void MoveOrphanedImage() const {
+        if (Occupied(app0_) && !Occupied(layout_.app0) && Occupied(layout_.image) && !Occupied(image_)) {
+            RenameWithRetry(layout_.image, image_);
+        }
+    }
+
+    bool Delete(std::string& detail) const {
+        const bool game = DeleteOne(app0_, InstalledFolder::kGame, layout_.app0, detail);
+        return DeleteOne(image_, InstalledFolder::kImage, layout_.image, detail) && game;
+    }
+
+    bool left() const { return Occupied(app0_) || Occupied(image_); }
+
+private:
+    bool DeleteOne(const fs::path& aside, InstalledFolder kind, const fs::path& home, std::string& detail) const {
+        const Retired retired = RetireFolder(aside, kind, {}, WithSuffix(home, ".kept-files"), build_, builds_);
+        if (!retired.kept.empty()) {
+            AddDetail(detail, "files that are not part of the game were kept in " + Utf8(retired.kept));
+        }
+        if (!retired.done) {
+            AddDetail(detail, Utf8(aside) + " left for later: " + retired.error.Describe());
+        }
+        return retired.done;
+    }
+
+    const GameBuild& build_;
+    std::span<const GameBuild> builds_;
+    const Layout& layout_;
+    const fs::path app0_, image_;
+};
+
+// Under the installation lock.
+RemoveResult RemoveUpdate(const GameRoots& roots, const GameBuild& build, std::span<const GameBuild> builds) {
     RemoveResult result;
     const auto fail = [&](RemoveStatus status, std::string detail) {
         result.status = status;
@@ -885,29 +938,38 @@ RemoveResult RemoveInstalledUpdate(const GameRoots& roots, const GameBuild& buil
     if (Present(layout.app0) && CheckSfoIdentity(sfo, builds).build != &build) {
         return fail(RemoveStatus::kForeignFolder, Utf8(layout.app0) + " does not hold " + build.label);
     }
-    const fs::path app0_aside = WithSuffix(layout.app0, kRemovingSuffix);
-    const fs::path image_aside = WithSuffix(layout.image, kRemovingSuffix);
-    RemoveAside(app0_aside, result.detail);
-    RemoveAside(image_aside, result.detail);
-    if (Present(app0_aside) || Present(image_aside)) {
+    const std::unique_ptr<FileLock> alone = ChangeGameFolder(layout.app0);
+    if (!alone) {
+        return fail(RemoveStatus::kGameRunning, "a game runs from " + Utf8(layout.app0));
+    }
+    // What an interrupted installation left would bring the update back at the next start.
+    if (layout.Interrupted()) {
+        return fail(RemoveStatus::kInUse, "an earlier installation next to " + Utf8(layout.app0) + " is still in use");
+    }
+    const RemovedFolders removed(build, builds, layout);
+    if (removed.Delete(result.detail); removed.left()) {
         return fail(RemoveStatus::kInUse, "an earlier removal is still in use: " + result.detail);
     }
-    const bool app0_moved = !Present(layout.app0) || RenameWithRetry(layout.app0, app0_aside);
-    if (!app0_moved) {
-        return fail(RemoveStatus::kInUse, Utf8(layout.app0) + " is in use");
+    if (!removed.MoveAside(result.detail)) {
+        return fail(RemoveStatus::kInUse, result.detail);
     }
-    if (Present(layout.image) && !RenameWithRetry(layout.image, image_aside)) {
-        if (Present(app0_aside)) {
-            RenameWithRetry(app0_aside, layout.app0);
-        }
-        return fail(RemoveStatus::kInUse, Utf8(layout.image) + " is in use");
-    }
-    RemoveAside(app0_aside, result.detail);
-    RemoveAside(image_aside, result.detail);
+    removed.Delete(result.detail);
     // The effective active build is recomputed by precedence (LastPreparedBuild), not forced: removing an update
     // selects the base only when no other update is still installed.
     result.base_selected = LastPreparedBuild(roots, builds) == base;
     return result;
+}
+
+} // namespace
+
+RemoveResult RemoveInstalledUpdate(const GameRoots& roots, const GameBuild& build, std::span<const GameBuild> builds) {
+    const FileLock lock(InstallLockPath(roots));
+    if (!lock.held()) {
+        return {RemoveStatus::kBusy, "another launcher is changing the game files"};
+    }
+    std::vector<fs::path> kept;
+    RecoverInstalls(roots, builds, kept);
+    return RemoveUpdate(roots, build, builds);
 }
 
 std::vector<const GameBuild*> InstalledUpdatesOf(const GameRoots& roots, std::string_view title_id,
@@ -932,15 +994,24 @@ bool CanRemoveUpdatesOf(const GameRoots& roots, std::string_view title_id, std::
 RemoveAllResult RemoveInstalledUpdatesOf(const GameRoots& roots, std::string_view title_id,
                                          std::span<const GameBuild> builds) {
     RemoveAllResult result;
+    const FileLock lock(InstallLockPath(roots));
+    if (!lock.held()) {
+        result.refused = RemoveStatus::kBusy;
+        result.detail = "another launcher is changing the game files";
+        return result;
+    }
+    std::vector<fs::path> kept;
+    RecoverInstalls(roots, builds, kept);
     for (const GameBuild& build : builds) {
         if (!IsUpdateBuild(build) || title_id != build.title_id) {
             continue;
         }
-        const RemoveResult removed = RemoveInstalledUpdate(roots, build, builds);
+        const RemoveResult removed = RemoveUpdate(roots, build, builds);
         if (removed.status == RemoveStatus::kRemoved) {
             ++result.removed;
         } else if (removed.status != RemoveStatus::kNotInstalled) {
             ++result.failed;
+            result.refused = removed.status == RemoveStatus::kGameRunning ? removed.status : result.refused;
         }
         if (!removed.detail.empty() && removed.status != RemoveStatus::kNotInstalled) {
             result.detail += (result.detail.empty() ? "" : "; ") + removed.detail;
@@ -962,20 +1033,47 @@ RemoveAllResult RemoveInstalledUpdatesOf(const GameRoots& roots, std::string_vie
 }
 
 bool FinishInterruptedRemovals(const GameRoots& roots, std::span<const GameBuild> builds) {
+    const auto each = [&](const auto& act) {
+        for (const GameBuild& build : builds) {
+            const Layout layout(BuildPaths(roots, build));
+            if (!BaseBuildOf(build, builds) || !OwnedFolders(roots, build, layout)) {
+                continue;
+            }
+            if (const RemovedFolders removed(build, builds, layout); removed.left()) {
+                act(removed);
+            }
+        }
+    };
     bool clean = true;
-    std::string detail;
-    for (const GameBuild& build : builds) {
-        if (!IsUpdateBuild(build)) {
-            continue;
-        }
-        const Layout layout(BuildPaths(roots, build));
-        if (!OwnedFolders(roots, build, layout)) {
-            continue;
-        }
-        clean = RemoveAside(WithSuffix(layout.app0, kRemovingSuffix), detail) && clean;
-        clean = RemoveAside(WithSuffix(layout.image, kRemovingSuffix), detail) && clean;
+    each([&](const RemovedFolders&) { clean = false; });
+    if (clean) {
+        return true;
     }
+    const FileLock lock(InstallLockPath(roots));
+    if (!lock.held()) {
+        return false;
+    }
+    clean = true;
+    each([&](const RemovedFolders& removed) {
+        std::string detail;
+        removed.MoveOrphanedImage();
+        clean = removed.Delete(detail) && clean;
+    });
     return clean;
+}
+
+std::string RemovalProblem(const GameRoots& roots, std::string_view title_id, std::span<const GameBuild> builds) {
+    for (const GameBuild& build : builds) {
+        if (IsUpdateBuild(build) || title_id != build.title_id) {
+            continue;
+        }
+        const GameCheck base = CheckGameFiles(BuildPaths(roots, build), builds);
+        if (base.state == GameFileState::kValid && base.build == &build) {
+            return {};
+        }
+        return std::string(build.label) + ": " + (base.detail.empty() ? "not complete" : base.detail);
+    }
+    return "no base build";
 }
 
 bool FinishInterruptedInstalls(const GameRoots& roots, std::span<const GameBuild> builds) {
@@ -985,7 +1083,7 @@ bool FinishInterruptedInstalls(const GameRoots& roots, std::span<const GameBuild
     if (!interrupted) {
         return false;
     }
-    const FileLock lock(LockFile(roots));
+    const FileLock lock(InstallLockPath(roots));
     std::vector<fs::path> kept;
     return lock.held() && RecoverInstalls(roots, builds, kept);
 }
@@ -1109,9 +1207,9 @@ void DescribeFailure(InstallResult& result, const Progress& progress, const Game
 // Runs one installation under the lock, after what an interrupted one left has been put in order.
 InstallResult RunInstall(InstallSource source, const GameRoots& roots, const InstallHooks& hooks, std::span<const GameBuild> builds,
                          const std::function<InstallResult(const InstallHooks& hooks, const GameBuild*& target)>& install) {
-    const FileLock lock(LockFile(roots));
+    const FileLock lock(InstallLockPath(roots));
     if (!lock.held()) {
-        InstallResult busy = Failure(InstallStatus::kBusy, "another installation holds " + Utf8(LockFile(roots)));
+        InstallResult busy = Failure(InstallStatus::kBusy, "another installation holds " + Utf8(InstallLockPath(roots)));
         busy.source = source;
         return busy;
     }
@@ -1751,6 +1849,8 @@ InstallMessage DescribeInstall(InstallStatus status) {
         return {Tr("Files of different versions"), Tr("The package mixes files of different versions of the game. Use another copy of it.")};
     case InstallStatus::kBusy:
         return {Tr("Another installation is running"), Tr("Wait for it to finish, then try again.")};
+    case InstallStatus::kGameRunning:
+        return {Tr("The game is running"), Tr("Close the game before changing its files. Nothing was installed.")};
     case InstallStatus::kPathTooLong:
         return {Tr("The port's folder path is too long"),
                 Tr("The game's files could not be opened there. Move the port to a folder with a shorter path, then install "

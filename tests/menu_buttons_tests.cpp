@@ -52,6 +52,7 @@ struct Dialogs {
     TsrDialog::Bindings pad = nullptr, keys = nullptr;
     TsrDialog::ListPoll poll;
     bool text_open = false, list_open = false;
+    uint32_t opened = 0;
     int text_state = 0, list_result = -1, index = 0;
     std::string text;
     std::vector<std::string> items;
@@ -93,6 +94,7 @@ int tsrgpu_text_input_begin(const char* initial, const char*) {
     dialogs.text = initial;
     dialogs.text_state = 0;
     dialogs.text_open = true;
+    ++dialogs.opened;
     return 1;
 }
 int tsrgpu_text_input_poll(char* out, uint64_t size) {
@@ -104,6 +106,7 @@ int tsrgpu_choice_begin(const char*, const char* const* items, const char* const
     dialogs.index = focus;
     dialogs.list_result = -1;
     dialogs.list_open = true;
+    ++dialogs.opened;
     return 1;
 }
 int tsrgpu_choice_poll(void) {
@@ -116,6 +119,7 @@ void tsrgpu_dialog_set_bindings(uint32_t (*pad_button)(int), uint32_t (*key)(int
     dialogs.keys = key;
 }
 int tsrgpu_overlay_captures_input(void) { return dialogs.text_open || dialogs.list_open; }
+uint32_t tsrgpu_overlay_captures(void) { return dialogs.opened; }
 }
 
 namespace {
@@ -1042,9 +1046,9 @@ void CustomController() {
 void SteamInput() {
     BothLayouts([](bool on) {
         Run run(Layout(on));
-        guest_pads[0] = {0, 0, 0, {}};
+        guest_pads[0] = {};
         run.Frames();
-        guest_pads[0] = {1, 0x28de, 0x11ff, {}};
+        guest_pads[0] = {1, 0x28de, 0x11ff, {}, {}, 0};
         run.Frames(20);
         CHECK(Faults(Observe(run), on).empty());
     });

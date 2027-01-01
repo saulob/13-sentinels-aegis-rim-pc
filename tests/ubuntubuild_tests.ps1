@@ -1,6 +1,6 @@
 # UbuntuBuild integration, for tools\test.ps1 -Group UbuntuBuild: the parts of tests\ubuntubuild_tests.sh (the Linux
 # scripts, in MSYS2's or Git's bash), tools\package-release.ps1 on copied trees with a stand-in wsl.exe, and the runner
-# itself. Everything runs at once on temporary folders, and each part prints one "STATE part: text" line. No distribution
+# itself. Everything runs on temporary folders, a few at once, and each part prints one "STATE part: text" line. No distribution
 # is started, and nothing is built, packaged, downloaded or installed.
 [CmdletBinding()]
 param([int]$TimeoutSeconds = 180)
@@ -8,6 +8,7 @@ param([int]$TimeoutSeconds = 180)
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'tools\_common.ps1')
 . (Join-Path $root 'tools\release-inputs.ps1')
+. (Join-Path $root 'tests\runner_lab.ps1')
 
 $utf8 = New-Object Text.UTF8Encoding($false)
 $powershell = (Get-Process -Id $PID).Path
@@ -31,8 +32,10 @@ function Complete-Part {
 }
 function Write-Text([string]$Path, [string]$Text) { [IO.File]::WriteAllText($Path, ($Text -replace "`r`n", "`n"), $utf8) }
 
-# No window, and both streams read while it runs.
+# No window, and both streams read while it runs. It waits while six others run.
+$script:started = New-Object Collections.Generic.List[object]
 function Start-Hidden([string]$File, [string]$Arguments, [hashtable]$Environment = @{}) {
+    while (@($script:started | Where-Object { -not $_.HasExited }).Count -ge 6 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $File
     $info.Arguments = $Arguments
@@ -46,6 +49,7 @@ function Start-Hidden([string]$File, [string]$Arguments, [hashtable]$Environment
     foreach ($key in $Environment.Keys) { $info.EnvironmentVariables[$key] = $Environment[$key] }
     $process = [Diagnostics.Process]::Start($info)
     $process.StandardInput.Close()
+    $script:started.Add($process)
     [pscustomobject]@{ Process = $process; Out = $process.StandardOutput.ReadToEndAsync(); Err = $process.StandardError.ReadToEndAsync() }
 }
 function Wait-Hidden($Run) {
@@ -129,6 +133,19 @@ function global:wsl.exe() {
     }
 }
 '@
+    # Under its own name it would be a git of PATH for the case without one.
+    Write-Text (Join-Path $work 'git-stand-in.ps1') @'
+function global:git() {
+    $global:LASTEXITCODE = 0
+    switch ($env:FAKE_GIT) {
+        'none' { $global:LASTEXITCODE = 128; return }
+        'throws' { throw 'git went wrong' }
+    }
+    if ($args -contains 'rev-parse') { return 'bbb' }
+    'v0.1.0 aaa'
+    if ($env:FAKE_GIT -eq 'published') { 'v9.9.9 tag ccc' }
+}
+'@
     # -SkipBuild leaves the Windows tests out, and package.ps1 fails at once: only the Linux half is of interest here.
     $cases = [ordered]@{
         default = @{}
@@ -144,6 +161,10 @@ function global:wsl.exe() {
         noWsl = @{ NoWsl = $true }
         failed = @{ FAKE_LINUX_EXIT = '7' }
         badSum = @{ FAKE_BAD_SUM = '1' }
+        noGit = @{ NoGit = $true }
+        noRepository = @{ FAKE_GIT = 'none' }
+        published = @{ FAKE_GIT = 'published' }
+        unexpected = @{ FAKE_GIT = 'throws' }
     }
     foreach ($name in $cases.Keys) {
         $case = $cases[$name]
@@ -167,9 +188,10 @@ function global:wsl.exe() {
         Write-Text $case.Log ''
         # PATH holds no wsl.exe, so the real one cannot be reached.
         $values = @{ FAKE_TREE = $tree; FAKE_LOG = $case.Log; FAKE_DISTROS = 'Ubuntu-24.04,UbuntuBuild'; FAKE_VERSION = '20.04'
-            FAKE_IMPORT = $reviewed; FAKE_LINUX_EXIT = ''; FAKE_BAD_SUM = ''; TSR_TEST_IMAGES = ''; PATH = $work }
+            FAKE_IMPORT = $reviewed; FAKE_LINUX_EXIT = ''; FAKE_BAD_SUM = ''; FAKE_GIT = ''; TSR_TEST_IMAGES = ''; PATH = $work }
         foreach ($key in @($case.Keys | Where-Object { $_ -like 'FAKE_*' })) { $values[$key] = $case[$key] }
         $stub = if ($case.ContainsKey('NoWsl')) { '' } else { ". '$(Join-Path $work 'wsl.ps1')'; " }
+        if (-not $case.ContainsKey('NoGit')) { $stub += ". '$(Join-Path $work 'git-stand-in.ps1')'; " }
         $options = if ($case.ContainsKey('Options')) { $case.Options } else { '' }
         $command = "[Console]::OutputEncoding = New-Object Text.UTF8Encoding(`$false); $stub& '$(Join-Path $tree 'tools\package-release.ps1')' -SkipBuild $options; exit `$LASTEXITCODE"
         $running["case $name"] = Start-Hidden $powershell "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command)))" $values
@@ -178,10 +200,10 @@ function global:wsl.exe() {
     # --- the runner on a tree without a build folder, where the toolchain and the dependency download are errors
     $bare = Join-Path $work 'bare tree'
     New-Item -ItemType Directory -Force (Join-Path $bare 'tools'), (Join-Path $bare 'tests') | Out-Null
-    foreach ($file in 'test.ps1', '_issue_tests.ps1', '_validation.ps1', '_progress.ps1', '_test_history.ps1', '_test_runner.ps1') { Copy-Item -LiteralPath (Join-Path $root "tools\$file") (Join-Path $bare 'tools') }
+    foreach ($file in $script:RunnerFiles) { Copy-Item -LiteralPath (Join-Path $root "tools\$file") (Join-Path $bare 'tools') }
     Write-Text (Join-Path $bare 'tools\_common.ps1') ([IO.File]::ReadAllText((Join-Path $root 'tools\_common.ps1')) + @'
 
-function Resolve-Toolchain([string]$Requested) { Stop-Tool 'TOOLCHAIN WANTED' }
+function Get-ToolchainStatus([string]$Name) { @{ Ready = $false; Bin = ''; Missing = @('TOOLCHAIN WANTED') } }
 function Sync-GpuDependencies { Stop-Tool 'DOWNLOAD WANTED' }
 '@)
     Write-Text (Join-Path $bare 'tests\ubuntubuild_tests.ps1') @'
@@ -189,71 +211,48 @@ $parts = $env:FAKE_PARTS -split ','
 foreach ($part in $parts) { $name, $state = $part -split '='; "$(if ($state) { $state } else { 'PASS' }) ${name}: text of $name" }
 if ($env:FAKE_PARTS -match 'FAIL') { exit 1 }
 '@
+    # Two runs at once in one checkout refuse each other, so each has its own.
     $every = 'guards,entry,cache,ffmpeg,runtime,store,import,mirror,rsync,windows,runner'
     foreach ($run in @(
             @{ Name = 'list'; Options = '-Group UbuntuBuild -List'; Parts = '' }, @{ Name = 'listAll'; Options = '-List'; Parts = '' },
             @{ Name = 'pass'; Options = '-Group UbuntuBuild'; Parts = $every }, @{ Name = 'fail'; Options = '-Group UbuntuBuild'; Parts = $every.Replace('cache', 'cache=FAIL') },
             @{ Name = 'skip'; Options = '-Group UbuntuBuild'; Parts = $every.Replace('rsync', 'rsync=SKIPPED') },
             @{ Name = 'silent'; Options = '-Group UbuntuBuild'; Parts = $every.Replace(',store', '') },
-            @{ Name = 'runtimeGroup'; Options = '-Group Runtime'; Parts = $every }, @{ Name = 'unknown'; Options = '-Group Issue7'; Parts = $every },
+            @{ Name = 'runtimeGroup'; Options = '-Group Runtime -Platform Windows'; Parts = $every }, @{ Name = 'unknown'; Options = '-Group Issue7'; Parts = $every },
             @{ Name = 'issueList'; Options = '-Issue 7 -List'; Parts = '' }, @{ Name = 'issueLinux'; Options = '-Issue 7,#7 -Platform Linux -List'; Parts = '' },
             @{ Name = 'issueUnknown'; Options = '-Issue 7,99'; Parts = $every }, @{ Name = 'issueGroup'; Options = '-Issue 7 -Group UbuntuBuild'; Parts = $every },
-            @{ Name = 'issueEmpty'; Options = '-Issue ,'; Parts = $every }, @{ Name = 'platformAlone'; Options = '-Platform Linux'; Parts = $every })) {
-        $running["run $($run.Name)"] = Start-Hidden $powershell "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$(Join-Path $bare 'tools\test.ps1')`" $($run.Options)" @{ FAKE_PARTS = $run.Parts }
+            @{ Name = 'issueEmpty'; Options = '-Issue ,'; Parts = $every }, @{ Name = 'platformAlone'; Options = '-Platform Linux -Filter tsr-save-image-tests -List'; Parts = $every })) {
+        $own = Join-Path $work "bare tree $($run.Name)"
+        Copy-Item -LiteralPath $bare $own -Recurse
+        $running["run $($run.Name)"] = Start-Hidden $powershell "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$(Join-Path $own 'tools\test.ps1')`" $($run.Options)" @{ FAKE_PARTS = $run.Parts }
     }
 
-    # --- the runner's -Issue: a stand-in wsl.exe and ninja, and a system program in place of the built tests
-    Write-Text (Join-Path $work 'wsl.cmd') ((@'
-@echo off
-echo %*>>"%FAKE_LOG%"
-if "%~2" NEQ "%FAKE_DISTRO%" echo There is no distribution with the supplied name.& exit /b 1
-if "%~4"=="/bin/sh" echo Linux x86_64 20.04
-if "%~4"=="/usr/bin/wslpath" echo /wsl/tree
-if "%~4"=="/usr/bin/env" type "%FAKE_OUTPUT%"& exit /b %FAKE_LINUX_EXIT%
-exit /b 0
-'@ -replace "`r?`n", "`n") + "`n")
-    [IO.File]::WriteAllText((Join-Path $work 'wsl.cmd'), [IO.File]::ReadAllText((Join-Path $work 'wsl.cmd')).Replace("`n", "`r`n"))
-    $passed = "==> Test tsr-save-thumbnail-tests`noptional: a note`nTEST-RESULT tsr-save-thumbnail-tests PASS 2 `n==> Test tsr-save-image-tests`nTEST-RESULT tsr-save-image-tests PASS 1 `n"
+    # --- the runner's -Issue, with the stand-ins of tests\runner_lab.ps1 for WSL, ninja and the built tests
+    $standIns = New-StandIns (Join-Path $work 'stand-ins')
+    $thumbnail, $picture = 'tsr-save-thumbnail-tests', 'tsr-save-image-tests'
     $issueRuns = [ordered]@{
-        both = @{}
+        both = @{ Does = @{ $thumbnail = "print optional: a note`nprint made up: 1 checks, 0 failed" } }
         linuxOnly = @{ Options = '-Platform Linux' }
-        linuxFails = @{ Output = $passed.Replace('tests PASS 2 ', 'tests FAIL 2 exit code 1').Replace('optional: a note', 'FAIL line 9: x'); FAKE_LINUX_EXIT = '1' }
-        linuxStops = @{ Output = "ERROR: no compiler`n"; FAKE_LINUX_EXIT = '1' }
-        noDistro = @{ FAKE_DISTRO = 'Other' }
-        broken = @{ Options = '-Platform Windows'; FAKE_BROKEN = 'tsr-save-image-tests' }
+        linuxFails = @{ Does = @{ "$thumbnail.linux" = "print FAIL line 9: x`nexit 1" } }
+        linuxStops = @{ Does = @{ 'linux-stops' = "ERROR: no compiler`n" } }
+        noDistro = @{ More = @{ FAKE_DISTRO = 'Other' } }
+        broken = @{ Options = '-Platform Windows'; More = @{ FAKE_BROKEN = $picture } }
         neverBuilt = @{ Options = '-Platform Windows'; NoBuild = $true }
     }
     foreach ($name in $issueRuns.Keys) {
         $case = $issueRuns[$name]
         $case.Tree = Join-Path $work "issue $name"
-        New-Item -ItemType Directory -Force (Join-Path $case.Tree 'tools'), (Join-Path $case.Tree 'build\cmake\clang64\bin') | Out-Null
-        foreach ($file in 'test.ps1', '_issue_tests.ps1', '_validation.ps1', '_progress.ps1', '_test_history.ps1', '_test_runner.ps1', 'release-inputs.ps1') { Copy-Item -LiteralPath (Join-Path $root "tools\$file") (Join-Path $case.Tree 'tools') }
-        Write-Text (Join-Path $case.Tree 'tools\_common.ps1') ([IO.File]::ReadAllText((Join-Path $root 'tools\_common.ps1')) + @'
-
-function Get-ToolchainStatus([string]$Name) { @{ Ready = $true; Bin = $env:SystemRoot; Missing = @() } }
-function Resolve-Toolchain([string]$Requested) { Stop-Tool 'TOOLCHAIN WANTED' }
-function Sync-GpuDependencies { }
-Set-Alias -Scope Script wsl.exe $env:FAKE_WSL
-function global:ninja {
-    [IO.File]::AppendAllText($env:FAKE_LOG, "ninja $args`n")
-    $global:LASTEXITCODE = [int]($env:FAKE_BROKEN -and $args -contains $env:FAKE_BROKEN)
-}
-'@)
-        if (-not $case.ContainsKey('NoBuild')) { Write-Text (Join-Path $case.Tree 'build\cmake\clang64\build.ninja') '' }
-        foreach ($target in 'tsr-save-thumbnail-tests', 'tsr-save-image-tests') { Copy-Item -LiteralPath "$env:SystemRoot\System32\hostname.exe" (Join-Path $case.Tree "build\cmake\clang64\bin\$target.exe") }
-        $case.Log = Join-Path $work "issue $name.log"
-        Write-Text $case.Log ''
-        Write-Text "$($case.Log).output" $(if ($case.ContainsKey('Output')) { $case.Output } else { $passed })
-        $values = @{ FAKE_WSL = (Join-Path $work 'wsl.cmd'); FAKE_LOG = $case.Log; FAKE_OUTPUT = "$($case.Log).output"; FAKE_DISTRO = 'UbuntuBuild'; FAKE_LINUX_EXIT = '0'; FAKE_BROKEN = ''; TSR_TEST_IMAGES = ''; TSR_TEST_MOD_PACKAGE = ''; TSR_TEST_GAMES = '' }
-        foreach ($key in @($case.Keys | Where-Object { $_ -like 'FAKE_*' })) { $values[$key] = $case[$key] }
+        New-LabTree $case.Tree $standIns @($thumbnail, $picture)
+        if ($case.ContainsKey('NoBuild')) { Remove-Item -LiteralPath (Join-Path $case.Tree 'build\cmake\clang64\build.ninja') }
+        if ($case.ContainsKey('Does')) { foreach ($file in $case.Does.Keys) { Write-LabText (Join-Path $case.Tree "data\$file.txt") $case.Does[$file] } }
+        $values = Get-LabValues $case.Tree $standIns $(if ($case.ContainsKey('More')) { $case.More } else { @{} })
         $options = if ($case.ContainsKey('Options')) { $case.Options } else { '' }
-        $command = "[Console]::OutputEncoding = New-Object Text.UTF8Encoding(`$false); & '$(Join-Path $case.Tree 'tools\test.ps1')' -Issue 7 $options; exit `$LASTEXITCODE"
-        $running["issue $name"] = Start-Hidden $powershell "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command)))" $values
+        $running["issue $name"] = Start-Hidden $powershell "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$(Join-Path $case.Tree 'tools\test.ps1')`" -Issue 7 $options" $values
     }
 
     # --- results
     Start-Part 'windows'
-    foreach ($file in 'tools\package-release.ps1', 'tools\release-inputs.ps1', 'tools\test.ps1', 'tools\_issue_tests.ps1', 'tools\_validation.ps1', 'tools\_progress.ps1', 'tools\_test_history.ps1', 'tools\_test_runner.ps1', 'tests\ubuntubuild_tests.ps1', 'tests\release_inputs_tests.ps1') {
+    foreach ($file in 'tools\package-release.ps1', 'tests\release_smoke_tests.ps1', 'tests\ubuntubuild_tests.ps1', 'tests\release_inputs_tests.ps1', 'tests\runner_lab.ps1', 'tests\validation_tests.ps1', 'tests\linux_lane_tests.ps1' + @($script:RunnerFiles -like '*.ps1' | ForEach-Object { "tools\$_" })) {
         $errors = $null
         $null = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root $file), [ref]$null, [ref]$errors)
         Check (-not @($errors).Count) "$file parses"
@@ -264,7 +263,7 @@ function global:ninja {
         $calls = @([IO.File]::ReadAllLines($cases[$name].Log))
         # Write-Host wraps at the console width.
         $result[$name] = @{ Code = $end.Code; Text = ($end.Text -replace '\s+', ' '); Calls = $calls; Linux = "$($calls -like '*package-release-linux.sh*')" }
-        Check ($end.Code -eq 1 -and $end.Text -match 'RELEASE NOT PREPARED') "$($name): a failed Windows package never counts as a prepared release (exit $($end.Code))"
+        Check ($end.Code -eq 1 -and $end.Text -match $(if ($name -eq 'published') { 'already published' } else { 'RELEASE NOT PREPARED' })) "$($name): a failed Windows package never counts as a prepared release (exit $($end.Code))"
     }
     $images = '<TSR_TEST_IMAGES=/wsl/tree/cache/test-images>'
     $runtime = '<TSR_APPIMAGE_RUNTIME=/wsl/tree/cache/appimage-runtime/runtime-x86_64>'
@@ -290,6 +289,9 @@ function global:ninja {
     }
     Check ($result.failed.Text -match 'package-release-linux\.sh failed \(exit 7\)' -and $result.failed.Text -match 'Linux AppImage: FAILED') 'the exit code of the Linux half is reported'
     Check (-not (Test-Path -LiteralPath (Join-Path $cases.failed.Tree 'dist\13SentinelsAegisRimPC-v9.9.9-x86_64.AppImage'))) 'and the AppImage of an earlier run is not left as its result'
+    Check ($result.default.Text -match 'Published versions: OK') 'the published versions are read'
+    foreach ($name in 'noGit', 'noRepository') { Check ($result[$name].Text -match 'Published versions: FAILED' -and $result[$name].Text -match 'Linux AppImage: OK') "$($name): said, and the rest is still tried" }
+    Check (-not $result.published.Calls.Count -and -not $result.unexpected.Calls.Count -and $result.unexpected.Text -match 'error: git went wrong') 'a published version, or an error nobody expected, ends it at once'
     Check ($result.badSum.Text -match '\.sha256 does not match the file' -and $result.badSum.Text -match 'Linux AppImage: FAILED') 'an AppImage that is not the one of its .sha256 is refused'
     Complete-Part
 
@@ -297,16 +299,16 @@ function global:ninja {
     $runs = @{}
     foreach ($name in 'list', 'listAll', 'pass', 'fail', 'skip', 'silent', 'runtimeGroup', 'unknown',
         'issueList', 'issueLinux', 'issueUnknown', 'issueGroup', 'issueEmpty', 'platformAlone') { $runs[$name] = Wait-Hidden $running["run $name"] }
-    Check ($runs.list.Code -eq 0 -and $runs.list.Text -match '(?m)^UbuntuBuild\s*$' -and $runs.list.Text -match '1 group\(s\), 11 step\(s\)') '-Group UbuntuBuild -List lists the group'
+    Check ($runs.list.Code -eq 0 -and $runs.list.Text -match '(?m)^UbuntuBuild: ' -and $runs.list.Text -match '(?m)^Shared\s*$' -and $runs.list.Text -match '1 group\(s\), 11 test\(s\)') '-Group UbuntuBuild -List lists the group'
     Check ($runs.list.Text -notmatch 'tsr-|(?m)^(Runtime|Packages|Launcher|Imports)\s*$') 'and no other group or test program'
     $groups = 'Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04'
     Check ($runs.listAll.Code -eq 0 -and -not @($groups | Where-Object { $runs.listAll.Text -notmatch "(?m)^$_\s*$" }).Count) '-List lists every group'
     Check ($runs.pass.Code -eq 0 -and $runs.pass.Text -match 'PASS 11/11 \| 0 failures \|') 'the group runs without a build folder, toolchain or download'
-    Check ($runs.pass.Text -notmatch 'WANTED|ninja|Building' -and [IO.File]::ReadAllText((Join-Path $bare 'build\logs\validation\latest\validation.log')) -notmatch 'ninja') 'and starts none of them'
+    Check ($runs.pass.Text -notmatch 'WANTED|ninja|Building' -and [IO.File]::ReadAllText((Join-Path $work 'bare tree pass\build\logs\validation\latest\validation.log')) -notmatch 'ninja') 'and starts none of them'
     Check ($runs.fail.Code -eq 1 -and $runs.fail.Text -match 'FAIL 10/11 \| 1 failure \|' -and $runs.fail.Text -match 'ubuntubuild-cache: text of cache') 'a failed part fails the run'
-    Check ($runs.skip.Code -eq 0 -and $runs.skip.Text -match 'PARTIAL 10/11 \| 0 failures \| 1 skipped' -and $runs.skip.Text -match 'UbuntuBuild\s+PARTIAL') 'a skipped part is never a pass'
+    Check ($runs.skip.Code -eq 3 -and $runs.skip.Text -match 'PARTIAL 10/11 \| 0 failures \| 1 skipped' -and $runs.skip.Text -match 'Shared\s+PARTIAL') 'a skipped part is never a pass'
     Check ($runs.silent.Code -eq 1 -and $runs.silent.Text -match 'no result') 'a part without a result fails'
-    Check ($runs.runtimeGroup.Code -eq 1 -and $runs.runtimeGroup.Text -match 'TOOLCHAIN WANTED') 'the groups with test programs still need the toolchain'
+    Check ($runs.runtimeGroup.Code -eq 3 -and $runs.runtimeGroup.Text -match 'BLOCKED.*the toolchain is incomplete \(TOOLCHAIN WANTED\)') 'the groups with test programs still need the toolchain'
     Check ($runs.unknown.Code -eq 1 -and $runs.unknown.Text -match "Unknown group 'Issue7'") 'an unknown group is refused'
 
     $named = { param($text) @([regex]::Matches($text, 'tsr-[a-z-]+') | ForEach-Object { $_.Value }) }
@@ -315,22 +317,23 @@ function global:ninja {
     Check ($runs.issueList.Text -match '(?m)^Windows\s*$' -and $runs.issueList.Text -match '(?m)^Linux\s*$') 'under each platform'
     Check ($runs.issueLinux.Code -eq 0 -and (& $named $runs.issueLinux.Text).Count -eq 2 -and $runs.issueLinux.Text -notmatch '(?m)^Windows\s*$') '-Platform limits the list, and a repeated issue counts once'
     Check ($runs.issueUnknown.Code -eq 1 -and $runs.issueUnknown.Text -match "Issue '99' has no tests" -and $runs.issueUnknown.Text -notmatch 'PASS|WANTED|100%') "an unknown issue is refused and nothing runs (exit $($runs.issueUnknown.Code)): $($runs.issueUnknown.Text)"
-    foreach ($name in 'issueGroup', 'issueEmpty', 'platformAlone') { Check ($runs[$name].Code -eq 1 -and $runs[$name].Text -match 'error: -' -and $runs[$name].Text -notmatch 'PASS|WANTED') "$($name): refused" }
+    foreach ($name in 'issueGroup', 'issueEmpty') { Check ($runs[$name].Code -eq 1 -and $runs[$name].Text -match 'error: -' -and $runs[$name].Text -notmatch 'PASS|WANTED') "$($name): refused" }
+    Check ($runs.platformAlone.Code -eq 0 -and $runs.platformAlone.Text -match '1 group\(s\), 1 test\(s\)' -and $runs.platformAlone.Text -match '(?m)^Linux\s*$') '-Platform and -Filter hold without a group'
 
     $ends = @{}
     foreach ($name in $issueRuns.Keys) {
         $end = Wait-Hidden $running["issue $name"]
         $summary = Join-Path $issueRuns[$name].Tree 'build\logs\validation\run_001\summary.txt'
-        $ends[$name] = @{ Code = $end.Code; Text = $end.Text; Calls = [IO.File]::ReadAllText($issueRuns[$name].Log); Folder = Join-Path (Split-Path $summary) 'suites'
+        $ends[$name] = @{ Code = $end.Code; Text = $end.Text; Calls = (@(Get-LabLines $issueRuns[$name].Tree 'calls.txt') -join "`n"); Folder = Join-Path (Split-Path $summary) 'suites'
             Summary = $(if (Test-Path -LiteralPath $summary) { [IO.File]::ReadAllText($summary) } else { '' }) }
     }
     $both = $ends.both
     Check ($both.Code -eq 0 -and $both.Summary -match 'Tests: 4 passed, 0 failed, 0 skipped' -and $both.Summary -match 'Result: PASS') "-Issue 7 runs its tests on Windows and Linux with one command (exit $($both.Code))"
-    Check ($both.Calls -match '/tools/test-linux\.sh"? --test-timeout 300 tsr-save-thumbnail-tests tsr-save-image-tests\s' -and $both.Calls -notmatch 'tsr_game|tools/package') 'and starts only them in UbuntuBuild'
+    Check ($both.Calls -match '(?m)/tools/test-linux\.sh --test-timeout 900 --serve .+ tsr-save-thumbnail-tests tsr-save-image-tests$' -and $both.Calls -notmatch 'tsr_game|tools/package') 'and starts only them in UbuntuBuild'
     Check ($both.Summary -match 'optional: a note' -and (Test-Path (Join-Path $both.Folder 'linux_tsr-save-image-tests.log')) -and (Test-Path (Join-Path $both.Folder 'windows_tsr-save-image-tests.log')) -and (Test-Path (Join-Path (Split-Path $both.Folder) 'summary.json'))) 'every test has a log, and what it left out is in the summary'
     Check ($ends.linuxOnly.Code -eq 0 -and $ends.linuxOnly.Calls -notmatch '(?m)^ninja' -and $ends.linuxOnly.Summary -match 'Tests: 2 passed, 0 failed, 0 skipped, 0 partial, 0 blocked, 2 planned') '-Platform Linux leaves Windows out'
     Check ($ends.linuxFails.Code -eq 1 -and $ends.linuxFails.Summary -match 'Tests: 3 passed, 1 failed' -and $ends.linuxFails.Summary -match 'exit code 1; FAIL line 9') 'a failure on one platform fails the run, says why and stops nothing'
-    Check ($ends.linuxStops.Code -eq 1 -and $ends.linuxStops.Summary -match 'Tests: 2 passed, 2 failed' -and $ends.linuxStops.Summary -match 'without a result \(exit 1\): ERROR: no compiler') 'a Linux run without results fails'
+    Check ($ends.linuxStops.Code -eq 1 -and $ends.linuxStops.Summary -match 'Tests: 2 passed, 0 failed, 0 skipped, 0 partial, 2 blocked' -and $ends.linuxStops.Summary -match 'without a result \(exit 1\): ERROR: no compiler') 'a Linux run without results fails'
     Check ($ends.noDistro.Code -eq 3 -and $ends.noDistro.Summary -match 'Tests: 2 passed, 0 failed, 0 skipped, 0 partial, 2 blocked' -and $ends.noDistro.Summary -match 'Result: PARTIAL') 'a missing UbuntuBuild is never a full success'
     Check ($ends.broken.Code -eq 1 -and $ends.broken.Summary -match 'Tests: 1 passed, 1 failed' -and $ends.broken.Summary -match 'no older program was run' -and [IO.File]::ReadAllText((Join-Path $ends.broken.Folder 'windows_tsr-save-thumbnail-tests.log')) -match 'tsr-save-thumbnail-tests\.exe' -and
         [IO.File]::ReadAllText((Join-Path $ends.broken.Folder 'windows_tsr-save-image-tests.log')) -notmatch '\.exe') 'a test that does not build fails and its older program is not run'

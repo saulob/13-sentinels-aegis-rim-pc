@@ -197,14 +197,30 @@ static void test_round_trip(void) {
     CHECK(shows(path, SCENE_BLACK)); /* black is a picture, not an error */
 }
 
+/* The names a new file beside this one can have; how many were made, found or removed. */
+enum NewFiles { LOOK, BLOCK, FILL, CLEAR };
+static int new_files(const char *path, enum NewFiles what) {
+    int count = 0;
+    for (int i = 0; i < 16; ++i) {
+        char temp[960];
+        snprintf(temp, sizeof(temp), "%.*s%lx.%x~", (int)(strrchr(path, '/') + 1 - path), path, (unsigned long)getpid(), i);
+        if (what == LOOK) count += exists(temp);
+        if (what == BLOCK) count += mkdir(temp, 0755) == 0;
+        if (what == CLEAR) count += rmdir(temp) == 0 || remove(temp) == 0;
+#ifdef __linux__
+        if (what == FILL) count += symlink("/dev/full", temp) == 0;
+#endif
+    }
+    return count;
+}
+
 static void test_slots_and_updates(void) {
     static const char *const names[] = {"SLOTA", "SLOTB", "SLOTC"};
     for (int i = 0; i < 3; ++i) save_scene(names[i], MODE_CREATE | MOUNT_RDWR, 10 + i);
     for (int i = 0; i < 3; ++i) CHECK(shows(icon_path(names[i]), 10 + i));
     save_scene("SLOTB", MOUNT_RDWR, 20);
     CHECK(shows(icon_path("SLOTA"), 10) && shows(icon_path("SLOTB"), 20) && shows(icon_path("SLOTC"), 12));
-    char temp[960]; snprintf(temp, sizeof(temp), "%s.tmp", icon_path("SLOTB"));
-    CHECK(!exists(temp));
+    CHECK(!new_files(icon_path("SLOTB"), LOOK));
 
     DirName dir = dir_name("SLOTC");
     Delete d; memset(&d, 0, sizeof(d)); d.user = 1; d.dir = &dir;
@@ -245,23 +261,22 @@ static void test_refusals_keep_the_picture(void) {
     CHECK(shows(path, 2));
 
     /* The new file cannot be written: the picture before it stays. */
-    char temp[960]; snprintf(temp, sizeof(temp), "%s.tmp", path);
-    CHECK(mkdir(temp, 0755) == 0);
+    CHECK(new_files(path, BLOCK) == 16);
     CHECK(save_picture(&r, other.data, other.size, other.size) == ERR_INTERNAL);
     CHECK(shows(path, 2));
-    CHECK(rmdir(temp) == 0);
+    CHECK(new_files(path, CLEAR) == 16);
 #ifdef __linux__
-    CHECK(symlink("/dev/full", temp) == 0);
+    CHECK(new_files(path, FILL) == 16);
     CHECK(save_picture(&r, other.data, other.size, other.size) == ERR_INTERNAL);
-    CHECK(shows(path, 2) && !exists(temp));
+    CHECK(shows(path, 2) && new_files(path, CLEAR) == 15); /* its own is gone */
 #endif
     CHECK(save_picture(&r, other.data, other.size, other.size) == 0);
-    CHECK(shows(path, 3) && !exists(temp));
+    CHECK(shows(path, 3) && !new_files(path, LOOK));
 
     /* The finished file cannot take the picture's place. */
     CHECK(remove(path) == 0 && mkdir(path, 0755) == 0);
     CHECK(save_picture(&r, other.data, other.size, other.size) == ERR_INTERNAL);
-    CHECK(!exists(temp));
+    CHECK(!new_files(path, LOOK));
     CHECK(rmdir(path) == 0);
     CHECK(api.umount(&r.point) == 0);
     CHECK(save_picture(&r, other.data, other.size, other.size) == ERR_NOT_MOUNTED);
@@ -355,9 +370,61 @@ static void test_slot_thumbnails(void) {
     free(file); free(thumbnail); free(back);
 }
 
+static const char *const titles[] = {"CUSA19610", "CUSA19620", "CUSA10602", "CUSA18093"};
+
+/* The guest path of a file of a mounted save. */
+static const char *guest_file(const MountResult *r, const char *name) {
+    static char path[96];
+    snprintf(path, sizeof(path), "%s/%s", r->point.data, name);
+    return path;
+}
+
+/* A whole save of each title, made by the port's own save and file calls: the list's picture and the thumbnails of its
+ * slots, read back through them after another slot is saved. */
+static void test_whole_saves(void) {
+    const size_t file_size = DATA_HEADER + SLOT_COUNT * (size_t)SLOT_BYTES;
+    unsigned char *file = malloc(file_size), *back = malloc(file_size);
+    if (!file || !back) exit(1);
+    for (int title = 0; title < 4; ++title) {
+        runtime_savedata_configure(titles[title]);
+        memset(file, 0, file_size);
+        for (int slot = 0; slot < SLOT_COUNT; slot += 2) fill_thumbnail(file + thumbnail_at(slot), title * 20 + slot);
+        MountResult r = mounted("SAVEDATA01", MODE_CREATE | MOUNT_RDWR);
+        int fd = (int)api.open(guest_file(&r, "ROBO13.DAT"), GUEST_WRONLY | GUEST_CREAT | GUEST_TRUNC, 0644);
+        CHECK(fd >= 3 && api.pwrite(fd, file, file_size, 0) == (int64_t)file_size && api.close(fd) == 0);
+        Png png = encode(10 + title, ICON_WIDTH, ICON_HEIGHT);
+        CHECK(save_picture(&r, png.data, png.size, png.size) == 0);
+        CHECK(api.umount(&r.point) == 0);
+        const char *icon = icon_path("SAVEDATA01");
+        CHECK(strstr(icon, titles[title]) && !strncmp(icon, user_root, strlen(user_root)));
+        CHECK(holds(icon, png.data, png.size) && shows(icon, 10 + title));
+
+        r = mounted("SAVEDATA01", MOUNT_RDWR);
+        fill_thumbnail(file + thumbnail_at(1), title * 20 + 15);
+        fd = (int)api.open(guest_file(&r, "ROBO13.DAT"), GUEST_RDWR, 0);
+        CHECK(fd >= 3 && api.pwrite(fd, file + thumbnail_at(1), THUMBNAIL_BYTES, thumbnail_at(1)) == THUMBNAIL_BYTES && api.close(fd) == 0);
+        CHECK(api.umount(&r.point) == 0);
+
+        r = mounted("SAVEDATA01", MODE_RDONLY);
+        fd = (int)api.open(guest_file(&r, "ROBO13.DAT"), GUEST_RDONLY, 0);
+        CHECK(fd >= 3 && api.pread(fd, back, file_size, 0) == (int64_t)file_size && api.close(fd) == 0);
+        CHECK(!memcmp(back, file, file_size));
+        for (int slot = 0; slot < SLOT_COUNT; ++slot) {
+            CHECK(is_jpeg(back + thumbnail_at(slot)) == (slot == 1 || slot % 2 == 0));
+            for (int other = 0; other < slot; ++other) {
+                CHECK(!is_jpeg(back + thumbnail_at(slot)) || memcmp(back + thumbnail_at(slot), back + thumbnail_at(other), THUMBNAIL_BYTES));
+            }
+        }
+        CHECK(api.umount(&r.point) == 0 && shows(icon, 10 + title));
+        free(png.data);
+    }
+    runtime_savedata_configure(titles[0]);
+    CHECK(shows(icon_path("SAVEDATA01"), 10)); /* the other titles' saves left it alone */
+    free(file); free(back);
+}
+
 /* Copies of the user's own saves: counts only, the originals are compared afterwards. */
 static void test_user_saves(void) {
-    static const char *const titles[] = {"CUSA19610", "CUSA19620", "CUSA10602", "CUSA18093"};
     int found = 0;
     for (int i = 0; i < 4; ++i) {
         char original[1100], copy[900]; size_t size = 0;
@@ -384,7 +451,7 @@ static void test_user_saves(void) {
         free(bytes);
         printf("note: %s: %d slot thumbnails, %d the same as an earlier slot's\n", titles[i], pictures, repeated);
     }
-    if (!found) printf("skipped: no user saves in user/savedata/1\n");
+    if (!found) printf("optional: no saves of the user in user/savedata/1; the ones made here are whole\n");
 }
 
 int main(void) {
@@ -406,6 +473,7 @@ int main(void) {
     test_read_only_save();
     test_damaged_pictures();
     test_slot_thumbnails();
+    test_whole_saves();
     test_user_saves();
 
     remove_tree(test_root);

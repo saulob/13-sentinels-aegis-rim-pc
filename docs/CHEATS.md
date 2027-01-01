@@ -164,8 +164,8 @@ A cheat that cannot be used is shown as **Unavailable** with the reason, and has
 | CUSA18093 Asia 1.00 (VERSION 01.01) | own | yes | yes | yes | yes | yes | yes | yes |
 | CUSA18093 VERSION 01.02, unknown executables | - | no | no | no | no | no | no | no |
 
-"Yes" means that every place was found in that build's real boot image and that its code, run in an emulator with the hooks, did
-what this page says. It does not mean the cheat was played on that build.
+"Yes" means that every place was found in that build's real boot image and that the pieces of its code around those places, run
+by themselves with the hooks on made-up units and a made-up save, left the values this page says in memory. It does not mean the cheat was played on that build.
 
 ## With the port's other features
 
@@ -206,7 +206,7 @@ per frame. The cost has not been measured.
 | Program | What it covers |
 | --- | --- |
 | `tsr-cheats-tests` | settings, session, every cheat's rules, unit kinds, limits, damaged and foreign images, partial sets, other patches, diagnosis, and wrong implementations that must be noticed |
-| `tsr-cheats-menu-parity-tests` | F10 through the program's own overlay: the panel alone, compared vertex by vertex with Dragon's Crown Pro's, its controls, the question and Portuguese. `.\tools\test.ps1 -Group CheatsMenuParity`, with counterproofs and pictures in `build\cheats-menu-parity` |
+| `tsr-cheats-menu-parity-tests` | F10 through the program's own overlay: the panel alone, its place, size, rows and colours at several sizes and DPI, its controls, the question and Portuguese. `.\tools\test.ps1 -Group CheatsMenuParity`, with counterproofs |
 | `tsr-cheats-ui-tests` | the launcher's page and the Options menu by mouse, keyboard and controller, the question, held buttons, double clicks, lost focus, layout at 100, 125, 150 and 225% and in a window of 853x440. The frames are drawn without a window |
 
 The first runs the hooks inside the game's own instructions: on a made-up image written from the signatures, and on the real boot

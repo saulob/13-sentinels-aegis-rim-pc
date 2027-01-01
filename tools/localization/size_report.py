@@ -12,6 +12,7 @@ import json
 import re
 import subprocess
 import sys
+import unicodedata
 import zipfile
 import zlib
 from collections import Counter
@@ -237,11 +238,17 @@ def growth(now, before):
             'code': now['sections'].get('.text', 0) - before['sections'].get('.text', 0)}
 
 
+def in_ascii(text):
+    """For a terminal, whose encoding is not known: letters without their accents, and ? for what has no such letter."""
+    return unicodedata.normalize('NFKD', text.translate({0x2014: '-', 0x2013: '-'})).translate(dict.fromkeys(range(0x300, 0x370))).encode('ascii', 'replace').decode('ascii')
+
+
 def as_lines(held, before=None):
-    """The programs that are here, for the end of a build."""
+    """The programs that are here, for the end of a build, in ASCII."""
     lines = ['PT-BR: %s, %s, %s sem depuração, tradução: %s' % (name, _size(one['bytes']), _size(one['loaded']), one['translation']) for name, one in held.items() if name in PROGRAMS]
     now = held.get(WINDOWS, {})
-    return lines + (['PT-BR: %s a mais que antes da tradução, sem depuração' % _size(now['loaded'] - before['loaded'])] if before and now.get('translation') == CURRENT else [])
+    lines += ['PT-BR: %s a mais que antes da tradução, sem depuração' % _size(now['loaded'] - before['loaded'])] if before and now.get('translation') == CURRENT else []
+    return [in_ascii(line) for line in lines]
 
 
 def cache_now(cache=CACHE):
@@ -403,7 +410,6 @@ def write(report, out=OUT):
 
 
 def main():
-    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     one = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     one.add_argument('--out', default=str(OUT))
     one.add_argument('--built', action='store_true', help='only tell the size of the programs that are built')
@@ -415,7 +421,7 @@ def main():
     report = make(out=out)
     write(report, out)
     wrong = problems(report)
-    print('\n'.join('FAIL %s' % what for what in wrong[:20]) if wrong else 'size: %s' % json.dumps({key: held['aligned'] for key, held in report['embedded'].items()}))
+    print(in_ascii('\n'.join('FAIL %s' % what for what in wrong[:20])) if wrong else 'size: %s' % json.dumps({key: held['aligned'] for key, held in report['embedded'].items()}))
     return 1 if wrong else 0
 
 

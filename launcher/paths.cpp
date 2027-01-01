@@ -15,9 +15,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 
 #include "tsr_launcher.h"
 #include "game_files.h"
+#include "install_lock.h"
 #include "utf8.h"
 
 namespace fs = std::filesystem;
@@ -172,4 +174,25 @@ extern "C" int tsr_resolve_paths(const TsrPathRequest* request, TsrPaths* out) {
     return tsr::Copy(out->boot, paths.boot) && tsr::Copy(out->content_profile, paths.content_profile) &&
            tsr::Copy(out->app0, paths.app0) && tsr::Copy(out->image_dir, paths.image_dir) &&
            tsr::Copy(out->user_dir, paths.user_dir) && tsr::Copy(out->logs_dir, paths.logs_dir);
+}
+
+extern "C" int tsr_hold_game(const TsrPathRequest* request, TsrPaths* out) {
+    static std::unique_ptr<tsr::FileLock> held;
+    if (!tsr_resolve_paths(request, out)) {
+        return 0;
+    }
+    // The active version can change until its folder is held.
+    for (std::string wanted; wanted != out->app0;) {
+        wanted = out->app0;
+        held.reset();
+        held = tsr::HoldGameFolder(tsr::PathFromUtf8(wanted));
+        if (!held) {
+            std::snprintf(out->error, sizeof(out->error), "Another launcher window is changing the game files. Start the game when it is done.");
+            return 0;
+        }
+        if (!tsr_resolve_paths(request, out)) {
+            return 0;
+        }
+    }
+    return 1;
 }

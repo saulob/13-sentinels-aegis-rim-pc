@@ -10,6 +10,7 @@ import argparse
 import contextlib
 import csv
 import functools
+import hashlib
 import io
 import json
 import os
@@ -675,7 +676,12 @@ def work_is_never_lost():
     before = tree(bench.language)
     for command in ('inventory', 'extract', 'validate', 'coverage', 'parity', 'batch', 'progress', 'missing', 'duplicates', 'roundtrip', 'conflicts', 'batches', 'characters', 'glossary'):
         bench.good(command, '--fresh')
-    bench.bad('quality', says='broken rules')
+    bench.good('quality')  # the text may be of a version that is not here
+    every, inv.builds = inv.builds, lambda: [USA, USA_UPDATE]
+    try:
+        bench.bad('quality', says='broken rules')
+    finally:
+        inv.builds = every
     bench.good('review')
     want(tree(bench.language) == before, 'reading the game again changes the translations')
     bench.good('batch', 'next', '--table', 'tips')
@@ -1202,6 +1208,52 @@ def drawn_elsewhere(source=None):
         source = '\n'.join(file.read_text(encoding='utf-8') for file in files)
     not_used = {'%d / %d unlocked', '%d / %d unlocked     %d / %d G'}  # of a list the port draws itself
     return (set(re.findall(r'(?:\bT|\bTranslate|\bAccentButton)\("([^"]+)"', source)) | set(re.findall(r'"((?:Not available|The game is still)[^"]*)"', source))) - not_used
+
+
+def composed(expression):
+    """A C++ sum of texts and values as a row of the port's table: "no " + path is "no %s"."""
+    parts, depth, begin = [], 0, 0
+    for match in re.finditer(port_texts.LITERAL + r'|[(\[{]|[)\]}]|\+', expression):
+        sign = match.group(0)
+        depth += (sign in '([{') - (sign in ')]}')
+        if sign == '+' and not depth:
+            parts.append(expression[begin:match.start()])
+            begin = match.end()
+    whole = [port_texts.JOINED.fullmatch(part.strip()) for part in parts + [expression[begin:]]]
+    return ''.join(port_texts._unescaped(''.join(re.findall(port_texts.LITERAL, part.group(0)))) if part else '%s' for part in whole)
+
+
+def reasons_of(source):
+    """The reasons a source of the mods returns to be shown: whole sentences and those put together with values."""
+    quoted = port_texts.LITERAL
+    found = re.finditer(r'\breturn\s+((?:' + quoted + r'|[^";{}])*);|\bExclude\(\w+,\s*((?:' + quoted + r'|[^";{}])*)\);', port_texts._without_comments(source))
+    texts = {composed(match.group(1) or match.group(3)) for match in found if '"' in (match.group(1) or match.group(3) or '')}
+    return {text for text in texts if ' ' in text.replace('%s', '') and '\n' not in text}
+
+
+def told_by_the_loader(source):
+    """What src/loader.c says in the launcher's window about a processor that cannot run the game."""
+    return set(re.findall(r'snprintf\((?:cause|advice),\w+,"([^"]+)"', source))
+
+
+def nothing_of_the_port_stays_in_english(kept=port_texts.kept, reviewed=port_texts.reviewed):
+    """With what was decided about the port itself: `main` leaves the made-up project without it."""
+    have = set(port_texts.pairs())
+    record = lambda text: 'port-%s-0' % hashlib.sha256(text.encode('utf-8')).hexdigest()[:10]
+    undecided = lambda table: sorted(text for text in port_texts.collect() if text not in table and record(text) not in kept())
+    want(not undecided(have), 'texts of the port nobody decided about: %s' % undecided(have))
+    choice = 'You can also choose OpenGL under Display > Renderer; it does not use Vulkan.'
+    want(undecided(have - {choice}) == [choice], 'a text with a sign that has no translation is noticed')
+    want(sorted(have - reviewed()) == [], 'translations of the port nobody read: %s' % sorted(have - reviewed()))
+    want(len(kept()) >= 144, 'texts of the log and of the reports are no longer kept: %d' % len(kept()))
+    loader = told_by_the_loader((ROOT / 'src' / 'loader.c').read_text(encoding='utf-8'))
+    want(len(loader) == 4 and loader <= have, 'what the loader tells of the processor: %s' % sorted(loader - have))
+    mods = set().union(*(reasons_of(file.read_text(encoding='utf-8')) for file in (ROOT / 'launcher' / 'mods').glob('*.cpp')))
+    want(len(mods) > 15 and mods <= have, 'reasons of the mods without a translation: %s' % sorted(mods - have))
+    made = 'if (a) return "no " + name(b + "x") + " in " + c; // return "not this one"\nExclude(it, "it " \n "stops"); return "";'
+    want(reasons_of(made) == {'no %s in %s', 'it stops'}, 'the reasons of a source: %s' % reasons_of(made))
+    dialogs = set(re.findall(r'"(New save|Save game|Load game|Delete save)"', (ROOT / 'src' / 'runtime_services.c').read_text(encoding='utf-8')))
+    want(len(dialogs) == 4 and dialogs <= have, 'the titles of the save list')
 
 
 def port_texts_are_found():
@@ -2307,6 +2359,7 @@ SCENARIOS = (
     (228, 'the logs, their regressions and the work list', logs_are_read),
     (229, 'mods with the translation\'s files', mods_are_listed),
     (230, 'the port\'s own texts', port_texts_are_found),
+    (233, 'no text of the port is left in English', nothing_of_the_port_stays_in_english),
     (231, 'the whole run, and the game\'s files as they were', the_game_stays_its_players),
     (232, 'compiled scripts', scripts_are_refused),
     (601, 'waits of a random length, in every route of an update', chance_waits_are_read),

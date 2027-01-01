@@ -112,7 +112,11 @@ inline LONG WINAPI Seen(EXCEPTION_POINTERS* pointers) {
     Tell(record.ExceptionCode, kind, access ? record.ExceptionInformation[1] : 0, c.Rip, c.Rsp, registers);
     return EXCEPTION_CONTINUE_SEARCH;
 }
-inline void Watch() { SetUnhandledExceptionFilter(Seen); }
+inline bool watching = false;
+inline void Watch() {
+    watching = true;
+    SetUnhandledExceptionFilter(Seen);
+}
 // Before any frame is looked for: guest code has no unwind data, and a crash in it may never reach the filter above.
 inline LONG WINAPI SeenFirst(EXCEPTION_POINTERS* pointers) {
     const DWORD code = pointers->ExceptionRecord->ExceptionCode;
@@ -140,7 +144,11 @@ inline void Seen(int number, siginfo_t* info, void* context) {
     std::signal(number, SIG_DFL);
     raise(number);
 }
+// Once: a program that answers faults of its own puts its handler over this one and hands on what it leaves.
+inline bool watching = false;
 inline void Watch() {
+    if (watching) return;
+    watching = true;
     static char stack[1 << 16];
     const stack_t own{.ss_sp = stack, .ss_flags = 0, .ss_size = sizeof(stack)};
     sigaltstack(&own, nullptr);

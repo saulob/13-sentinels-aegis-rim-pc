@@ -71,8 +71,9 @@ public:
 
     // A damaged file is set aside, not overwritten, and the history starts empty.
     void Load();
-    // Written to a new file and moved into place, so an interrupted save leaves the previous history.
-    bool Save() const;
+    // Written to a new file and moved into place, so an interrupted save leaves the previous history. What another launcher
+    // saved meanwhile is taken in first: its new reports, its newer statuses and the reports it removed.
+    bool Save();
 
     const std::vector<TrackedReport>& reports() const { return reports_; }
     bool HasUnseen() const;
@@ -98,9 +99,12 @@ public:
 
 private:
     TrackedReport* Find(std::string_view ticket);
+    void TakeInSaved();
+    void RememberSaved();
 
     std::filesystem::path file_;
     std::vector<TrackedReport> reports_;
+    std::vector<std::string> removed_, saved_; // tickets: removed here, and in the file when it was last read or written
 };
 
 } // namespace tsr

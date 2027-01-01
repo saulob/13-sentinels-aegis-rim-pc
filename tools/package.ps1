@@ -16,7 +16,7 @@
   Only checks an existing staged folder, then exits.
 .EXAMPLE
   .\tools\package.ps1
-  .\tools\package.ps1 -VerifyOnly dist\13SentinelsAegisRimPC-v0.1.0-windows-x64
+  .\tools\package.ps1 -VerifyOnly dist\13SentinelsAegisRimPC-v0.2.0-windows-x64
 #>
 [CmdletBinding()]
 param(
@@ -86,13 +86,13 @@ $RetiredPrograms = @('13_sentinels_launcher.exe')
 # The installed updater refuses a later package without these (required_staged_files in launcher\update_config.cpp).
 $UpdaterRequiredFiles = @('13_sentinels_aegis_rim.exe', 'trg-updater.exe', 'SDL3.dll', 'libc++.dll')
 $AssetFiles = @('assets\launcher\header-art.png', 'assets\launcher\sponsor-heart.png')
-$ForbiddenNames = @('game', 'user', 'logs', 'cache', 'build', 'prepared', 'extracted', 'image', 'sce_sys', 'sce_module',
-    'eboot.bin', 'param.sfo', 'tsr.ini', 'boot.bin', 'content.bin', 'image.json', 'imports.json', 'symbols')
-$ForbiddenPatterns = @('*.pkg', '*.pdb', '*.debug', '*.log', '*.dmp', '*.ini', '*.bin', '*.self', '*.sprx', '*.prx',
+$ForbiddenNames = @('game', 'user', 'logs', 'cache', 'build', 'prepared', 'extracted', 'image', 'work', 'trophy', 'savedata', 'sce_sys', 'sce_module',
+    'eboot.bin', 'param.sfo', 'tsr.ini', 'boot.bin', 'content.bin', 'image.json', 'imports.json', 'bug_reports.json', 'symbols')
+$ForbiddenPatterns = @('*.pkg', '*.pdb', '*.debug', '*.log', '*.dmp', '*.ini', '*.bin', '*.dat', '*.self', '*.sprx', '*.prx',
     '*.elf', '*.cpk', '*.sfo', '*.json', '*.spv', '*.pipeline_cache', '*.obj', '*.o', '*.a', '*.lib', '*.tmp', '*.bak',
-    '*.sav', '*.py', '*.ps1', '*.c', '*.cpp', '*.h')
+    '*.sav', '*.trp', '*.undo', '*.env', '*.pem', '*.key', '*.py', '*.ps1', '*.c', '*.cpp', '*.h')
 # File signatures of PS4 packages, SELF/ELF executables and CRI archives.
-$ForbiddenMagic = @{ '7F434E54' = 'PS4 package'; '4F153D1D' = 'PS4 SELF'; '7F454C46' = 'ELF executable'; '43504B20' = 'CPK archive' }
+$ForbiddenMagic = @{ '7F434E54' = 'PS4 package'; '4F153D1D' = 'PS4 SELF'; '7F454C46' = 'ELF executable'; '43504B20' = 'CPK archive'; '00505346' = 'PARAM.SFO' }
 
 # Every installed release refuses an update whose ZIP holds a path its IsProtectedRelativePath matches.
 $UpdaterRules = Get-Content -LiteralPath (Join-Path $root 'launcher\updater\update_paths.cpp') -Raw
@@ -117,7 +117,8 @@ $LocalText = New-Object System.Collections.Generic.List[string]
 foreach ($path in @($root, $env:USERPROFILE)) {
     if ($path) { $LocalText.Add($path); $LocalText.Add($path.Replace('\', '/')) }
 }
-foreach ($word in @('VisualStudio', 'DEBUG_SAULO', 'gow3', 'God of War', 'referencias-ps4', 'build\cmake', 'build/cmake')) {
+foreach ($word in @('VisualStudio', 'DEBUG_SAULO', 'gow3', 'God of War', 'referencias-ps4', 'build\cmake', 'build/cmake',
+        'BEGIN PRIVATE KEY', 'BEGIN RSA PRIVATE KEY', 'BEGIN OPENSSH PRIVATE KEY', 'github_pat_', 'TSR_BUG_REPORT_ADMIN_TOKEN')) {
     $LocalText.Add($word)
 }
 $LocalNeedles = foreach ($text in $LocalText) { $text; $Latin1.GetString([Text.Encoding]::Unicode.GetBytes($text)) }
@@ -221,7 +222,7 @@ function Test-ReleaseFolder([string]$Dir) {
         $text = $Latin1.GetString($bytes)
         foreach ($needle in $LocalNeedles) {
             if ($text.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-                $problems.Add("local path or stale name in $relative"); break
+                $problems.Add("local path, secret or stale name in $relative"); break
             }
         }
     }

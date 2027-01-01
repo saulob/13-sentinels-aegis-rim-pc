@@ -105,10 +105,11 @@ struct Letter {
     unsigned code;
     ImVec2 min, max;
     ImU32 color;
+    bool whole; // inside its clipping
 };
 
-// The letters of a list that are wholly inside their clipping, in the order they were drawn.
-inline std::vector<Letter> Letters(const List& list) {
+// The letters of a list, in the order they were drawn.
+inline std::vector<Letter> AllLetters(const List& list) {
     std::map<std::array<float, 4>, unsigned> glyphs;
     ImStableVector<ImFontBaked, 32>& baked = ImGui::GetIO().Fonts->Builder->BakedPool;
     for (int i = 0; i < baked.Size; ++i) {
@@ -131,11 +132,15 @@ inline std::vector<Letter> Letters(const List& list) {
             }
             i += 6;
             const ImVec4& clip = command.clip;
-            if (from.pos.x >= clip.x - 1 && from.pos.y >= clip.y - 1 && to.pos.x <= clip.z + 1 && to.pos.y <= clip.w + 1) {
-                letters.push_back({glyph->second, from.pos, to.pos, from.col});
-            }
+            const bool whole = from.pos.x >= clip.x - 1 && from.pos.y >= clip.y - 1 && to.pos.x <= clip.z + 1 && to.pos.y <= clip.w + 1;
+            letters.push_back({glyph->second, from.pos, to.pos, from.col, whole});
         }
     }
+    return letters;
+}
+inline std::vector<Letter> Letters(const List& list) {
+    std::vector<Letter> letters = AllLetters(list);
+    std::erase_if(letters, [](const Letter& letter) { return !letter.whole; });
     return letters;
 }
 
@@ -172,7 +177,7 @@ inline Bounds Painted(const List& list, ImU32 color) {
     return bounds;
 }
 
-// Dragon's Crown Pro's selection: its gold at 42 %.
+// The selected row: the panel's gold at 42 %.
 inline ImU32 Selection() { return ImGui::ColorConvertFloat4ToU32(ImVec4(224 / 255.0f, 187 / 255.0f, 50 / 255.0f, 0.42f)); }
 
 inline constexpr const char* kCheatNames[] = {"Infinite Health",   "Infinite EP",        "Infinite Terminal Health", "Instant Weapon Cooldown",

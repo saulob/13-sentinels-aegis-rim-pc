@@ -18,7 +18,9 @@ enum CheatsDefect {
     CHEATS_NO_QUESTION,
     CHEATS_CONFIRM_FIRST,
     CHEATS_NO_WAIT,
+    CHEATS_ESCAPE_LEAKS, /* the game reads its input again while Escape is still down */
     CHEATS_PRESS_LEAKS,
+    CHEATS_OLD_OUTCOME, /* the panel tells what an earlier request came to */
 };
 
 inline int cheats_defect = CHEATS_SOUND;

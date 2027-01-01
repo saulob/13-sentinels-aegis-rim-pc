@@ -152,6 +152,7 @@ std::string CloseHint() {
 void OpenCheatMenu() {
     state = {};
     state.list.Open();
+    max_chips_dismiss(); // what a request of an earlier menu came to
 }
 
 void CloseCheatMenu() {

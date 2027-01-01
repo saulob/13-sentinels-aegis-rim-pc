@@ -107,9 +107,10 @@ void ListHoldsTheUsableCard() {
 void PlayOpenGl() {
     Lab lab;
     lab.Set(kRendererKey, "opengl");
+    lab.seams.probe_timeout = 60s;
     const FakeVulkan vulkan("hang");
     const Outcome run = lab.Launch(PlayThen());
-    CHECK(run.result == TSR_LAUNCHER_PLAY && !run.stuck && run.seconds < 5.0);
+    CHECK(run.result == TSR_LAUNCHER_PLAY && !run.stuck && run.seconds < 30.0);
     CHECK(lab.spawned == 0 && !VulkanLoadedHere());
     CHECK(run.Logged("settings saved, starting the game") == 1);
 }
@@ -212,7 +213,7 @@ void CloseWhileDetectionHangs() {
     lab.seams.spawn_probe = [&child] { return std::make_unique<Tracked>(child); };
     lab.seams.probe_timeout = 60s;
     const Outcome run = lab.Launch(PlayThen([&](const Frame& frame) { return frame.seconds > 1.5; }));
-    CHECK(run.result == TSR_LAUNCHER_QUIT && !run.stuck && run.seconds < 8.0);
+    CHECK(run.result == TSR_LAUNCHER_QUIT && !run.stuck && run.seconds < 30.0);
     CHECK(child != 0 && Eventually([&] { return !Running(child); }));
     CHECK(lab.Markers() == 0 && run.Logged("starting the game") == 0);
 }

@@ -6,6 +6,7 @@
 #include <deque>
 #include <fstream>
 #include <initializer_list>
+#include <memory>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -17,6 +18,8 @@
 #include "tsr_resolution.h"
 #include "game_files.h"
 #include "game_process.h"
+#include "install_fs.h"
+#include "install_lock.h"
 #include "utf8.h"
 #include "language_support.h"
 #include "localization/ui_text.h"
@@ -226,6 +229,20 @@ bool LauncherSettings::Save() {
     return true;
 }
 
+static std::filesystem::path LockOf(const std::filesystem::path& file) {
+    std::filesystem::path lock = file;
+    lock += ".lock";
+    return lock;
+}
+
+// True too when there is no file yet.
+static bool Readable(const std::filesystem::path& file) {
+    constexpr uint64_t kMost = 16u << 20;
+    std::vector<uint8_t> bytes;
+    installfs::FsError error;
+    return installfs::KindOf(file) == installfs::EntryKind::kMissing || installfs::ReadWholeFile(file, kMost, bytes, error);
+}
+
 bool LauncherSettings::SaveNow(const Values& values) {
     if (!WriteFile(values)) {
         return false;
@@ -245,9 +262,34 @@ void LauncherSettings::ResetToDefaults() {
     }
 }
 
+bool LauncherSettings::UpdateNow(const std::string& key, const std::function<std::string(const std::string& stored)>& change, Values values) {
+    const std::unique_ptr<FileLock> lock = WaitForLock(LockOf(file_));
+    if (!lock || !Readable(file_)) {
+        return false;
+    }
+    values[key] = change(trg::TextFileSettings(Utf8(file_)).Get(key));
+    if (!WriteLocked(values)) {
+        return false;
+    }
+    for (const auto& [name, value] : values) {
+        saved_[name] = value;
+        pending_[name] = value;
+    }
+    return true;
+}
+
 bool LauncherSettings::WriteFile(const Values& changes) {
     std::error_code ec;
     std::filesystem::create_directories(file_.parent_path(), ec);
+    const std::unique_ptr<FileLock> lock = WaitForLock(LockOf(file_));
+    return lock && WriteLocked(changes);
+}
+
+bool LauncherSettings::WriteLocked(const Values& changes) {
+    if (!Readable(file_)) {
+        return false; // writing would lose every setting in it
+    }
+    std::error_code ec;
     if (!std::filesystem::exists(file_, ec)) {
         std::ofstream(file_) << kFileHeader;
     }

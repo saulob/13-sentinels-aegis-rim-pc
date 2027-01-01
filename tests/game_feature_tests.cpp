@@ -312,6 +312,11 @@ std::string ProfileProblems(const fs::path& app0, const GameBuild& build) {
     return problems;
 }
 
+void Proved(const GameBuild& build, std::string& all) {
+    all += (all.empty() ? "" : ", ") + BuildKey(build);
+    std::printf("coverage: Xbox icons and voices in the game's archives | %s\n", BuildKey(build).c_str());
+}
+
 // Every build as it is here: a whole game in its folder, anything less with the archives its packages have.
 void InstalledGames() {
     size_t in_place = 0, with_packages = 0;
@@ -332,7 +337,7 @@ void InstalledGames() {
             const PromptState state = InstalledPromptState(app0, build, XboxPromptsPatch(build));
             std::printf("note: the installed %s shows %s icons\n", build.label, state == PromptState::kPlayStation ? "PlayStation" : state == PromptState::kXbox ? "Xbox" : "another patch's");
             in_place += problems.empty();
-            if (problems.empty()) proved += (proved.empty() ? "" : ", ") + BuildKey(build);
+            if (problems.empty()) Proved(build, proved);
             continue;
         }
         if (installation.state == Installed::kPart) {
@@ -347,7 +352,7 @@ void InstalledGames() {
         const fixture::About about(std::string(build.label) + " from " + game.Sources() + ": " + problems);
         CHECK(problems.empty());
         with_packages += problems.empty();
-        if (problems.empty()) proved += (proved.empty() ? "" : ", ") + BuildKey(build);
+        if (problems.empty()) Proved(build, proved);
     }
     std::printf("note: Icons and voices %zu/%zu: %s\n", in_place + with_packages, SupportedBuilds().size(), proved.empty() ? "none" : proved.c_str());
     std::printf("note: %zu whole games in place, %zu versions with the archives of their packages\n", in_place, with_packages);

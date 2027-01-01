@@ -526,12 +526,27 @@ const std::vector<Compared>& Comparisons() {
     }();
     return all;
 }
+// The layouts that are not here, each by its build and language.
+std::string MissingLayouts() {
+    static const std::string missing = [] {
+        std::string text;
+        for (const char* const key : kBuilds) {
+            const GameBuild& build = BuildOf(key);
+            for (const std::string& language : Languages(build)) {
+                const official::Found found = official::Find(build, "GUI/title.mbs", {language});
+                if (found.bytes.empty()) text += (text.empty() ? "" : "; ") + std::string(key) + " " + language + ": " + found.why;
+            }
+        }
+        return text;
+    }();
+    return missing;
+}
 void Compare(const std::function<bool(const Compared&)>& holds) {
     for (const Compared& one : Comparisons()) {
         const About about(one.name);
         CHECK(holds(one));
     }
-    if (Comparisons().empty()) Skip("no official GUI/title.mbs of any build is here");
+    if (!MissingLayouts().empty()) Skip("GUI/title.mbs is not here for " + MissingLayouts());
 }
 void OnlyOriginal() { Compare([](const Compared& c) { return c.original != 0; }); }
 void OnlyExitGame() { Compare([](const Compared& c) { return c.exit_game != c.original; }); }

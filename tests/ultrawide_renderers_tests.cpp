@@ -1,6 +1,8 @@
 // The commands with which Vulkan, OpenGL and Direct3D 11 put a finished frame into the window, recorded from the presenters'
 // own code and carried out by a small painter that keeps the rules a driver has: scissor, viewport, masks, blits. What it
 // cannot show is a real driver's filtering and the image on a monitor.
+#include "ultrawide_scene_rules.h"
+
 #include "announced.h"
 
 #include <array>
@@ -355,8 +357,8 @@ Problems WindowProblems(const Seen& seen, Size picture, bool stretch) {
     return problems;
 }
 
-constexpr Size kPictures[] = {{1920, 1080}, {2580, 1080}, {3440, 1440}, {3840, 1080}, {1920, 1200}, {1440, 1080}};
-constexpr Size kWindows[] = {{1518, 640}, {1920, 810}, {1920, 1080}, {3440, 1440}, {1280, 800}, {1024, 768}, {2560, 720}, {720, 1280}};
+constexpr Size kPictures[] = {{1920, 1080}, {2580, 1080}, {3440, 1440}, {3840, 1080}, {1920, 1200}, {1440, 1080}, {2592, 1080}, {4096, 1152}};
+constexpr Size kWindows[] = {{1518, 640}, {1920, 810}, {2560, 1440}, {3414, 1440}, {5120, 1440}, {1920, 1080}, {3440, 1440}, {1280, 800}, {1024, 768}, {2560, 720}, {720, 1280}};
 
 void EveryWindow(Api api, bool stretch) {
     for (const Size picture : kPictures) {
@@ -475,6 +477,58 @@ void Covered() {
         }
     }
 }
+// What the code of each build asks for a scene and for a 16:9 page, as each renderer puts it in the window, with the sides
+// covered as the overlay covers them.
+void EveryBuild() {
+    constexpr TsrSize kDisplays[] = {{2560, 1600}, {3440, 1440}, {3414, 1440}, {3840, 1600}, {5120, 1440}};
+    size_t missing = 0;
+    for (const tsr::GameBuild& build : tsr::SupportedBuilds()) {
+        const std::string key = tsr::BuildKey(build), boot = lab::BootOf(key);
+        if (boot.empty()) {
+            ++missing;
+            continue;
+        }
+        scene::WideGame game(lab::WideFormOf(tsr::CodeBuildKey(build)), &boot);
+        for (const TsrSize display : kDisplays) {
+            TsrViewChoice choice{TSR_ASPECT_ORIGINAL, 1, 1};
+            for (int i = 0; i < TSR_ASPECT_COUNT; ++i) {
+                const double named = double(tsr_aspects[i].width) / tsr_aspects[i].height, shape = double(display.width) / display.height;
+                if (i != TSR_ASPECT_ORIGINAL && std::abs(shape / named - 1) <= 0.03) choice.aspect = i;
+            }
+            const TsrSize target = tsr_view_select(&choice, &tsr_resolutions[tsr_resolution_index("native")], display, {}).target;
+            const About about(key + ", " + Named({target.width, target.height}));
+            REQUIRE(choice.aspect != TSR_ASPECT_ORIGINAL && game.Install(target));
+            const auto asked = [&](bool world) {
+                scene::Begin(game, world);
+                return float(scene::End(game, world));
+            };
+            const float page = asked(false), wide = asked(true);
+            CHECK(std::abs(page - TsrPicture::kOriginalShape) < 0.01f && wide == 0);
+            const Size size{target.width, target.height}, window{display.width / 4, display.height / 4};
+            const Image frame = Frame(size);
+            for (const Api api : kApis) {
+                const About which(NameOf(api));
+                const Seen seen = Present(api, frame, window, false);
+                Expect(WindowProblems(seen, size, false));
+                TsrPicture::SideCover cover;
+                int uncovered = 0;
+                for (const float now : {page, wide, wide, wide, page}) {
+                    Image screen = seen.screen;
+                    const float kept = cover.Kept(now, float(Shape(size)));
+                    CoverSides(screen, size, kept);
+                    const std::optional<Area> side = PlaceOf(screen, kSide);
+                    uncovered += side.has_value();
+                    CHECK(!side || (now == wide && std::max(double(side->width) / window.width, double(side->height) / window.height) > 0.98));
+                    CHECK(PlaceOf(screen, kInk) == PlaceOf(seen.screen, kInk));
+                    cover.Shown(now, float(Shape(size)));
+                }
+                CHECK(uncovered == 1); // the third picture of the scene, once those before it were shown
+            }
+        }
+        for (const Api api : kApis) std::printf("coverage: True Ultrawide and True Aspect Ratio, %s | %s\n", NameOf(api), key.c_str());
+    }
+    lab::MissingImages(missing, tsr::SupportedBuilds().size());
+}
 // A fade or a mask the game drew over its whole picture is whole in the window: no line of another brightness.
 void Fades() {
     for (const Api api : kApis) {
@@ -571,6 +625,7 @@ constexpr Scenario kScenarios[] = {
     {935, "a run that changes its window and its render resolution, and the time before the first frame", Changing},
     {936, "black sides beside an unknown title over each renderer's picture, and none over a scene", Covered},
     {937, "fades and masks over the whole picture stay whole", Fades},
+    {1105, "the nine builds' own code in the three renderers: scenes wide, pages between black sides", EveryBuild},
     {938, "the presenters use these commands", Wired},
     {939, "counterproofs: a scissor left on, a zoom, a stretch, no clear, a blit outside, a call Direct3D 11 lacks", Defects},
 };

@@ -1240,6 +1240,19 @@ static int told_by_constant(const void *context, size_t site) {
 
 static uint32_t called_function(const void *context, size_t site) { return draws_picture(site) ? ((const Searched *)context)->picture : 0; }
 
+/* The place right behind the code that leads to it in a known form, when the image has that code once. A short lead is common to
+ * unrelated code. */
+static uint32_t behind_lead(const uint8_t *image, uint64_t size, const Pattern *known) {
+    enum { SHORTEST_LEAD = 10 };
+    Pattern lead = *known;
+    size_t fixed = 0;
+    uint32_t place = 0;
+    lead.length = known->site;
+    for (size_t i = 0; i < lead.length; ++i) fixed += lead.code[i] != CODE_ANY;
+    if (fixed < SHORTEST_LEAD || lead.code[0] == CODE_ANY || find_all(image, size, &lead, &place, 1) != 1) return 0;
+    return place + (uint32_t)lead.length;
+}
+
 /* The places the bytes of no known form lead to, by their structure. */
 static void find_shapes(const uint8_t *image, uint64_t size, const CodeReferences *references, const Pattern best[WIDE_SITE_COUNT],
                         CodeShapePlace places[kPlaceCount]) {
@@ -1260,6 +1273,16 @@ static void find_shapes(const uint8_t *image, uint64_t size, const CodeReference
     }
     const CodeShapeSearch search = {kFormCount, WIDE_SITE_COUNT, kPlaceCount, &shapes[0][0], kBuildCount, known_place, &searched, learn_places, place_fits, called_function, call_number, told_by_constant};
     if (patterns) code_shape_find(image, size, &search, places);
+    for (unsigned site = 0; patterns && site < WIDE_SITE_COUNT; ++site) {
+        uint32_t at = 0;
+        int agree = 1;
+        for (size_t i = 0; places[site].how == CODE_FOUND_NOT && i < kFormCount; ++i) {
+            const uint32_t behind = shapes[i][site].code ? behind_lead(image, size, &patterns[i][site]) : 0;
+            agree = agree && (!at || !behind || at == behind);
+            if (behind) at = behind;
+        }
+        if (at && agree && place_fits(&searched, site, at)) places[site] = (CodeShapePlace){CODE_FOUND_STRUCTURE, at, 0, 0, 0, 0, 0};
+    }
     free(patterns);
 }
 

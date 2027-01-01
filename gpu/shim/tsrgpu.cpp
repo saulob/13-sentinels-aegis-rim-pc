@@ -364,6 +364,10 @@ extern "C" int tsrgpu_overlay_captures_input(void) {
     return TsrOverlay::CapturesInput() ? 1 : 0;
 }
 
+extern "C" uint32_t tsrgpu_overlay_captures(void) {
+    return TsrOverlay::Captures();
+}
+
 extern "C" int tsrgpu_latency_trace_enabled(void) {
     return TsrLatencyTrace::enabled ? 1 : 0;
 }

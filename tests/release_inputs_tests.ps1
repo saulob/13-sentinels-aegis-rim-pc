@@ -44,6 +44,52 @@ function Invoke-Mirror([string]$Name, [string]$Environment) {
     if ($LASTEXITCODE -ne 0) { throw "mirror_checkout failed with exit code $LASTEXITCODE" }
     return Join-Path $folder 'mirror'
 }
+
+# What only the refusals of the Linux package name, apart from what only a Linux system has.
+function Get-LinuxOnlyRefusals([string]$Windows, [string]$Linux) {
+    $list = { param($text, $name) @([regex]::Matches([regex]::Match($text, "(?s)\`$$name = @\((.+?)\)").Groups[1].Value, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value }) }
+    $types = & $list $Windows 'ForbiddenPatterns'
+    $names = & $list $Windows 'ForbiddenNames'
+    $magic = [regex]::Match($Windows, '(?m)^\$ForbiddenMagic = .+$').Value
+    foreach ($type in [regex]::Match($Linux, "(?m)^forbidden_patterns='\\\.\((.+)\)\$'").Groups[1].Value -split '\|') { if ("*.$type" -notin $types) { "*.$type" } }
+    foreach ($name in [regex]::Match($Linux, "(?m)^forbidden_names='\^\((.+)\)\$'").Groups[1].Value -split '\|') {
+        if ($name -notmatch '\*|_layer|^icd' -and $name.Replace('\', '') -notin $names) { $name }
+    }
+    foreach ($found in [regex]::Matches($Linux, '(?m)^\s+([0-9a-f]{8})\) problem ')) { if ($magic -notmatch "'$($found.Groups[1].Value)'") { $found.Groups[1].Value } }
+}
+
+function Test-SameRefusals {
+    $windows = Get-Content -LiteralPath (Join-Path $root 'tools\package.ps1') -Raw
+    $linux = Get-Content -LiteralPath (Join-Path $root 'tools\package-linux.sh') -Raw
+    $missing = @(Get-LinuxOnlyRefusals $windows $linux)
+    Check ($missing.Count -eq 0) "the Windows package refuses all that the Linux one does: $($missing -join ', ')"
+    foreach ($item in @(@("'*.trp', ", '*.trp'), @("'savedata', ", 'savedata'), @("'00505346'", '00505346'))) {
+        Check ((@(Get-LinuxOnlyRefusals $windows.Replace($item[0], '') $linux) -join ' ') -ceq $item[1]) "counterproof: $($item[1]) missing in the Windows package is noticed"
+    }
+}
+
+# The real files a release's tests use: the places of the checkout, cache\test-paths.txt over them, the environment over both.
+function Test-ReleaseTestPaths {
+    $names = 'TSR_TEST_GAMES', 'TSR_TEST_LOCALIZATION', 'TSR_TEST_PACKAGES', 'TSR_TEST_MOD_PACKAGE'
+    $kept = @{}
+    foreach ($name in $names) { $kept[$name] = [Environment]::GetEnvironmentVariable($name) }
+    $tree = Join-Path $scratch 'test paths'
+    $told = { (Get-ReleaseTestPaths $tree).GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value.Replace($tree, ''))" } }
+    try {
+        foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $null) }
+        New-Item -ItemType Directory -Force (Join-Path $tree 'cache'), (Join-Path $tree 'my packages'), (Join-Path $tree 'other') | Out-Null
+        Check (@(& $told).Count -eq 0) 'without real files none is named'
+        New-Item -ItemType Directory -Force (Join-Path $tree 'game\prepared'), (Join-Path $tree 'cache\localization') | Out-Null
+        Check ((@(& $told) -join ' ') -ceq 'TSR_TEST_GAMES=\game\prepared TSR_TEST_LOCALIZATION=\cache\localization') 'the places of the checkout are found'
+        [IO.File]::WriteAllLines((Join-Path $tree 'cache\test-paths.txt'), [string[]]@('# mine', " TSR_TEST_PACKAGES = $tree\my packages ", "TSR_TEST_MOD_PACKAGE=$tree\absent.pkg", "TSR_TEST_SECRET=$tree\other"))
+        Check ((@(& $told) -join ' ') -ceq 'TSR_TEST_GAMES=\game\prepared TSR_TEST_LOCALIZATION=\cache\localization TSR_TEST_PACKAGES=\my packages') 'the list adds a folder with spaces; an absent file and an unknown name are left out'
+        [Environment]::SetEnvironmentVariable('TSR_TEST_PACKAGES', (Join-Path $tree 'other'))
+        Check ((@(& $told) -join ' ') -cmatch 'TSR_TEST_PACKAGES=\\other$') 'the environment goes first'
+    } finally {
+        foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $kept[$name]) }
+    }
+}
+
 function Test-MirrorPossible {
     if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) { return $false }
     try { $null = & wsl.exe -d UbuntuBuild --exec /bin/sh -c 'command -v rsync' 2>&1 } catch { return $false }
@@ -160,6 +206,8 @@ try {
     Check ($linuxNames -and 'cache' -match $linuxNames -and 'cached' -notmatch $linuxNames) 'tools\package-linux.sh refuses a file or folder named cache'
     Check ('cache' -notmatch $linuxNames.Replace('|cache|', '|')) 'counterproof: without the name it would not'
     Check ($windowsNames -match "'cache'") 'tools\package.ps1 refuses a file or folder named cache'
+    Test-SameRefusals
+    Test-ReleaseTestPaths
 } finally {
     Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
 }

@@ -1,6 +1,7 @@
 // Issues 3 and 5: the two Asian editions of CUSA18093. The one with VERSION 01.02 is recognized and never installed; as
 // if it had been validated, a made-up tenth build shows that both can be installed without disturbing each other.
-#include "edition_lab.h"
+#include "edition_real.h"
+#include "real_files.h"
 
 #include <chrono>
 
@@ -231,7 +232,7 @@ void ReportedModules() {
         CHECK(std::string_view(kBundledModules[i]) == reported.name && std::string_view(edition.modules[i]) == reported.sha256);
         CHECK(BuildsWithModule(i, reported.sha256).empty());
         for (const GameBuild& build : SupportedBuilds()) {
-            const fs::path real = SourceFolder() / "game" / "prepared" / build.folder / "sce_module" / reported.name;
+            const fs::path real = realfiles::PreparedGames() / build.folder / "sce_module" / reported.name;
             if (Exists(real)) {
                 ++compared;
                 CHECK(Sha256Hex(real) != reported.sha256);
@@ -902,10 +903,15 @@ void OnlyTheseIssues() {
         CHECK(Count(runner, "' '" + program + "'),") == 1);
     }
 #ifdef _WIN32
-    const Plan other = Listed("4,7,12", "", "", "3 issue(s), 10 test(s)");
-    for (const auto& [platform, named] : other) {
+    std::set<std::string> named;
+    for (const int issue : {4, 7, 12}) {
+        named.insert(programs[issue].begin(), programs[issue].end());
+    }
+    const Plan other = Listed("4,7,12", "", "", "3 issue(s), " + std::to_string(2 * named.size()) + " test(s)");
+    for (const auto& [platform, listed] : other) {
+        CHECK(std::set<std::string>(listed.begin(), listed.end()) == named);
         for (const std::string& program : kPrograms) {
-            CHECK(std::find(named.begin(), named.end(), program) == named.end());
+            CHECK(std::find(listed.begin(), listed.end(), program) == listed.end());
         }
     }
 #endif
@@ -946,7 +952,7 @@ void OneLog() {
                       validation = Read(SourceFolder() / "tools" / "_validation.ps1");
     CHECK(Count(runner, "$code = Invoke-CompactScript $PSCommandPath $forwarded $scope") == 1);
     CHECK(Count(runner, "exit $code") == 1);
-    CHECK(Count(runner, "exit (Invoke-IssueTests $plan $TimeoutSeconds)") == 1);
+    CHECK(Count(runner, "exit (Invoke-IssueTests $plan $TimeoutSeconds ") == 1);
     CHECK(Count(issues, "function Invoke-IssueTests(") == 1);
     CHECK(Count(validation, "[Console]::WriteLine(\"Log: $($v.Path)\")") == 1);
 }

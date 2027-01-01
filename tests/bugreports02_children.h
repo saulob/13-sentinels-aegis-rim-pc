@@ -21,6 +21,7 @@ Child RunProgram(const std::string& program, const std::string& arguments) {
     command = "\"" + command + "\"";
 #endif
     std::fflush(stdout);
+    large_blocks::GiveBack();
     Child child;
     child.status = std::system(command.c_str());
 #ifndef _WIN32

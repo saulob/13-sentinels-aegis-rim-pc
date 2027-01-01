@@ -427,6 +427,9 @@ int main(int argc, char** argv) {
     TestReleaseNames();
     std::string text;
     for (const std::string& line : contract) text += line + "\n";
+    if (const char* const images = std::getenv("TSR_TEST_IMAGES"); !images || !*images) {
+        std::printf("skipped: where the features land in the real boot images (TSR_TEST_IMAGES)\n");
+    }
     if (contract_file) {
         std::ofstream(contract_file, std::ios::binary) << text;
         std::printf("feature contract: %s (%zu lines, sha256 %s)\n", contract_file, contract.size(), trg::update::Sha256Hex(text).c_str());

@@ -9,6 +9,7 @@
 #include <streambuf>
 
 #include "announced.h"
+#include "cheat_sites.h"
 #include "json_lite.h"
 #include "localization/picture_pack.h"
 #include "ptbr_real_files.h"
@@ -621,6 +622,12 @@ void StartOn(const GameBuild& build, const TextLanguage& language, bool first_ba
         const std::span<const uint8_t> page = std::span<const uint8_t>(boot->bytes).subspan(size_t(place.address), mods::kGlyphPageSize);
         for (const uint32_t code : LettersOf(kBrazilian)) CHECK(HasLetter(page, code));
     }
+    CodeSurvey cheats{}; // the letters go into the image: the code the cheats need is as it was
+    cheat_sites_survey(boot->bytes.data(), boot->size, &cheats);
+    CHECK(cheats.validated && !cheats.problem[0]);
+    // What only the update's package has is compared by PicturesOfUpdates, out of TSR_TEST_PACKAGES.
+    const char* const packages = std::getenv("TSR_TEST_PACKAGES");
+    if (first_batch && (!in_the_package || (packages && *packages))) std::printf("coverage: Portuguese (Brazil) in place of %s: texts, pictures and letters | %s\n", std::string(language.key).c_str(), key.c_str());
     std::printf("note: %s in %s: %zu texts in %zu tables, prepared in %s ms with %s bytes\n", key.c_str(), std::string(language.key).c_str(), replaced, loaded.texts.size(),
                 FieldOf(summary[0], "PreparationTimeMs").c_str(), FieldOf(summary[0], "MemoryBytes").c_str());
 }
@@ -654,6 +661,11 @@ void FirstBatchOnRealGames() {
     }
 }
 
+bool IsTitleOf(const TextLanguage& language, const std::vector<uint8_t>& texture) {
+    const std::string art = TitleTextureFacts(texture).back();
+    return art.find("the art of " + std::string(language.key) + " fits") != std::string::npos && art.find("ptbr-") == std::string::npos;
+}
+
 // The game started in each of its own languages, with the translation in the program and not chosen: no archive is laid
 // over, no byte of the code or of a file changes, and the title's art is taken for that language's.
 void OfficialLanguageStays(const GameBuild& build) {
@@ -675,6 +687,7 @@ void OfficialLanguageStays(const GameBuild& build) {
         const std::string log = printed.End();
         CHECK(told == -1 && covered.empty() && !SessionLog() && !tsr_ptbr_texts() && LinesOf(log, "PTBR").empty());
         CHECK(std::equal(code.begin(), code.end(), boot->bytes.begin(), boot->bytes.end()));
+        std::printf("coverage: Official %s: nothing of the translation in it | %s\n", std::string(language.key).c_str(), BuildKey(build).c_str());
         if (playable->made) continue; // an update that is not installed: its other languages were not taken out
         LanguageArchives game;
         std::string error;
@@ -684,8 +697,7 @@ void OfficialLanguageStays(const GameBuild& build) {
         }
         const LanguageArchives::Entry title = game.Find("gui/title.ftx");
         REQUIRE(bool(title));
-        const std::string art = TitleTextureFacts(title.archive->original.Read(*title.entry)).back();
-        CHECK(art.find("the art of " + std::string(language.key) + " fits") != std::string::npos && art.find("ptbr-") == std::string::npos);
+        CHECK(IsTitleOf(language, title.archive->original.Read(*title.entry)));
     }
     CHECK(DatesOf(playable->app0) == before);
 }
@@ -735,9 +747,49 @@ void PicturesOfUpdates() {
         CHECK(without.targets.size() < pack.targets.size() && !RedrawPicture(without, PictureIcons::kOwn, redrawn) && redrawn == bytes);
         ++drawn;
     });
-    if (!archives) return Skip("the pictures of the updates: no official update in TSR_TEST_PACKAGES");
+    if (!archives) return;
     CHECK(drawn > 0);
     std::printf("note: %zu pictures of %zu archives of updates redrawn, %zu of other languages left alone\n", drawn, archives, left);
+}
+
+// The title an updated game shows: its update's when it brings one, or else its base game's, in the art of each official language.
+void TitlesOfUpdates() {
+    std::set<std::string> brought;
+    const size_t archives = EachFileOfUpdates([](const std::string& path) { return path == "gui/title.ftx"; },
+                                              [&](const std::string& archive, const std::string&, const std::vector<uint8_t>& bytes) {
+        const About about(archive);
+        bool fits = false;
+        for (const GameBuild& build : SupportedBuilds()) {
+            for (const TextLanguage& language : build.text_languages) {
+                const auto names = LanguageArchiveNames(build, language);
+                const bool holds = std::ranges::any_of(names, [&](const auto& name) { return archive == BuildKey(build) + "/" + std::string(name); });
+                if (!holds) continue;
+                fits = fits || IsTitleOf(language, bytes);
+                brought.insert(BuildKey(build) + " " + std::string(language.key));
+            }
+        }
+        CHECK(fits);
+    });
+    if (!archives) return;
+    size_t shown = 0;
+    for (const GameBuild& build : SupportedBuilds()) {
+        const GameBuild* const base = BaseBuildOf(build);
+        if (!base) continue;
+        for (const TextLanguage& language : build.text_languages) {
+            const std::string key = BuildKey(build) + " " + std::string(language.key);
+            const About about(key);
+            if (brought.contains(key)) continue;
+            const FoundFile title = FileOf(*base, "gui/title.ftx", language.key);
+            if (title.bytes.empty()) {
+                Skip("the title of " + key + ": " + title.why);
+                continue;
+            }
+            CHECK(IsTitleOf(language, title.bytes));
+            ++shown;
+        }
+    }
+    std::printf("note: %zu title pictures in %zu archives of updates, %zu of their base games\n", brought.size(), archives, shown);
+    CHECK(shown + brought.size() > 0);
 }
 
 #endif
@@ -885,6 +937,7 @@ constexpr Scenario kScenarios[] = {
     {13, "the translated batches laid over the real games", FirstBatchOnRealGames},
     {14, "the pictures that only the updates have", PicturesOfUpdates},
     {15, "the official languages of the real games", OfficialLanguagesStay},
+    {16, "the title pictures of the updates in the official languages", TitlesOfUpdates},
 #endif
 };
 
@@ -893,9 +946,9 @@ constexpr Scenario kScenarios[] = {
 int main(int argc, char** argv) {
 #ifdef TSR_PTBR_FIRST_BATCH
     // Its own program for the runner: the packs, then the translated batches alone.
-    char packs[] = "1", batch[] = "13", updates[] = "14", official[] = "15";
-    char* chosen[] = {argv[0], packs, batch, updates, official};
-    if (argc == 1) return RunAnnounced<kScenarios>("the translated batches on the real files", 5, chosen);
+    char packs[] = "1", batch[] = "13", updates[] = "14", official[] = "15", titles[] = "16";
+    char* chosen[] = {argv[0], packs, batch, updates, official, titles};
+    if (argc == 1) return RunAnnounced<kScenarios>("the translated batches on the real files", 6, chosen);
 #endif
     return RunAnnounced<kScenarios>("the translation on the real files", argc, argv);
 }

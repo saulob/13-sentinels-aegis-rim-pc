@@ -1312,7 +1312,7 @@ Output RunCommand(const std::string& command) {
     return output;
 }
 
-const std::set<std::string> kIssuePrograms = {"tsr-folder-install-tests", "tsr-install-source-tests"};
+const std::set<std::string> kIssuePrograms = {"tsr-folder-install-tests", "tsr-install-source-tests", "tsr-install-concurrency-tests"};
 
 void OnlyThisIssue() {
     const std::string tools = std::string(TSR_SOURCE_DIR) + "/tools/";

@@ -2,12 +2,22 @@
 .SYNOPSIS
   Builds and runs the focused headless tests: no window, no game launch, no audio, no network.
 .DESCRIPTION
-  Needs the build configured once by tools\build.ps1. Only the test targets of the chosen groups are built, incrementally
+  A run takes up where the earlier ones stopped, whatever they were asked for: a test that passed, on that platform, runs
+  again only when something it is made of changed since. What failed, was interrupted or never ran is run. The same command
+  goes on after Ctrl+C, a closed terminal, a restart or the end of its hour. validation.log names every result that was kept,
+  with its run, and why each of the others is repeated. Each result is on the disk before the next test starts.
+
+  A run never takes the computer over: at most four compilers and two programs, over Windows and UbuntuBuild together; a
+  quarter of the processors and 12 GB of memory in all; below normal priority. How much of that it uses follows the memory
+  that is available, looked at all the time: with less it runs less at once, with more it takes it up again, and no
+  program has to be closed for it. When nothing fits it waits and goes on by itself. After an hour nothing more starts,
+  and what is left is named.
+  docs\TESTING.md tells which limits are enforced and which are only watched.
+
+  Needs the build configured once by tools\build.ps1. Only the test targets that are to run are built, incrementally
   in the existing build folder (never cleaned); the program itself is built for tsr-ptbr-product-tests alone, which looks into
   it, and is never started. A test whose
-  target did not build fails without running, so an older executable can never pass in its place. Groups without test
-  targets (UbuntuBuild, Imports) need no build and no toolchain, and build and fetch nothing.
-
+  target did not build fails without running, so an older executable can never pass in its place. Scripts need no build.
   Every test runs even after one fails; the exit code is non-zero when any of them failed. PASS: every check the test
   owes was made. PARTIAL: the ones that ran passed and others could not run. SKIPPED: nothing of it could run here (no
   installed game). BLOCKED: a tool or the platform is missing. The summary names each check that was not made, and apart
@@ -20,44 +30,45 @@
   package and TSR_TEST_GAMES the prepared games it is tried on (game\prepared by default); both are only read. Instead of
   setting the variables, write them as NAME=path lines into cache\test-paths.txt.
 
-  -Issue runs only the test programs of the named GitHub issues, on Windows and in UbuntuBuild (WSL). The exit code is 0
-  when everything passed on both, 1 when a test failed and 3 when a platform or a test could not run.
+  Every group, issue and filter runs on Windows and in UbuntuBuild (WSL). The exit code is 0 when everything passed, now or
+  in the run it is kept from, 1 when a test failed and 3 when a platform or a test could not run or is left for the next run.
 
-  -Group BugReportAdmin alone does the same for the bug report service, its dashboard, My Reports and tools\worker.ps1.
-  -Group DisplayRuntimeLogs alone does it for the Display page's aspect settings and the "Full log" line of a run.
-  -Group FeatureParity alone does it for the features of the nine supported builds, compared build by build and renderer by
+  -Issue runs only the test programs of the named GitHub issues.
+  -Group BugReportAdmin is the bug report service, its dashboard, My Reports and tools\worker.ps1.
+  -Group DisplayRuntimeLogs is the Display page's aspect settings and the "Full log" line of a run.
+  -Group FeatureParity is the features of the nine supported builds, compared build by build and renderer by
   renderer; with the real boot images (cache\test-images) they are also installed in each of them.
-  -Group BugReports01 alone does it for the start-up crashes of reports 13S-M9BG2T and 13S-LG67LF: the Vulkan pipeline cache
+  -Group BugReports01 is the start-up crashes of reports 13S-M9BG2T and 13S-LG67LF: the Vulkan pipeline cache
   over a simulated driver.
-  -Group BugReports02 alone does it for report 13S-V7K86M: impossible guest descriptors over a simulated driver.
-  -Group BugReports03 alone does it for reports 13S-842S39, 13S-4XLDFM, 13S-KP8KE5, 13S-GLSNW7 and 13S-PWJZ7P: a European base
+  -Group BugReports02 is report 13S-V7K86M: impossible guest descriptors over a simulated driver.
+  -Group BugReports03 is reports 13S-842S39, 13S-4XLDFM, 13S-KP8KE5, 13S-GLSNW7 and 13S-PWJZ7P: a European base
   game with an unknown eboot.bin, on made-up games.
-  -Group BugReports04 alone does it for reports 13S-2HFTUB, 13S-YGD8FB and 13S-FHA699: an unsupported Asian version, repairing an
+  -Group BugReports04 is reports 13S-2HFTUB, 13S-YGD8FB and 13S-FHA699: an unsupported Asian version, repairing an
   incomplete installation, packages that cannot be read or unpacked, and the build map of an unsupported version, on
   made-up games and on the real images that are here.
-  -Group BugReports05 alone does it for report 13S-3GVHS6: the game's code as on a processor without MOVBE, BMI1 and LZCNT, with
+  -Group BugReports05 is report 13S-3GVHS6: the game's code as on a processor without MOVBE, BMI1 and LZCNT, with
   real exceptions, on made-up functions and on the real images that are here.
-  -Group BugReports06 alone does it for report 13S-MQVR5U: loops of guest shaders with OpenGL and Direct3D 11, run by an
+  -Group BugReports06 is report 13S-MQVR5U: loops of guest shaders with OpenGL and Direct3D 11, run by an
   interpreter and compiled offline, every shader of the nine builds with and without the corrections (real images that are
   here), and the renderer over a simulated ANGLE. No context, device or window.
-  -Group PR09 alone does it for pull request 9: the metadata entries of a package (npbind.dat and the others) through every way
+  -Group PR09 is pull request 9: the metadata entries of a package (npbind.dat and the others) through every way
   to install, and the trophies that need them, on made-up packages; the real ones of TSR_TEST_PACKAGES are only read.
-  -Group CheatsWindowUltrawide alone does it for the Cheats key, the window the game opens in and the wider picture of the
+  -Group CheatsWindowUltrawide is the Cheats key, the window the game opens in and the wider picture of the
   title, the scenes and the menus: the game's own code, the real images that are here and the sprite files of prepared
   games or of TSR_TEST_PACKAGES (read in place, official archives only), over a simulated desktop, with the other ultrawide,
   save thumbnail, Exit Game and save tests. What a graphics card shows is not part of it.
-  -Group LauncherNoVulkan alone does it for the launcher on systems without usable Vulkan: the graphics card detection
+  -Group LauncherNoVulkan is the launcher on systems without usable Vulkan: the graphics card detection
   over a simulated driver and in processes of its own (which crash and hang on purpose), the test's own Vulkan libraries,
   the real launcher, window host and loader.c on SDL's dummy video driver, several launchers at once, PLAY with each
   renderer, the Graphics card row, counterproofs, and the refusal of a program that needs the Vulkan loader to start.
   No graphics card, driver, window or game.
-  -Group UltrawideTitle alone does it for the title screen of a picture wider than 16:9: its layout continued in memory, the
+  -Group UltrawideTitle is the title screen of a picture wider than 16:9: its layout continued in memory, the
   frame drawn without a GPU from what a card would be given, the hooks around it, the title files of the nine builds (prepared games or TSR_TEST_PACKAGES,
   read in place) and counterproofs, with the ultrawide scene and Exit Game tests that share its code. The real
   title is then composed offline, from the frames the test wrote on Windows and in UbuntuBuild, at six sizes and with the
   opening, the logo, the menu and Exit Game, into build\ultrawide-title and checked (numpy and Pillow, on Windows);
   comparison.png there sums it up. Those are compositions from the game's textures, not captures of the running game.
-  -Group PtBrInfrastructure alone does it for the Portuguese (Brazil) translation's groundwork: corpus, letters, text tables,
+  -Group PtBrInfrastructure is the Portuguese (Brazil) translation's groundwork: corpus, letters, text tables,
   pictures, log and Text Language on made-up games, with counterproofs, and then on the prepared games and the update
   packages of TSR_TEST_PACKAGES, which are only read. The text inventory and every report go to cache\localization\pt-BR
   (texts of the game: not for sharing); the first run reads everything, later ones use the cache. No archive and no package is
@@ -92,12 +103,20 @@
   -Group PtBrRun094Fixes is the two programs that failed in run_094, whole and with all nine builds, on both platforms.
   -Group PtBrTitleAlignment is NOVO JOGO, CARREGAR JOGO and SAIR DO JOGO in the title menu: where they are, their letters and
   their light in the nine builds, on both platforms, with pictures composed offline in build\ptbr-title-alignment.
-  -Group CheatsMenuParity alone does it for the cheat panel of F10: from the window's event to what the program's own overlay
-  gives the renderer, never the Options menu, compared vertex by vertex with Dragon's Crown Pro's panel, with keyboard, mouse
-  and controller, counterproofs and the tests of the Cheats key and pages. Pictures of both panels side by side (Dragon's on
-  the left) are in build\cheats-menu-parity. No window and no game.
+  -Group CheatsMenuParity is the cheat panel of F10: from the window's event to what the program's own overlay
+  gives the renderer, never the Options menu: its place, size, rows and colours, with keyboard, mouse and controller,
+  counterproofs and the tests of the Cheats key and pages. No window and no game.
+  -Group Release020Final is the whole of version 0.2.0 on both platforms: every test of this script once, except those another
+  one of them contains, which is also what -All and no option at all run. It leaves coverage.md beside validation.log, whose end
+  has the same: each feature, renderer and language by
+  supported build and platform, as PASS, FAIL, SKIPPED (its files are not here), BLOCKED or NOT RUN; a PASS there was printed by
+  the program that checked it. A few quick checks (scripts, resources, the nine builds, the cheat panel) go before the rest of
+  any run that has them to do; a critical one that fails ends the run there and leaves the rest BLOCKED.
+  -Group Release020Run101Fixes is an earlier name of the same group. tools\reviewed-changes.json tells which tests
+  a changed file concerns, for that content of the file only; without a word there any change reaches every
+  program made of the file and every script that reads it.
   Script tests (Node.js, PowerShell) are about files both platforms share: they run once, here, in a row named Shared,
-  also with -Platform. Together with other groups, or in a run of all of them, only the Windows half of these groups runs.
+  also with -Platform.
 
   The terminal shows one progress area and a short result; its last line is the path of the run's validation.log, which
   holds everything (build\logs\validation\run_NNN).
@@ -107,20 +126,26 @@
   BugReports05, BugReports06, PR09, CheatsWindowUltrawide, LauncherNoVulkan, UltrawideTitle,
   PtBrInfrastructure, PtBrInfrastructureFixes, PtBrT01, PtBrT02, PtBrT03, PtBrT04, PtBrT05, PtBrFinal, PtBrRun087Fixes,
   PtBrRun088Fixes, PtBrFinalReview, PtBrRun091Fixes, PtBrRuntimeObservation, PtBrRun093Fixes, PtBrRun094Fixes,
-  PtBrTitleAlignment, CheatsMenuParity, or All (the default).
+  PtBrTitleAlignment, CheatsMenuParity, Release020Final, Release020Run101Fixes, or All
+  (the default).
   Several can be given.
+.PARAMETER All
+  Every test, as without any option.
 .PARAMETER Issue
   One or more issue numbers, instead of groups.
+.PARAMETER Filter
+  Only the tests of that name, or whose name has that text; * and ? stand for others. Several can be given, with -Group and
+  -Issue too.
 .PARAMETER Platform
-  With -Issue, -Group BugReportAdmin, DisplayRuntimeLogs, FeatureParity, BugReports01, BugReports02, BugReports03, BugReports04,
-  BugReports05, BugReports06, PR09, CheatsWindowUltrawide, LauncherNoVulkan, UltrawideTitle, PtBrInfrastructure,
-  PtBrInfrastructureFixes, PtBrT01 to PtBrT05, PtBrFinal, PtBrRun087Fixes, PtBrRun088Fixes, PtBrFinalReview, PtBrRun091Fixes or
-  PtBrRuntimeObservation, PtBrRun093Fixes, PtBrRun094Fixes, PtBrTitleAlignment and CheatsMenuParity: Windows, Linux or All
-  (the default).
+  Windows, Linux or All (the default).
+.PARAMETER Force
+  Runs the chosen tests whatever earlier runs proved. The limits stay, nothing is cleaned and nothing is rebuilt.
+.PARAMETER Failed
+  The same as without it: every run already goes on from the earlier ones.
 .PARAMETER List
   Lists the groups and their steps and exits; with -Group or -Issue only those. Nothing is built or run.
 .PARAMETER TimeoutSeconds
-  Fails a test that runs longer than this.
+  Fails a test program that runs longer than this (900 unless given).
 .PARAMETER Verbose
   Shows the full output instead of the progress area.
 .EXAMPLE
@@ -154,6 +179,10 @@
   .\tools\test.ps1 -Group PtBrRun094Fixes
   .\tools\test.ps1 -Group PtBrTitleAlignment
   .\tools\test.ps1 -Group CheatsMenuParity
+  .\tools\test.ps1 -Group Release020Final
+  .\tools\test.ps1 -All
+  .\tools\test.ps1 -Filter cheats
+  .\tools\test.ps1 -Group SaveData -Platform Linux -Force
   .\tools\test.ps1 -Issue 1
   .\tools\test.ps1 -Issue 7
   .\tools\test.ps1 -Issue 7 -Platform Linux
@@ -164,18 +193,28 @@
 param(
     [string[]]$Group = @('All'),
     [string[]]$Issue,
+    [string[]]$Filter,
+    [switch]$All,
     [ValidateSet('Windows', 'Linux', 'All')][string]$Platform = 'All',
+    [switch]$Force,
+    [switch]$Failed,
     [switch]$List,
-    [int]$TimeoutSeconds = 300,
-    [Parameter(DontShow)][switch]$Captured
+    [int]$TimeoutSeconds = 900,
+    [Parameter(DontShow)][switch]$Captured,
+    [Parameter(DontShow)][string[]]$Step
 )
 
 . (Join-Path $PSScriptRoot '_common.ps1')
+
 if (-not $List -and -not $Captured) {
     . (Join-Path $PSScriptRoot '_validation.ps1')
-    $forwarded = @(foreach ($name in 'Group', 'Issue', 'Platform', 'TimeoutSeconds') { if ($PSBoundParameters.ContainsKey($name)) { "-$name"; @($PSBoundParameters[$name]) -join ',' } })
+    $forwarded = @(foreach ($name in 'Group', 'Issue', 'Filter', 'Platform', 'TimeoutSeconds') { if ($PSBoundParameters.ContainsKey($name)) { "-$name"; @($PSBoundParameters[$name]) -join ',' } }) +
+        @(foreach ($name in 'All', 'Force') { if ($PSBoundParameters[$name]) { "-$name" } })
+    $whole = -not $PSBoundParameters.ContainsKey('Issue') -and ($All -or $Group -contains 'All')
     $scope = if ($PSBoundParameters.ContainsKey('Issue')) { 'Issue ' + ((($Issue -join ',') -split ',' | ForEach-Object { "#$($_.Trim().TrimStart('#'))" }) -join ', ') }
-             elseif ($Group -contains 'All') { 'All tests' } else { $Group -join ', ' }
+             elseif ($whole) { 'All tests' } else { $Group -join ', ' }
+    if ($Filter) { $scope += " ($($Filter -join ', '))" }
+    $script:ValidationCoverage = -not $Filter -and ($whole -or "$Group" -in 'Release020Final', 'Release020Run101Fixes')
     $paths = @(Import-TestPaths (Join-Path $script:RepoRoot 'cache\test-paths.txt'))
     if ("$Group" -match '^PtBr') { . (Join-Path $PSScriptRoot '_ptbr_reports.ps1'); $script:ValidationReports = $true }
     try { $code = Invoke-CompactScript $PSCommandPath $forwarded $scope ([bool]$PSBoundParameters['Verbose']) }
@@ -183,13 +222,15 @@ if (-not $List -and -not $Captured) {
     exit $code
 }
 . (Join-Path $PSScriptRoot '_test_runner.ps1')
+. (Join-Path $PSScriptRoot '_test_history.ps1')
+. (Join-Path $PSScriptRoot '_resources.ps1')
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch { $null = $_ }
 trap { [Console]::WriteLine("error: $($_.Exception.Message) ($(Split-Path "$($_.InvocationInfo.ScriptName)" -Leaf):$($_.InvocationInfo.ScriptLineNumber))"); exit 1 }
 $root = $script:RepoRoot
 $buildDir = Join-Path $root 'build\cmake\clang64'
-$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09', 'CheatsWindowUltrawide', 'LauncherNoVulkan', 'UltrawideTitle', 'PtBrInfrastructure', 'PtBrInfrastructureFixes', 'PtBrT01', 'PtBrT02', 'PtBrT03', 'PtBrT04', 'PtBrT05', 'PtBrFinal', 'PtBrRun087Fixes', 'PtBrRun088Fixes', 'PtBrFinalReview', 'PtBrRun091Fixes', 'PtBrRuntimeObservation', 'PtBrRun093Fixes', 'PtBrRun094Fixes', 'PtBrTitleAlignment', 'CheatsMenuParity')
+$groupOrder = @('Runtime', 'CPU', 'SaveData', 'Packages', 'Launcher', 'BugReportAdmin', 'Updater', 'Features', 'Audio', 'Video', 'Graphics', 'Imports', 'UbuntuBuild', 'TestRunner', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09', 'CheatsWindowUltrawide', 'LauncherNoVulkan', 'UltrawideTitle', 'PtBrInfrastructure', 'PtBrInfrastructureFixes', 'PtBrT01', 'PtBrT02', 'PtBrT03', 'PtBrT04', 'PtBrT05', 'PtBrFinal', 'PtBrRun087Fixes', 'PtBrRun088Fixes', 'PtBrFinalReview', 'PtBrRun091Fixes', 'PtBrRuntimeObservation', 'PtBrRun093Fixes', 'PtBrRun094Fixes', 'PtBrTitleAlignment', 'CheatsMenuParity', 'Release020Final', 'Release020Run101Fixes')
 # powershell -File passes "-Group A,B" as one string.
-$Group = @($Group | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$Group = @($Group | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
 foreach ($name in $Group) {
     if ($name -ne 'All' -and $groupOrder -notcontains $name) { Stop-Tool "Unknown group '$name'. Groups: All, $($groupOrder -join ', ')." }
 }
@@ -197,53 +238,24 @@ foreach ($name in $Group) {
 $byIssue = $PSBoundParameters.ContainsKey('Issue')
 $Issue = @($Issue | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().TrimStart('#') } | Where-Object { $_ } | Select-Object -Unique)
 if ($byIssue -and -not $Issue.Count) { Stop-Tool '-Issue needs an issue number.' }
-if ($byIssue -and $PSBoundParameters.ContainsKey('Group')) { Stop-Tool '-Issue and -Group cannot be used together.' }
-$ptBrBatches = @($Group).Count -gt 0 -and -not @($Group | Where-Object { $_ -notin 'PtBrT01', 'PtBrT02', 'PtBrT03', 'PtBrT04', 'PtBrT05' }).Count # they can be given in one run
-$onBothPlatforms = -not $byIssue -and ($ptBrBatches -or "$Group" -in 'BugReportAdmin', 'DisplayRuntimeLogs', 'FeatureParity', 'BugReports01', 'BugReports02', 'BugReports03', 'BugReports04', 'BugReports05', 'BugReports06', 'PR09', 'CheatsWindowUltrawide', 'LauncherNoVulkan', 'UltrawideTitle', 'PtBrInfrastructure', 'PtBrInfrastructureFixes', 'PtBrFinal', 'PtBrRun087Fixes', 'PtBrRun088Fixes', 'PtBrFinalReview', 'PtBrRun091Fixes', 'PtBrRuntimeObservation', 'PtBrRun093Fixes', 'PtBrRun094Fixes', 'PtBrTitleAlignment', 'CheatsMenuParity')
-if (($ptBrBatches -or "$Group" -in 'PtBrInfrastructure', 'PtBrInfrastructureFixes', 'PtBrFinal', 'PtBrRun087Fixes', 'PtBrRun088Fixes', 'PtBrFinalReview', 'PtBrRun091Fixes', 'PtBrRuntimeObservation', 'PtBrRun093Fixes') -and -not $PSBoundParameters.ContainsKey('TimeoutSeconds')) { $TimeoutSeconds = 900 }
-if (-not $byIssue -and -not $onBothPlatforms -and $PSBoundParameters.ContainsKey('Platform')) { Stop-Tool '-Platform needs -Issue, -Group BugReportAdmin, -Group DisplayRuntimeLogs, -Group FeatureParity, -Group BugReports01, -Group BugReports02, -Group BugReports03, -Group BugReports04, -Group BugReports05, -Group BugReports06, -Group PR09, -Group CheatsWindowUltrawide, -Group LauncherNoVulkan, -Group UltrawideTitle, -Group PtBrInfrastructure, -Group PtBrInfrastructureFixes, -Group PtBrT01, -Group PtBrT02, -Group PtBrT03, -Group PtBrT04, -Group PtBrT05, -Group PtBrFinal, -Group PtBrRun087Fixes, -Group PtBrRun088Fixes, -Group PtBrFinalReview, -Group PtBrRun091Fixes, -Group PtBrRuntimeObservation, -Group PtBrRun093Fixes, -Group PtBrRun094Fixes, -Group PtBrTitleAlignment or -Group CheatsMenuParity.' }
-
+if ($byIssue -and ($All -or $PSBoundParameters.ContainsKey('Group'))) { Stop-Tool '-Issue and -Group cannot be used together.' }
+if ($All -or -not $Group.Count) { $Group = @('All') }
+$Filter = @($Filter | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 # Name is the short one shown while the step runs; a test program's is its target.
 function Step([string]$GroupName, [string]$Title, [string]$Target = '', [scriptblock]$Block = $null, [string]$Name = '') {
     [pscustomobject]@{ Group = $GroupName; Title = $Title; Target = $Target; Block = $Block; Name = $(if ($Target) { $Target } else { $Name }) }
 }
 
-function Invoke-Imports([string]$Version, [bool]$Required) {
-    $game = Join-Path $root "game\prepared\CUSA19610-$Version"
-    $source = "game\prepared\CUSA19610-$Version"
-    $view = Join-Path $root "game\work\view-$Version"
-    if (-not (Test-Path -LiteralPath (Join-Path $game 'eboot.bin')) -and (Test-Path -LiteralPath (Join-Path $view 'eboot.bin'))) {
-        $game = $view
-        $source = "game\work\view-$Version"
-    }
-    if (-not (Test-Path -LiteralPath (Join-Path $game 'eboot.bin'))) {
-        $why = "USA $Version is not installed (game\prepared\CUSA19610-$Version)"
-        if ($Required) { return Result 'SKIPPED' $why }
-        return Result 'SKIPPED' "$why; optional"
-    }
+# Every supported version by its real boot image, which has the imports of its eboot and modules: no installed game is needed.
+function Invoke-Imports {
+    $images = if ($env:TSR_TEST_IMAGES) { $env:TSR_TEST_IMAGES } else { Join-Path $root 'cache\test-images' }
+    if (-not (Test-Path -LiteralPath $images)) { return Result 'SKIPPED' 'no real boot images (cache\test-images; tools\package-release.ps1 names them)' }
     $python = Get-Python
     if (-not $python) { return Result 'BLOCKED' 'Python 3 not found (tools\setup.ps1)' }
-    $coverage = Join-Path $root 'scripts\import_coverage.py'
-    $eboot = Invoke-Native { & $python.Exe @($python.Args) '-I' $coverage $game '--eboot-only' }
-    $all = Invoke-Native { & $python.Exe @($python.Args) '-I' $coverage $game }
-    $ebootSummary = Get-ImportSummary $eboot
-    $allSummary = Get-ImportSummary $all
-    if (-not $ebootSummary -or -not $allSummary) {
-        return Result 'FAIL' "import_coverage.py failed: $(($eboot.Lines + $all.Lines) -join ' | ')"
-    }
-    # The eboot's imports must all bind; what only the bundled modules import stops the game only if those paths run.
-    if ($ebootSummary.Unbound -ne 0) {
-        return Result 'FAIL' "$($ebootSummary.Unbound) eboot imports have no binding: $(($eboot.Lines | Select-Object -Skip 1) -join ' | ')"
-    }
-    $libraries = @($all.Lines | Where-Object { $_ -match '^\s+(lib\w+): (\d+)$' } | ForEach-Object { $_.Trim() })
-    return Result 'PASS' '' @("$($source): eboot: $($ebootSummary.Text)",
-                              "with bundled modules: $($allSummary.Unbound) unbound ($($libraries -join ', '))")
-}
-function Get-ImportSummary($Run) {
-    $line = $Run.Lines | Where-Object { $_ -match 'imports: .* (\d+) unbound$' } | Select-Object -Last 1
-    if ($Run.Code -ne 0 -or -not $line) { return $null }
-    $null = $line -match '(\d+) unbound$'
-    [pscustomobject]@{ Unbound = [int]$Matches[1]; Text = $line.Substring($line.IndexOf(': ') + 2) }
+    $run = Invoke-Native { & $python.Exe @($python.Args) '-I' '-B' (Join-Path $root 'scripts\import_coverage.py') '--images' $images }
+    $checks = Get-CheckCount $run.Lines
+    if ($run.Code -ne 0) { return Result 'FAIL' (Get-FailureReason $run.Lines "exit code $($run.Code)") @(Get-TestNotes $run.Lines) $checks $run.Code }
+    return Get-PassResult @(Get-TestNotes $run.Lines) $checks
 }
 
 function Invoke-PromptArt {
@@ -259,7 +271,7 @@ function Invoke-PromptArt {
     $notes = @($run.Lines | Where-Object { $_ -match '^prompt art' })
     if ($run.Code -eq 2) { return Result 'SKIPPED' (($run.Lines | Select-Object -Last 1) -join ' ') }
     if ($run.Code -ne 0) { return Result 'FAIL' (@($run.Lines | Where-Object { $_ -match '^FAIL|Error' } | Select-Object -First 3) -join '; ') $notes }
-    return Result 'PASS' '' $notes
+    return Get-PassResult @(Get-TestNotes $run.Lines)
 }
 
 function Invoke-ExitGameLayout {
@@ -284,30 +296,30 @@ function Invoke-ExitGameLayout {
 }
 
 # Only what an earlier run wrote there is removed.
-function New-TitleProofFolder([string]$Folder) {
-    if (Test-Path -LiteralPath $Folder) { Remove-Item -LiteralPath $Folder -Recurse -Force }
+# Only what an earlier run wrote there is removed, and not the folders named in $Kept.
+function New-TitleProofFolder([string]$Folder, [string[]]$Kept = @()) {
     [void][IO.Directory]::CreateDirectory($Folder)
+    Get-ChildItem -LiteralPath $Folder | Where-Object { $Kept -notcontains $_.Name } | Remove-Item -Recurse -Force
 }
-
 # The real title composed offline from the game's textures and the frames the title test wrote on each platform.
 function Invoke-UltrawideTitleProof {
-    Invoke-ComposedProof 'build\ultrawide-title' 'tsr-ultrawide-title-tests' 'ultrawide_title_proof.py' 'title proof'
+    Invoke-ComposedProof 'build\ultrawide-title' 'tsr-ultrawide-title-tests' 'ultrawide_title_proof.py' 'title proof' $env:TSR_TITLE_PROOF
 }
 
 # The title menu in Portuguese before and after, from the frames its test wrote.
 function Invoke-PtBrTitleProof {
-    Invoke-ComposedProof 'build\ptbr-title-alignment' 'tsr-ptbr-title-alignment-tests' 'ptbr_title_alignment_proof.py' 'title menu proof'
+    Invoke-ComposedProof 'build\ptbr-title-alignment' 'tsr-ptbr-title-alignment-tests' 'ptbr_title_alignment_proof.py' 'title menu proof' $env:TSR_PTBR_TITLE_PROOF
 }
 
-function Invoke-ComposedProof([string]$Pictures, [string]$Test, [string]$Script, [string]$Says) {
+function Invoke-ComposedProof([string]$Pictures, [string]$Test, [string]$Script, [string]$Says, [string]$Given) {
     $python = Get-Python
     if (-not $python) { return Result 'BLOCKED' 'Python 3 not found (tools\setup.ps1)' }
     $modules = Invoke-Native { & $python.Exe @($python.Args) '-I' '-c' 'import numpy, PIL' }
     if ($modules.Code -ne 0) { return Result 'BLOCKED' 'numpy and Pillow are not installed (tools\setup.ps1 -InstallPython)' }
     $folder = Join-Path $root $Pictures
     $platforms = @(if ($Platform -eq 'All') { 'Windows', 'Linux' } else { $Platform })
-    if (-not $env:TSR_TITLE_PROOF) {
-        # A run of every step, which has no Linux half and gave the test no folder.
+    if (-not $Given) {
+        # Asked for alone, without the run that gives the test its folder.
         $platforms = @('Windows')
         $program = Join-Path $buildDir "bin\$Test.exe"
         if (-not (Test-Path -LiteralPath $program)) { return Result 'SKIPPED' "bin\$Test.exe is not built" }
@@ -436,8 +448,16 @@ function Get-PartResult($Run, [string]$Part, [switch]$OfSeveral) {
 # The first part runs them all, side by side.
 $script:ubuntuBuild = $null
 function Invoke-UbuntuBuildPart([string]$Part) {
-    if (-not $script:ubuntuBuild) { $script:ubuntuBuild = Invoke-Native { & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'tests\ubuntubuild_tests.ps1') } }
-    Get-PartResult $script:ubuntuBuild $Part -OfSeveral
+    if (-not $script:ubuntuBuild) { $script:ubuntuBuild = Invoke-Native { & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'tests\ubuntubuild_tests.ps1') -TimeoutSeconds 600 } }
+    $result = Get-PartResult $script:ubuntuBuild $Part -OfSeveral
+    if ($Part -ne 'rsync' -or $result.State -ne 'SKIPPED') { return $result }
+    # The bash of this computer has no rsync; UbuntuBuild, where the mirror is made, has.
+    $script = Join-Path $root 'tests\ubuntubuild_tests.sh'
+    if (-not (Test-Path -LiteralPath $script)) { return $result }
+    $wsl = Get-WslProgram
+    $problem = Get-LinuxProblem $wsl
+    if ($problem) { return Result 'SKIPPED' "$($result.Reason); $problem" }
+    Get-PartResult (Invoke-Program $wsl "-d UbuntuBuild --exec /bin/bash `"$(ConvertTo-LinuxPath $wsl $script)`" rsync" 180) $Part
 }
 function Invoke-TestRunnerPart([string]$Part) {
     Get-PartResult (Invoke-Native { & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'tests\validation_tests.ps1') -Part $Part }) $Part
@@ -451,6 +471,7 @@ $steps = @(
     (Step 'CPU' 'MOVBE and BMI1 emulation, CPU requirements, LZCNT rewrite of every site against the processor and on the real images of every build' 'tsr-isa-tests'),
     (Step 'Runtime' 'game files read with a mod''s files laid over them: ranges, handles, asynchronous reads, sizes, refusals' 'tsr-mod-files-tests'),
     (Step 'SaveData' 'mounts, files, handles, errors, interrupted writes, metadata, user save copy' 'tsr-savedata-tests'),
+    (Step 'SaveData' 'param.bin of a save: replaced whole or not at all, with failures, full disk, readers, writers side by side and old saves, with defects' 'tsr-savedata-param-tests'),
     (Step 'SaveData' 'save pictures: icon0.png written, replaced, refused and read back pixel by pixel, slots, regions, damaged files, Unicode paths, ROBO13.DAT thumbnails' 'tsr-save-image-tests'),
     (Step 'Packages' 'identities of every region and build, real packages, installs, highest-version precedence, update removal, isolation, voice banks, boot images, prompt art export' 'tsr-game-profile-tests'),
     (Step 'Packages' 'installing from an extracted folder on made-up games: the nine builds, refusals, links, space, failures, rollback, recovery, untouched originals, and packages as before' 'tsr-folder-install-tests'),
@@ -469,6 +490,7 @@ $steps = @(
     (Step 'Packages' 'release inputs: the nine real boot images found in cache\test-images, only the pinned AppImage runtime, one release command, cache\ never in the Linux mirror or a package' -Block { Invoke-Script 'tests\release_inputs_tests.ps1' } -Name 'release-inputs'),
     (Step 'Launcher' 'tsr.ini persistence, validation, launcher gate, keys, languages, window sizes' 'tsr-launcher-tests'),
     (Step 'Launcher' 'Install game, Reinstall game and Install update: the PKG or folder choice by mouse, keyboard and controller, cancelling, the folder chooser, layout at 100, 150 and 225% (frames never shown)' 'tsr-install-source-tests'),
+    (Step 'Launcher' 'two launchers at once: installing, updating, removing an update, icons, mods and settings while another launcher or the game holds the version, with defects' 'tsr-install-concurrency-tests'),
     (Step 'Launcher' 'Japanese Menu Buttons: the option by mouse, keyboard and controller, saving, reset, layout at 100, 150 and 225% (frames never shown)' 'tsr-menu-buttons-ui-tests'),
     (Step 'Launcher' 'Cheats: the launcher''s page and the in-game one by mouse, keyboard and controller, the question before Max Meta-Chips, saving, layout at 100, 125, 150 and 225% (frames never shown)' 'tsr-cheats-ui-tests'),
     (Step 'Launcher' 'Aspect Ratio, True Ultrawide and True Aspect Ratio: the launcher''s rows and the in-game menu by mouse, keyboard and controller, window sizes, saving, layout at 100, 125, 150 and 225% (frames never shown)' 'tsr-ultrawide-ui-tests'),
@@ -487,6 +509,8 @@ $steps = @(
     (Step 'Updater' 'trg-updater.exe end to end on temporary folders: waits for its parent, installs, restarts a marker program' 'tsr-update-helper-tests'),
     (Step 'Features' 'Skip Intro hook sites of every build, refusals, hook run on synthetic code' 'tsr-game-hook-tests'),
     (Step 'Features' 'Japanese Menu Buttons: the setting, confirm and cancel, prompts, dialogs, bindings, and the nine builds'' own key setup and icon picker' 'tsr-menu-buttons-tests'),
+    (Step 'Features' 'buttons held while the cheat panel or the Options menu closes: L3 and R3 let go apart, keys held for long, focus lost, several controllers, slow and fast frames' 'tsr-input-release-tests'),
+    (Step 'Features' 'counterproofs of the held buttons: the pad and overlay code with each defect' 'tsr-input-release-counterproofs'),
     (Step 'Features' 'Cheats: settings, session, hook sites, and the hooks in the nine builds'' own code on made-up units: who is protected, limits, off as the original' 'tsr-cheats-tests'),
     (Step 'Features' 'True Ultrawide and True Aspect Ratio: settings, picture sizes and limits, projection, cursor, interface, fades, and what a stretched, zoomed or cropped picture would show' 'tsr-ultrawide-tests'),
     (Step 'Features' 'True Ultrawide and True Aspect Ratio in the nine builds: sites, refusals, rollback, the hooks in each one''s own code, and together with the other features' 'tsr-ultrawide-hooks-tests'),
@@ -500,13 +524,11 @@ $steps = @(
     (Step 'Video' 'OpenGL backend (detiler, emitted GLSL and the anti-aliasing, upscaling and sharpening shaders through glslang, no context)' 'tsr-opengl-backend-tests'),
     (Step 'Video' 'OpenGL fast paths (write watch with real faults, state tracker, stream ring, no context)' 'tsr-opengl-perf-tests'),
     (Step 'Video' 'ANGLE dependency (pin, cache, extraction, DLL staging, package checks, no network)' -Block { Invoke-Script 'tests\angle_dependency_tests.ps1' } -Name 'angle-dependency'),
-    (Step 'Video' 'H.264 decoder (Videodec2)' -Block { Result 'SKIPPED' 'lives in the video core library; no headless test target yet' } -Name 'videodec2'),
+    (Step 'Video' 'video decoder (libSceVideodec2) on made-up H.264: every sample, order and times, cuts, 1920x1080, small buffers, damaged videos, restarts, several at once' 'tsr-videodec2-tests'),
     (Step 'Graphics' 'render resolution sites on the real images of every build, refusals, 16:9 presentation, downsample filter, settings, menus, backends' 'tsr-graphics-tests'),
     (Step 'Graphics' 'save thumbnail capture: tiling at every resolution, readback requests, hook sites, and the nine builds'' own detiler reading the picture' 'tsr-save-thumbnail-tests'),
     (Step 'Graphics' 'wide and tall pictures in the window: videos, fades, old frames at the sides, Letterbox, Stretch, resizing, render target layout, save thumbnail framing (no graphics card)' 'tsr-ultrawide-presentation-tests'),
-    (Step 'Imports' 'USA 1.00 import coverage' -Block { Invoke-Imports '1.00' $true } -Name 'imports-1.00'),
-    (Step 'Imports' 'USA 1.01 import coverage' -Block { Invoke-Imports '1.01' $false } -Name 'imports-1.01'),
-    (Step 'Imports' 'USA 1.02 import coverage' -Block { Invoke-Imports '1.02' $false } -Name 'imports-1.02'),
+    (Step 'Imports' 'every function the nine versions import has a binding, by their real boot images' -Block { Invoke-Imports } -Name 'imports'),
     (Step 'UbuntuBuild' 'script syntax and line endings, unchanged pins and glibc 2.31 baseline, ci-deps.sh changes nothing in UbuntuBuild' -Block { Invoke-UbuntuBuildPart 'guards' } -Name 'ubuntubuild-guards'),
     (Step 'UbuntuBuild' 'entry into ub-run: detection, no UbuntuBuild, no recursion, dev and release, arguments, spaces, environment, exit codes' -Block { Invoke-UbuntuBuildPart 'entry' } -Name 'ubuntubuild-entry'),
     (Step 'UbuntuBuild' 'download cache: valid, missing, damaged, read-only, interrupted and simultaneous downloads' -Block { Invoke-UbuntuBuildPart 'cache' } -Name 'ubuntubuild-cache'),
@@ -520,6 +542,13 @@ $steps = @(
     (Step 'UbuntuBuild' 'this runner: the group is listed and runs without a build, the other groups still need one' -Block { Invoke-UbuntuBuildPart 'runner' } -Name 'ubuntubuild-runner'),
     (Step 'TestRunner' 'percentages, times, ETA and the progress area with a simulated clock, narrow terminals' -Block { Invoke-TestRunnerPart 'format' } -Name 'testrunner-format'),
     (Step 'TestRunner' 'duration history: missing, damaged, newer, medians, successful runs only' -Block { Invoke-TestRunnerPart 'history' } -Name 'testrunner-history'),
+    (Step 'TestRunner' 'the group of the release: every step once or inside another, Windows and Linux programs, the words of its matrix in the programs that print them, with defects' -Block { . (Join-Path $root 'tests\test_inventory_tests.ps1'); Invoke-ReleaseGroupTests } -Name 'release-group'),
+    (Step 'TestRunner' 'the first checks of a release: scripts, sources, resources, tools, disk space and the real files that are here, in seconds, before anything is compiled' -Block { . (Join-Path $root 'tests\release_smoke_tests.ps1'); Invoke-ReleaseSmoke $release020Final } -Name 'release-smoke'),
+    (Step 'TestRunner' 'the first program of a release: the nine builds, their real boot images, the texts and pictures of Portuguese (Brazil) in the program, whole and offered, with defects' 'tsr-release-smoke-tests'),
+    (Step 'TestRunner' 'the matrix of features, builds and platforms' -Block { Invoke-TestRunnerPart 'coverage' } -Name 'testrunner-coverage'),
+    (Step 'TestRunner' 'what a run keeps of earlier ones: after an interruption, a crash, a failure, a damaged file, a change of a source, of the runner, of a real file; other groups, scenarios and platforms; -Force' -Block { Invoke-TestRunnerPart 'recovery' } -Name 'testrunner-recovery'),
+    (Step 'TestRunner' 'the limits of a run: compilers, programs, memory, processors, what waits and what gives up, both platforms in one queue, everything ended with it' -Block { Invoke-TestRunnerPart 'limits' } -Name 'testrunner-limits'),
+    (Step 'TestRunner' 'how a run follows the memory there is: 80 to under 4 GB available, falling and recovering during builds and programs, Windows and WSL together, run_103 again' -Block { Invoke-TestRunnerPart 'adaptive' } -Name 'testrunner-adaptive'),
     (Step 'TestRunner' 'processes: silent, slow, large output on both streams, timeouts, nothing left behind' -Block { Invoke-TestRunnerPart 'streams' } -Name 'testrunner-streams'),
     (Step 'TestRunner' 'what never reaches a shared file, and the technical text that stays' -Block { Invoke-TestRunnerPart 'privacy' } -Name 'testrunner-privacy'),
     (Step 'TestRunner' 'run folders, latest, logs written while running, the last line, interruption, a log that cannot be created' -Block { Invoke-TestRunnerPart 'runs' } -Name 'testrunner-runs'),
@@ -584,7 +613,7 @@ $steps = @(
     (Step 'UltrawideTitle' 'the real title composed offline from its textures and both platforms'' frames at six sizes, measured and damaged on purpose, with its pictures in build\ultrawide-title (no window, not a capture of the game)' -Block { Invoke-UltrawideTitleProof } -Name 'ultrawide-title-proof'),
     (Step 'PtBrTitleAlignment' 'the title menu in Brazilian Portuguese: middle, height, proportion, spacing, light and place of its three rows in every state and frame of the nine builds, ten sizes, the official languages byte for byte, the menu as it was, and counterproofs, the black rectangle and light on another letter among them (prepared games or packages where they are here, else SKIPPED)' 'tsr-ptbr-title-alignment-tests'),
     (Step 'PtBrTitleAlignment' 'that menu composed offline from the title''s own textures before and after, measured against the original letters, at nine moments of the light, damaged on purpose, with its pictures in build\ptbr-title-alignment (no window, not a capture of the game)' -Block { Invoke-PtBrTitleProof } -Name 'ptbr-title-alignment-proof'),
-    (Step 'CheatsMenuParity' 'F10 through the program''s own overlay: the cheat panel alone, never the Options menu, as Dragon''s Crown Pro draws it (pictures in build\cheats-menu-parity), the eleven cheats, keyboard, mouse and controller, the question before Max Meta-Chips, Portuguese and settings (no window)' 'tsr-cheats-menu-parity-tests'),
+    (Step 'CheatsMenuParity' 'F10 through the program''s own overlay: the cheat panel alone, never the Options menu, its place, size, rows and colours, the eleven cheats, keyboard, mouse and controller, the question before Max Meta-Chips, Portuguese and settings (no window)' 'tsr-cheats-menu-parity-tests'),
     (Step 'CheatsMenuParity' 'counterproofs of the cheat panel: F10 opening the Options menu as before, another place, size or colour, two menus, input or a confirmation that leaks, each built into a copy of the menus'' code' 'tsr-cheats-menu-parity-counterproofs'),
     (Step 'PtBrInfrastructure' 'one descriptor read from several threads: a read at a place never moves the read of another thread, with the order of the threads chosen by the test' 'tsr-descriptor-reads-tests'),
     (Step 'PtBrInfrastructure' 'which texts the game asks for, gives to an element and sends to be drawn: the places in the nine builds'' code and who calls them, changed code refused, the game''s own routines run with the hooks, from several threads too, limits and cost, each build alone and all in one process, and what a crash says (no game)' 'tsr-text-watch-tests'),
@@ -620,7 +649,7 @@ $issues = @(
     [pscustomobject]@{ Number = 8; Title = 'Japanese style control scheme'; Tests = @('tsr-menu-buttons-tests', 'tsr-menu-buttons-ui-tests') }
     [pscustomobject]@{ Number = 10; Title = 'the Russian translation is refused'; Tests = @('tsr-russian-translation-tests', 'tsr-localization-tests', 'tsr-mod-install-tests') }
     [pscustomobject]@{ Number = 11; Title = 'cheats'; Tests = @('tsr-cheats-tests', 'tsr-cheats-ui-tests') }
-    [pscustomobject]@{ Number = 12; Title = 'installing from an extracted game folder'; Tests = @('tsr-folder-install-tests', 'tsr-install-source-tests') }
+    [pscustomobject]@{ Number = 12; Title = 'installing from an extracted game folder'; Tests = @('tsr-folder-install-tests', 'tsr-install-source-tests', 'tsr-install-concurrency-tests') }
 )
 
 # Run on Windows and Linux as an issue's tests are.
@@ -631,145 +660,120 @@ $bugReports01 = [pscustomobject]@{ Number = 'BugReports01'; Title = 'start-up cr
 $bugReports02 = [pscustomobject]@{ Number = 'BugReports02'; Title = 'exit on an impossible guest descriptor, report 13S-V7K86M, and one shader for different vertex formats'; Tests = @('tsr-bugreports02-tests') }
 $bugReports03 = [pscustomobject]@{ Number = 'BugReports03'; Title = 'the European base game with an unknown eboot.bin, reports 13S-842S39, 13S-4XLDFM, 13S-KP8KE5, 13S-GLSNW7 and 13S-PWJZ7P'; Tests = @('tsr-bugreports03-tests', 'tsr-bugreports03-counterproofs') }
 $bugReports04 = [pscustomobject]@{ Number = 'BugReports04'; Title = 'unsupported versions and their build map, long logs in a report, incomplete installations and unreadable packages, reports 13S-2HFTUB, 13S-YGD8FB and 13S-FHA699'; Tests = @('tsr-bugreports04-install-tests', 'tsr-bugreports04-package-tests', 'tsr-bugreports04-counterproofs', 'tsr-bugreports04-map-tests', 'tsr-bugreports04-report-tests', 'bugreports04-service', 'tsr-bugreports04-map-counterproofs', 'tsr-bugreports04-logs-tests', 'bugreports04-logs-service', 'tsr-bugreports04-logs-counterproofs', 'tsr-bugreports04-discovery-tests', 'tsr-bugreports04-preservation-tests', 'bugreports04-missing-service', 'tsr-bugreports04-discovery-counterproofs')
-    Parallel = 4; First = @('tsr-bugreports04-map-tests', 'tsr-bugreports04-discovery-tests', 'tsr-bugreports04-install-tests') }
+    First = @('tsr-bugreports04-map-tests', 'tsr-bugreports04-discovery-tests', 'tsr-bugreports04-install-tests') }
 $bugReports05 = [pscustomobject]@{ Number = 'BugReports05'; Title = 'a crash on processors without MOVBE and BMI1, report 13S-3GVHS6'; Tests = @('tsr-bugreports05-tests', 'tsr-bugreports05-build-tests', 'tsr-bugreports05-counterproofs', 'tsr-isa-tests')
-    Parallel = 4; First = @('tsr-bugreports05-build-tests', 'tsr-bugreports05-tests') }
+    First = @('tsr-bugreports05-build-tests', 'tsr-bugreports05-tests') }
 $bugReports06 = [pscustomobject]@{ Number = 'BugReports06'; Title = 'gameplay at a few frames a second with Direct3D 11, report 13S-MQVR5U'; Tests = @('tsr-bugreports06-shader-tests', 'tsr-bugreports06-draw-tests', 'tsr-bugreports06-counterproofs', 'tsr-bugreports06-corpus-tests', 'tsr-bugreports06-review-tests', 'tsr-bugreports06-review-counterproofs')
-    Parallel = 4; First = @('tsr-bugreports06-corpus-tests', 'tsr-bugreports06-shader-tests', 'tsr-bugreports06-draw-tests') }
+    First = @('tsr-bugreports06-corpus-tests', 'tsr-bugreports06-shader-tests', 'tsr-bugreports06-draw-tests') }
 $pr09 = [pscustomobject]@{ Number = 'PR09'; Title = 'the metadata entries of a package, pull request 9'; Tests = @('tsr-pr09-metadata-tests', 'tsr-pr09-install-tests', 'tsr-pr09-trophy-tests', 'tsr-pr09-counterproofs', 'pr09-script')
-    Parallel = 4; First = @('tsr-pr09-install-tests', 'tsr-pr09-counterproofs') }
+    First = @('tsr-pr09-install-tests', 'tsr-pr09-counterproofs') }
 $cheatsWindowUltrawide = [pscustomobject]@{ Number = 'CheatsWindowUltrawide'; Title = 'the Cheats key, the window the game opens in and the wider picture'; Tests = @('tsr-cheats-hotkey-tests', 'tsr-cheats-hotkey-counterproofs', 'tsr-window-startup-tests', 'tsr-window-tests', 'tsr-ultrawide-scenes-tests', 'tsr-ultrawide-scenes-counterproofs', 'tsr-ultrawide-tests', 'tsr-ultrawide-hooks-tests', 'tsr-ultrawide-presentation-tests', 'tsr-save-thumbnail-tests', 'tsr-exit-game-tests', 'tsr-savedata-tests', 'tsr-exit-game-editions-tests', 'tsr-ultrawide-renderers-tests', 'tsr-skip-intro-scene-tests', 'tsr-window-flow-tests', 'save-snapshot', 'linux-lane', 'test-inventory')
-    Parallel = 6; LinuxParallel = 6; First = @('tsr-ultrawide-tests', 'tsr-ultrawide-hooks-tests', 'tsr-ultrawide-scenes-tests', 'tsr-exit-game-editions-tests', 'tsr-skip-intro-scene-tests', 'tsr-ultrawide-scenes-counterproofs', 'tsr-save-thumbnail-tests') }
+    First = @('tsr-ultrawide-tests', 'tsr-ultrawide-hooks-tests', 'tsr-ultrawide-scenes-tests', 'tsr-exit-game-editions-tests', 'tsr-skip-intro-scene-tests', 'tsr-ultrawide-scenes-counterproofs', 'tsr-save-thumbnail-tests') }
 $launcherNoVulkan = [pscustomobject]@{ Number = 'LauncherNoVulkan'; Title = 'the launcher on systems without usable Vulkan'; Tests = @('tsr-launcher-no-vulkan-tests', 'tsr-launcher-no-vulkan-ui-tests', 'tsr-renderer-selection-tests', 'tsr-launcher-no-vulkan-integration-tests', 'tsr-launcher-no-vulkan-loader-tests', 'tsr-launcher-no-vulkan-loading-tests', 'tsr-launcher-no-vulkan-instances-tests', 'tsr-launcher-no-vulkan-counterproofs')
-    Parallel = 4; First = @('tsr-launcher-no-vulkan-loader-tests', 'tsr-launcher-no-vulkan-integration-tests', 'tsr-launcher-no-vulkan-counterproofs') }
+    First = @('tsr-launcher-no-vulkan-loader-tests', 'tsr-launcher-no-vulkan-integration-tests', 'tsr-launcher-no-vulkan-counterproofs') }
 $ultrawideTitle = [pscustomobject]@{ Number = 'UltrawideTitle'; Title = 'the title screen across a picture wider than 16:9'; Tests = @('tsr-ultrawide-title-tests', 'tsr-ultrawide-title-card-tests', 'tsr-ultrawide-title-counterproofs', 'tsr-ultrawide-scenes-tests', 'tsr-ultrawide-scenes-counterproofs', 'tsr-exit-game-tests', 'ultrawide-title-runner', 'ultrawide-title-proof') }
 
 $ptBrInfrastructure = [pscustomobject]@{ Number = 'PtBrInfrastructure'; Title = 'the groundwork of the Portuguese (Brazil) translation'; Tests = @('tsr-ptbr-real-tests', 'tsr-ptbr-tools-tests', 'tsr-ptbr-counterproofs', 'tsr-ptbr-runtime-tests', 'tsr-ptbr-storage-tests', 'ptbr-reports', 'tsr-descriptor-reads-tests', 'tsr-text-watch-tests', 'tsr-mods-ui-tests', 'tsr-mods-tests', 'tsr-mod-files-tests', 'tsr-localization-tests', 'tsr-russian-translation-tests', 'tsr-launcher-tests', 'tsr-bug-report-tests', 'tsr-exit-game-tests', 'tsr-build-parity-tests')
-    Parallel = 4; LinuxParallel = 4; First = @('tsr-ptbr-real-tests', 'tsr-ptbr-tools-tests', 'tsr-mods-ui-tests', 'tsr-ptbr-counterproofs') }
+    First = @('tsr-ptbr-real-tests', 'tsr-ptbr-tools-tests', 'tsr-mods-ui-tests', 'tsr-ptbr-counterproofs') }
 $ptBrInfrastructureFixes = [pscustomobject]@{ Number = 'PtBrInfrastructureFixes'; Title = 'the groundwork of the Portuguese (Brazil) translation, its own tests alone'; Tests = @('tsr-ptbr-real-tests', 'tsr-ptbr-tools-tests', 'tsr-ptbr-counterproofs', 'tsr-ptbr-runtime-tests', 'tsr-ptbr-storage-tests', 'ptbr-reports', 'tsr-mods-ui-tests', 'tsr-launcher-tests')
-    Parallel = 4; LinuxParallel = 4; First = $ptBrInfrastructure.First }
+    First = $ptBrInfrastructure.First }
 $ptBrShared = @('tsr-ptbr-t01-tests', 'tsr-ptbr-runtime-tests', 'tsr-ptbr-counterproofs', 'tsr-ptbr-ui-tests', 'tsr-ptbr-storage-tests', 'tsr-mods-ui-tests', 'tsr-launcher-tests', 'tsr-game-feature-tests', 'tsr-exit-game-tests', 'ptbr-links', 'ptbr-report-files', 'ptbr-reports')
 $ptBrT01 = [pscustomobject]@{ Number = 'PtBrT01'; Title = 'the first batch of the Portuguese (Brazil) translation'; Tests = @('ptbr-t01') + $ptBrShared
-    Parallel = 6; LinuxParallel = 6; First = @('tsr-ptbr-t01-tests', 'tsr-mods-ui-tests', 'tsr-ptbr-ui-tests') }
+    First = @('tsr-ptbr-t01-tests', 'tsr-mods-ui-tests', 'tsr-ptbr-ui-tests') }
 $ptBrT02 = [pscustomobject]@{ Number = 'PtBrT02'; Title = 'the second batch of the Portuguese (Brazil) translation'; Tests = @('ptbr-t02') + $ptBrShared
-    Parallel = 6; LinuxParallel = 6; First = $ptBrT01.First }
+    First = $ptBrT01.First }
 $ptBrT03 = [pscustomobject]@{ Number = 'PtBrT03'; Title = 'the third batch of the Portuguese (Brazil) translation'; Tests = @('ptbr-t03') + $ptBrShared
-    Parallel = 6; LinuxParallel = 6; First = $ptBrT01.First }
+    First = $ptBrT01.First }
 $ptBrT04 = [pscustomobject]@{ Number = 'PtBrT04'; Title = 'the fourth batch of the Portuguese (Brazil) translation'; Tests = @('ptbr-t04') + $ptBrShared
-    Parallel = 6; LinuxParallel = 6; First = $ptBrT01.First }
+    First = $ptBrT01.First }
 $ptBrT05 = [pscustomobject]@{ Number = 'PtBrT05'; Title = 'the fifth batch of the Portuguese (Brazil) translation'; Tests = @('ptbr-t05', 'ptbr-final') + $ptBrShared
-    Parallel = 6; LinuxParallel = 6; First = $ptBrT01.First }
+    First = $ptBrT01.First }
 # ptbr-links is part of tsr-ptbr-tools-tests, and tsr-ptbr-real-tests writes what ptbr-report-files does.
 $ptBrFinal = [pscustomobject]@{ Number = 'PtBrFinal'; Title = 'the whole Portuguese (Brazil) translation'; Tests = @(@('ptbr-final', 'ptbr-batches', 'exit-game-layout') + $ptBrInfrastructure.Tests + @($ptBrShared | Where-Object { $_ -notin 'ptbr-links', 'ptbr-report-files' }) + @('tsr-ultrawide-title-tests', 'tsr-ultrawide-title-card-tests', 'tsr-skip-intro-scene-tests', 'tsr-game-hook-tests', 'tsr-menu-buttons-tests', 'tsr-ptbr-product-tests', 'tsr-exit-game-editions-tests') | Select-Object -Unique)
-    Parallel = 6; LinuxParallel = 6; First = @('tsr-ptbr-real-tests', 'tsr-russian-translation-tests', 'tsr-localization-tests', 'tsr-ptbr-t01-tests', 'tsr-ptbr-tools-tests', 'tsr-mods-ui-tests', 'tsr-ptbr-ui-tests', 'tsr-ptbr-counterproofs') }
+    First = @('tsr-ptbr-real-tests', 'tsr-russian-translation-tests', 'tsr-localization-tests', 'tsr-ptbr-t01-tests', 'tsr-ptbr-tools-tests', 'tsr-mods-ui-tests', 'tsr-ptbr-ui-tests', 'tsr-ptbr-counterproofs') }
 $ptBrRun087Fixes = [pscustomobject]@{ Number = 'PtBrRun087Fixes'; Title = 'what run_087 of the Portuguese (Brazil) translation found, and what the fixes touch'; Tests = @('ptbr-batches', 'ptbr-final', 'exit-game-layout', 'tsr-ptbr-real-tests', 'tsr-ptbr-tools-tests', 'tsr-ptbr-t01-tests', 'tsr-ptbr-runtime-tests', 'tsr-ptbr-counterproofs', 'tsr-mods-ui-tests', 'tsr-localization-tests', 'tsr-ultrawide-title-tests', 'tsr-ultrawide-title-card-tests', 'tsr-ultrawide-title-counterproofs', 'tsr-ultrawide-scenes-tests', 'tsr-exit-game-tests', 'tsr-exit-game-editions-tests', 'tsr-menu-buttons-tests', 'tsr-cheats-tests', 'ptbr-reports')
-    Parallel = 6; LinuxParallel = 6; First = @('tsr-ptbr-real-tests', 'tsr-ptbr-tools-tests', 'tsr-ptbr-t01-tests', 'tsr-ultrawide-title-tests', 'tsr-ultrawide-title-card-tests', 'tsr-ultrawide-title-counterproofs', 'tsr-localization-tests') }
+    First = @('tsr-ptbr-real-tests', 'tsr-ptbr-tools-tests', 'tsr-ptbr-t01-tests', 'tsr-ultrawide-title-tests', 'tsr-ultrawide-title-card-tests', 'tsr-ultrawide-title-counterproofs', 'tsr-localization-tests') }
 # Only names what the programs and scripts run of themselves, "name=1,2;other=3".
 $ptBrRun088Fixes = [pscustomobject]@{ Number = 'PtBrRun088Fixes'; Title = 'the seven executions that failed in run_088, their affected scenarios alone'; Tests = @('tsr-ptbr-tools-tests', 'tsr-ptbr-runtime-tests', 'tsr-ptbr-counterproofs', 'tsr-localization-tests', 'ptbr-final')
     LinuxTests = @('tsr-ptbr-tools-tests', 'tsr-localization-tests')
     Only = 'tsr-ptbr-tools-tests=301;ptbr_tests=619,639,715,716,727,786;tsr-ptbr-runtime-tests=12,73,74,78,86;tsr-ptbr-counterproofs=127,168,169,172,182;tsr-localization-tests=101;localization_tests=104,126,130;ptbr_final_tests=versions'
-    Parallel = 4; LinuxParallel = 2; First = @('tsr-ptbr-tools-tests', 'tsr-localization-tests') }
+    First = @('tsr-ptbr-tools-tests', 'tsr-localization-tests') }
 $ptBrFinalReview = [pscustomobject]@{ Number = 'PtBrFinalReview'; Title = 'what run_090 left open: the built programs, the nine builds'' own archives, and what the last review changed'; Tests = @('tsr-ptbr-product-tests', 'tsr-game-feature-tests', 'tsr-exit-game-editions-tests', 'tsr-platform-parity-tests', 'tsr-ptbr-runtime-tests', 'tsr-ptbr-counterproofs', 'tsr-ptbr-ui-tests', 'tsr-mods-ui-tests', 'tsr-mods-tests', 'tsr-ptbr-tools-tests', 'tsr-launcher-tests', 'tsr-bug-report-tests', 'tsr-bugreports04-logs-tests', 'exit-game-layout', 'ptbr-t05', 'ptbr-final', 'ptbr-reports', 'release-scripts', 'linux-lane', 'ultrawide-title-runner', 'testrunner-format', 'testrunner-runs', 'testrunner-runner')
     Only = 'tsr-ptbr-tools-tests=301;ptbr_tests=211,212,217,230,267,274,609,616,623,647,739,787,788,789,790,791,792,793,794'
-    Parallel = 4; LinuxParallel = 4; First = @('tsr-game-feature-tests', 'tsr-exit-game-editions-tests', 'tsr-ptbr-tools-tests', 'tsr-ptbr-counterproofs') }
+    First = @('tsr-game-feature-tests', 'tsr-exit-game-editions-tests', 'tsr-ptbr-tools-tests', 'tsr-ptbr-counterproofs') }
 $ptBrRun091Fixes = [pscustomobject]@{ Number = 'PtBrRun091Fixes'; Title = 'the four programs that failed in run_091 on both platforms, their affected scenarios alone, and the reports'; Tests = @('tsr-exit-game-editions-tests', 'tsr-game-feature-tests', 'tsr-ptbr-runtime-tests', 'tsr-ptbr-counterproofs', 'ptbr-final', 'ptbr-reports')
-    Only = 'tsr-ptbr-counterproofs=121,122,125,139,182,184,185;tsr-ptbr-runtime-tests=7,29,86,87,88,89,90,91;tsr-exit-game-editions-tests=921,926,929,930;tsr-game-feature-tests=3,10;ptbr_final_tests=sizes'
-    Parallel = 4; LinuxParallel = 4; First = @('tsr-exit-game-editions-tests', 'tsr-game-feature-tests') }
+    Only = 'tsr-ptbr-counterproofs=121,122,125,139,182,184,185;tsr-ptbr-runtime-tests=7,29,86,87,88,89,90,91;tsr-exit-game-editions-tests=918,921,926,929;tsr-game-feature-tests=3,10;ptbr_final_tests=sizes'
+    First = @('tsr-exit-game-editions-tests', 'tsr-game-feature-tests') }
 $ptBrRuntimeObservation = [pscustomobject]@{ Number = 'PtBrRuntimeObservation'; Title = 'which texts reach the screen and in which language: the hooks, what the log says of them, the width of texts in the nine builds, and session 094'; Tests = @('tsr-text-watch-tests', 'tsr-text-layout-tests', 'tsr-build-parity-tests', 'tsr-ptbr-runtime-tests', 'tsr-ptbr-counterproofs', 'tsr-ptbr-t01-tests', 'tsr-ptbr-tools-tests', 'tsr-mods-tests', 'tsr-ptbr-product-tests')
     Only = 'tsr-ptbr-runtime-tests=12,14,15,28,32,33,34,36,39,40,41,45,47,48,49,56,87,88,90,91,92,93,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120;tsr-ptbr-counterproofs=126,127,128,129,130,139,142,144,145,146,147,182,184,185,186,187,188,189,190,191,192,193,194,195,196,197,198,199,200,201,202,203,204,205,206,207,208,209,210,211,212,213,214;tsr-ptbr-tools-tests=301;ptbr_tests=631,645,648,702,703,730,744,745,777,795,796,797,798,799,800,801,802,803,804,805,806,807,808'
-    Parallel = 4; LinuxParallel = 4; First = @('tsr-ptbr-t01-tests', 'tsr-ptbr-counterproofs', 'tsr-ptbr-runtime-tests', 'tsr-text-layout-tests') }
+    First = @('tsr-ptbr-t01-tests', 'tsr-ptbr-counterproofs', 'tsr-ptbr-runtime-tests', 'tsr-text-layout-tests') }
 $ptBrRun093Fixes = [pscustomobject]@{ Number = 'PtBrRun093Fixes'; Title = 'the six programs that failed in run_093, what never ran in them, and the official languages'; Tests = @('tsr-text-watch-tests', 'tsr-text-layout-tests', 'tsr-ptbr-runtime-tests', 'tsr-ptbr-counterproofs', 'tsr-ptbr-t01-tests', 'tsr-ptbr-tools-tests')
     Only = 'tsr-ptbr-runtime-tests=12,14,15,32,33,34,36,39,45,47,48,87,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122;tsr-ptbr-counterproofs=127,128,129,130,144,199,201,202,207,208,209,213,214,215,216,217;tsr-ptbr-t01-tests=1,13,15;tsr-ptbr-tools-tests=301;ptbr_tests=797,798,799,800,801,802,803,806,807,808'
-    Parallel = 4; LinuxParallel = 4; First = @('tsr-ptbr-t01-tests', 'tsr-ptbr-runtime-tests', 'tsr-ptbr-counterproofs', 'tsr-text-layout-tests') }
-$ptBrRun094Fixes = [pscustomobject]@{ Number = 'PtBrRun094Fixes'; Title = 'the two programs that failed in run_094, with all nine builds'; Tests = @('tsr-text-watch-tests', 'tsr-text-layout-tests')
-    Parallel = 2; LinuxParallel = 2 }
+    First = @('tsr-ptbr-t01-tests', 'tsr-ptbr-runtime-tests', 'tsr-ptbr-counterproofs', 'tsr-text-layout-tests') }
+$ptBrRun094Fixes = [pscustomobject]@{ Number = 'PtBrRun094Fixes'; Title = 'the two programs that failed in run_094, with all nine builds'; Tests = @('tsr-text-watch-tests', 'tsr-text-layout-tests') }
 $ptBrTitleAlignment = [pscustomobject]@{ Number = 'PtBrTitleAlignment'; Title = 'the three rows of the title menu in Portuguese (Brazil)'; Tests = @('tsr-ptbr-title-alignment-tests', 'tsr-exit-game-editions-tests', 'tsr-exit-game-tests', 'ultrawide-title-runner', 'ptbr-title-alignment-proof')
-    Only = 'tsr-exit-game-editions-tests=921,926,929,930'
-    Parallel = 3; LinuxParallel = 3; First = @('tsr-exit-game-editions-tests', 'tsr-ptbr-title-alignment-tests') }
-$cheatsMenuParity = [pscustomobject]@{ Number = 'CheatsMenuParity'; Title = 'the cheat panel of F10, as in Dragon''s Crown Pro'; Tests = @('tsr-cheats-menu-parity-tests', 'tsr-cheats-menu-parity-counterproofs', 'tsr-cheats-hotkey-tests', 'tsr-cheats-hotkey-counterproofs', 'tsr-cheats-ui-tests')
-    Parallel = 4; LinuxParallel = 4; First = @('tsr-cheats-menu-parity-tests', 'tsr-cheats-menu-parity-counterproofs') }
+    Only = 'tsr-exit-game-editions-tests=918,921,926,929'
+    First = @('tsr-exit-game-editions-tests', 'tsr-ptbr-title-alignment-tests') }
+$cheatsMenuParity = [pscustomobject]@{ Number = 'CheatsMenuParity'; Title = 'the cheat panel of F10'; Tests = @('tsr-cheats-menu-parity-tests', 'tsr-cheats-menu-parity-counterproofs', 'tsr-cheats-hotkey-tests', 'tsr-cheats-hotkey-counterproofs', 'tsr-cheats-ui-tests', 'tsr-input-release-tests', 'tsr-input-release-counterproofs')
+    First = @('tsr-cheats-menu-parity-tests', 'tsr-cheats-menu-parity-counterproofs') }
+# Every step once. Left out is what another of them runs whole: ptbr-batches the five batches, tsr-ptbr-tools-tests and
+# tsr-ptbr-real-tests the links and report files, bug-report-service every test of the service.
+$inAnother = 'ptbr-t01', 'ptbr-t02', 'ptbr-t03', 'ptbr-t04', 'ptbr-t05', 'ptbr-links', 'ptbr-report-files', 'bug-report-admin-service', 'bugreports04-service', 'bugreports04-logs-service', 'bugreports04-missing-service'
+$onWindowsOnly = 'tsr-memory-windows-tests', 'tsr-log-tests', 'tsr-update-helper-tests'
+$knownSteps = $steps
+$everyTest = @($steps | ForEach-Object { $_.Name } | Where-Object { $_ -notin $inAnother })
+$release020Final = [pscustomobject]@{ Number = 'Release020Final'; Title = 'version 0.2.0 as a whole'; Tests = $everyTest
+    LinuxTests = @($everyTest | Where-Object { $_ -notin $onWindowsOnly })
+    Smoke = @('release-smoke', 'tsr-release-smoke-tests', 'tsr-cheats-menu-parity-tests', 'tsr-cheats-menu-parity-counterproofs', 'tsr-cheats-hotkey-tests', 'tsr-cheats-hotkey-counterproofs', 'tsr-build-parity-tests'); Critical = @('release-smoke', 'tsr-release-smoke-tests')
+    First = @('tsr-ptbr-real-tests', 'tsr-bugreports04-map-tests', 'tsr-ultrawide-scenes-tests', 'tsr-ptbr-tools-tests', 'tsr-ptbr-t01-tests', 'tsr-bugreports02-tests', 'tsr-ultrawide-hooks-tests', 'tsr-bugreports05-build-tests', 'tsr-ultrawide-tests', 'tsr-bugreports04-install-tests', 'tsr-bugreports04-discovery-tests', 'tsr-run-log-tests', 'tsr-russian-translation-tests', 'tsr-mods-ui-tests', 'tsr-localization-tests', 'tsr-folder-install-tests', 'tsr-cheats-ui-tests', 'tsr-cheats-tests', 'tsr-menu-buttons-tests') }
 
-function Build-TestTargets([string[]]$Names) {
-    Send-Stage 'Windows' 'Compiling'
-    if (Get-Command clang -ErrorAction SilentlyContinue) { Send-Info 'Windows toolchain' "$((Invoke-Native { & clang --version }).Lines | Select-Object -First 1)" }
-    $cache = Join-Path $buildDir 'CMakeCache.txt'
-    if (Test-Path -LiteralPath $cache) { Send-Info 'Windows configuration' ((@([IO.File]::ReadAllLines($cache) -match '^CMAKE_BUILD_TYPE:') -replace '^[^=]*=', '') -join '') }
-    Show-Line "Targets: $($Names -join ' ')"
-    $build = Invoke-Native { & ninja -C $buildDir -k 0 @Names }
-    $built = @{}
-    foreach ($target in $Names) {
-        $built[$target] = $build.Code -eq 0 -or (Invoke-Native { & ninja -C $buildDir $target }).Code -eq 0
-    }
-    return $built
-}
-function Get-BuildResult([hashtable]$Built) {
-    $broken = @($Built.Keys | Where-Object { -not $Built[$_] } | Sort-Object)
-    if ($broken.Count) { return Result 'FAIL' "did not build: $($broken -join ', ')" }
-    return Result 'PASS'
-}
-
-function Invoke-TestExe([string]$Target, [hashtable]$Built) {
-    if (-not $Built[$Target]) { return Result 'FAIL' 'it did not build; no older program was run' }
-    $exe = Join-Path $buildDir "bin\$Target.exe"
-    if (-not (Test-Path -LiteralPath $exe)) { return Result 'FAIL' "bin\$Target.exe is missing after the build" }
-    return Get-RunResult (Invoke-Program $exe '' $TimeoutSeconds) $TimeoutSeconds
-}
-
-if ($byIssue -or $onBothPlatforms) {
-    . (Join-Path $PSScriptRoot '_issue_tests.ps1')
-    $chosen = @(if ($byIssue) { Select-Issues $issues $Issue } elseif ($ptBrBatches) { $ptBrT01, $ptBrT02, $ptBrT03, $ptBrT04, $ptBrT05 | Where-Object { $Group -contains $_.Number } } elseif ("$Group" -eq 'BugReportAdmin') { $bugReportAdmin } elseif ("$Group" -eq 'FeatureParity') { $featureParity } elseif ("$Group" -eq 'BugReports01') { $bugReports01 } elseif ("$Group" -eq 'BugReports02') { $bugReports02 } elseif ("$Group" -eq 'BugReports03') { $bugReports03 } elseif ("$Group" -eq 'BugReports04') { $bugReports04 } elseif ("$Group" -eq 'BugReports05') { $bugReports05 } elseif ("$Group" -eq 'BugReports06') { $bugReports06 } elseif ("$Group" -eq 'PR09') { $pr09 } elseif ("$Group" -eq 'CheatsWindowUltrawide') { $cheatsWindowUltrawide } elseif ("$Group" -eq 'LauncherNoVulkan') { $launcherNoVulkan } elseif ("$Group" -eq 'UltrawideTitle') { $ultrawideTitle } elseif ("$Group" -eq 'PtBrInfrastructure') { $ptBrInfrastructure } elseif ("$Group" -eq 'PtBrInfrastructureFixes') { $ptBrInfrastructureFixes } elseif ("$Group" -eq 'PtBrFinal') { $ptBrFinal } elseif ("$Group" -eq 'PtBrRun087Fixes') { $ptBrRun087Fixes } elseif ("$Group" -eq 'PtBrRun088Fixes') { $ptBrRun088Fixes } elseif ("$Group" -eq 'PtBrFinalReview') { $ptBrFinalReview } elseif ("$Group" -eq 'PtBrRun091Fixes') { $ptBrRun091Fixes } elseif ("$Group" -eq 'PtBrRuntimeObservation') { $ptBrRuntimeObservation } elseif ("$Group" -eq 'PtBrRun093Fixes') { $ptBrRun093Fixes } elseif ("$Group" -eq 'PtBrRun094Fixes') { $ptBrRun094Fixes } elseif ("$Group" -eq 'PtBrTitleAlignment') { $ptBrTitleAlignment } elseif ("$Group" -eq 'CheatsMenuParity') { $cheatsMenuParity } else { $displayRuntimeLogs })
-    $plan = @(Get-IssuePlan $chosen $steps @(if ($Platform -eq 'All') { 'Windows', 'Linux' } else { $Platform }))
-    if ($List) { Show-IssuePlan $chosen $plan; exit 0 }
-    exit (Invoke-IssueTests $plan $TimeoutSeconds $(if ($chosen.Count -eq 1 -or $ptBrBatches) { $chosen[0] }))
-}
-
-$wanted = @(if ($Group -contains 'All') { $groupOrder } else { $groupOrder | Where-Object { $Group -contains $_ } })
-# These two also name steps of other groups; beside other groups they are listed under the first that names them.
+# Its earlier name.
+$release020Run101Fixes = $release020Final
 $known = $steps
-$steps = @($known | Where-Object { $wanted -contains $_.Group })
-foreach ($wide in $displayRuntimeLogs, $featureParity | Where-Object { $wanted -contains $_.Number }) {
-    $steps += @($known | Where-Object { $wide.Tests -contains $_.Name -and @($steps | ForEach-Object { $_.Name }) -notcontains $_.Name } |
-        ForEach-Object { Step $wide.Number $_.Title $_.Target $_.Block $_.Name })
-}
-$targets = @($steps | Where-Object { $_.Target } | ForEach-Object { $_.Target } | Select-Object -Unique)
+. (Join-Path $PSScriptRoot '_issue_tests.ps1')
 
-if ($List) {
-    foreach ($name in $wanted) {
-        Write-Host $name -ForegroundColor Cyan
-        foreach ($step in $steps | Where-Object { $_.Group -eq $name }) {
-            Write-Host "  $($step.Title)$(if ($step.Target) { " [$($step.Target)]" })"
-        }
+# One script or several, in the process tools\_scheduler.ps1 started for them; it reads the results from a file.
+if ($Step) {
+    Import-TestNative
+    $results = $env:TSR_STEP_RESULTS
+    Remove-Item Env:\TSR_STEP_RESULTS -ErrorAction SilentlyContinue
+    foreach ($name in $Step | ForEach-Object { $_ -split ',' }) {
+        $one = @($steps | Where-Object { $_.Name -eq $name -and $_.Block })
+        if (-not $one.Count) { Stop-Tool "Unknown script '$name'." }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        try { $result = @(& $one[0].Block)[-1] } catch { $result = Result 'FAIL' "the step failed: $($_.Exception.Message)" }
+        $line = ConvertTo-Json ([ordered]@{ Name = $name; State = $result.State; Reason = $result.Reason; Notes = @($result.Notes); Checks = $result.Checks; Code = $result.Code; Seconds = [Math]::Round($clock.Elapsed.TotalSeconds, 1) }) -Depth 3 -Compress
+        if ($results) { [IO.File]::AppendAllText($results, "$line`n") } else { Show-Line $line }
     }
-    Write-Host "$($wanted.Count) group(s), $($steps.Count) step(s)"
     exit 0
 }
 
-if ($targets.Count) { Send-Unit '' 'Windows' 'build' 'build' }
-foreach ($step in $steps) { Send-Unit $step.Group 'Windows' 'test' $step.Name }
-Send-Info 'Platforms' 'Windows'
+# A group of its own tests, or the steps under its name.
+$groups = @{}
+foreach ($one in $bugReportAdmin, $displayRuntimeLogs, $featureParity, $bugReports01, $bugReports02, $bugReports03, $bugReports04, $bugReports05, $bugReports06, $pr09, $cheatsWindowUltrawide, $launcherNoVulkan, $ultrawideTitle,
+    $ptBrInfrastructure, $ptBrInfrastructureFixes, $ptBrT01, $ptBrT02, $ptBrT03, $ptBrT04, $ptBrT05, $ptBrFinal, $ptBrRun087Fixes, $ptBrRun088Fixes, $ptBrFinalReview, $ptBrRun091Fixes, $ptBrRuntimeObservation, $ptBrRun093Fixes, $ptBrRun094Fixes,
+    $ptBrTitleAlignment, $cheatsMenuParity, $release020Final) { $groups[$one.Number] = $one }
+$groups['Release020Run101Fixes'] = $release020Run101Fixes
+$groups['All'] = [pscustomobject]@{ Number = 'All'; Title = 'every test'; Tests = $release020Final.Tests; LinuxTests = $release020Final.LinuxTests; First = $release020Final.First }
+foreach ($name in $groupOrder) { if (-not $groups[$name]) { $groups[$name] = [pscustomobject]@{ Number = $name; Title = 'the steps under that name'; Tests = @($steps | Where-Object { $_.Group -eq $name } | ForEach-Object { $_.Name }) } } }
 
-$built = @{}
-if ($targets.Count) {
-    Send-Begin 'Windows' 'build'
-    $clock = [System.Diagnostics.Stopwatch]::StartNew()
-    $tc = Resolve-Toolchain 'auto'
-    $env:PATH = "$($tc.Bin);$env:PATH"
-    if (-not (Test-Path -LiteralPath (Join-Path $buildDir 'build.ninja'))) { Stop-Tool 'Run tools\build.ps1 once first: the tests reuse its build folder.' }
-    Send-Stage 'Windows' 'Checking dependencies'
-    Sync-GpuDependencies | ForEach-Object { Show-Line "$_" }
-    $built = Build-TestTargets $targets
-    Send-End 'Windows' 'build' (Get-BuildResult $built) $clock.Elapsed.TotalSeconds
+if ($List -and -not $byIssue -and $Group -contains 'All' -and -not $Filter.Count) {
+    foreach ($name in $groupOrder) {
+        Write-Host $name -ForegroundColor Cyan
+        foreach ($one in $steps | Where-Object { $_.Group -eq $name }) { Write-Host "  $($one.Title)$(if ($one.Target) { " [$($one.Target)]" })" }
+    }
+    Write-Host "$($groupOrder.Count) group(s), $($steps.Count) step(s)"
+    exit 0
 }
 
-$failed = $false
-foreach ($step in $steps) {
-    Send-Begin 'Windows' $step.Name
-    Show-Line "$($step.Group): $($step.Title)"
-    $clock = [System.Diagnostics.Stopwatch]::StartNew()
-    try { $result = if ($step.Block) { & $step.Block } else { Invoke-TestExe $step.Target $built } }
-    catch { $result = Result 'FAIL' "the step failed: $($_.Exception.Message)" }
-    Send-End 'Windows' $step.Name $result $clock.Elapsed.TotalSeconds
-    if ($result.State -notin 'PASS', 'PARTIAL', 'SKIPPED', 'BLOCKED') { $failed = $true }
+$chosen = @(if ($byIssue) { Select-Issues $issues $Issue } elseif ($Group -contains 'All') { $groups['All'] } else { $Group | ForEach-Object { $groups[$_] } })
+$plan = @(Get-IssuePlan $chosen $steps @(if ($Platform -eq 'All') { 'Windows', 'Linux' } else { $Platform }))
+if ($Filter.Count) {
+    $plan = @(Select-PlanNames $plan $Filter)
+    if (-not $plan.Count) { Stop-Tool "No test here is named like $($Filter -join ', ')." }
 }
-if ($failed) { exit 1 }
-exit 0
+if ($List) { Show-IssuePlan $chosen $plan; exit 0 }
+$first = @($chosen | ForEach-Object { if ($_.PSObject.Properties['First']) { $_.First } } | Select-Object -Unique)
+$order = [pscustomobject]@{ First = $first; Smoke = $release020Final.Smoke; Critical = $release020Final.Critical }
+$only = if ($chosen.Count -eq 1 -and $chosen[0].PSObject.Properties['Only']) { $chosen[0].Only } else { '' }
+exit (Invoke-IssueTests $plan $TimeoutSeconds $order $only -Force:$Force)

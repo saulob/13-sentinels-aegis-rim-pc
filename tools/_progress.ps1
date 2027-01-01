@@ -13,8 +13,8 @@ function Format-RunTime([double]$Seconds) {
 # One build or test of a run. Row is the line of the final table it belongs to.
 function New-ProgressUnit([string]$Row, [string]$Platform, [string]$Kind, [string]$Name, $Estimate = $null) {
     [pscustomobject]@{ Row = $Row; Platform = $Platform; Kind = $Kind; Name = $Name; Estimate = $Estimate; State = 'WAITING'
-                       Start = 0.0; Seconds = 0.0; Share = 0.0; Checks = $null; Code = ''; Reason = ''
-                       Notes = (New-Object System.Collections.Generic.List[string]); Failures = [ordered]@{}; LastFailure = ''; Context = 0 }
+                       Start = 0.0; Seconds = 0.0; Share = 0.0; Checks = $null; Code = ''; Reason = ''; Run = ''; Only = ''; Peak = 0L; Cpu = 0.0; Tier = ''; Use = ''
+                       Notes = (New-Object System.Collections.Generic.List[string]); Coverage = (New-Object System.Collections.Generic.List[string]); Proven = (New-Object System.Collections.Generic.List[string]); Scenario = $null; Failures = [ordered]@{}; LastFailure = ''; Context = 0 }
 }
 
 function Test-UnitEnded($Unit) { $Unit.State -notin 'WAITING', 'RUNNING' }
@@ -35,10 +35,10 @@ function Get-ProgressPercent($Units, [bool]$Closed) {
     return $percent
 }
 
-# Nothing when a remaining unit has no history. With $Lanes each platform runs beside the other, Windows that many at once.
+# Nothing when a remaining unit has no estimate. $Lanes is how many run at once, on both platforms together.
 function Get-ProgressEta($Units, [double]$Now, [int]$Lanes = 0) {
-    $sums = @{}
-    $longest = @{}
+    $sum = 0.0
+    $longest = 0.0
     $units = @($Units)
     if (-not $units.Count) { return $null }
     foreach ($unit in $units) {
@@ -49,16 +49,10 @@ function Get-ProgressEta($Units, [double]$Now, [int]$Lanes = 0) {
             $elapsed = [Math]::Max(0, $Now - $unit.Start)
             $one = [Math]::Max($unit.Estimate - $elapsed, $script:ProgressOverrun * $elapsed)
         }
-        $lane = if ($Lanes) { "$($unit.Platform)" } else { '' }
-        $sums[$lane] += $one
-        $longest[$lane] = [Math]::Max([double]$longest[$lane], $one)
+        $sum += $one
+        $longest = [Math]::Max($longest, $one)
     }
-    $left = 0.0
-    foreach ($lane in $sums.Keys) {
-        $once = if ($lane -eq 'Windows') { [Math]::Max(1, $Lanes) } else { 1 }
-        $left = [Math]::Max($left, [Math]::Max($longest[$lane], $sums[$lane] / $once))
-    }
-    return $left
+    return [Math]::Max($longest, $sum / [Math]::Max(1, $Lanes))
 }
 
 function Format-ProgressBar([int]$Percent, [int]$Width) {
@@ -74,19 +68,21 @@ function Limit-Text([string]$Text, [int]$Width) {
 
 function Get-ProgressSpinner([long]$Tick) { '|/-\'[[int]($Tick % 4)] }
 
-function Get-ProgressLines($Units, [double]$Now, [int]$Percent, [string]$Platform, [string]$Stage, [double]$StageStart, [long]$Tick, [int]$Width, [int]$Lanes = 0) {
+function Get-ProgressLines($Units, [double]$Now, [int]$Percent, [string]$Platform, [string]$Stage, [double]$StageStart, [long]$Tick, [int]$Width, [int]$Lanes = 0, [string]$Use = '') {
     $tests = @($Units | Where-Object { $_.Kind -eq 'test' })
     $done = @($tests | Where-Object { Test-UnitEnded $_ })
     $eta = Get-ProgressEta $Units $Now $Lanes
     $passed = @($done | Where-Object { $_.State -eq 'PASS' }).Count
     $failed = @($done | Where-Object { Test-UnitFailed $_ }).Count
     $incomplete = @($done | Where-Object { Test-UnitIncomplete $_ }).Count
+    $reused = @($done | Where-Object { $_.Run }).Count
     $tail = ' ({0}) {1}' -f (Format-RunTime ($Now - $StageStart)), (Get-ProgressSpinner $Tick)
     $where = if ($Platform) { "$Platform | $Stage" } else { $Stage }
     $lines = @(
         (Format-ProgressBar $Percent $Width)
         ((Limit-Text $where ([Math]::Max(8, $Width - $tail.Length))) + $tail)
-        ('Completed {0}/{1} | PASS {2} | FAIL {3}{4}' -f $done.Count, $tests.Count, $passed, $failed, $(if ($incomplete) { " | INCOMPLETE $incomplete" }))
+        ('Completed {0}/{1} | PASS {2} | FAIL {3}{4}{5}' -f $done.Count, $tests.Count, $passed, $failed, $(if ($incomplete) { " | INCOMPLETE $incomplete" }), $(if ($reused) { " | REUSED $reused | LEFT $($tests.Count - $done.Count)" }))
         ('Elapsed {0} | ETA {1}' -f (Format-RunTime $Now), $(if ($null -eq $eta) { 'unavailable' } else { Format-RunTime $eta })))
+    if ($Use) { $lines += $Use }
     return , @($lines | ForEach-Object { Limit-Text $_ $Width })
 }

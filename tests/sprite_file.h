@@ -139,11 +139,14 @@ inline void WithSprites(std::string_view name, const std::function<void(WideGame
         const About about(key);
         const auto sprites = std::make_unique<SpriteFile>(std::move(bytes));
         const std::string boot = BootOf(key); // with it the game's own code makes and reads the commands
+        if (boot.empty()) {
+            missing += (missing.empty() ? "" : "; ") + key + ": only a made-up image read it, its boot image is not here";
+        }
         WideGame game(WideFormOf(CodeBuildKey(build)), boot.empty() ? nullptr : &boot);
         run(game, *sprites);
     }
     if (!missing.empty()) {
-        Skip(std::string(name) + " is not here for " + missing);
+        Skip(std::string(name) + " with the game's own code: " + missing);
     }
 }
 inline bool Whole(const std::array<double, 4>& extent, double across, double up) {

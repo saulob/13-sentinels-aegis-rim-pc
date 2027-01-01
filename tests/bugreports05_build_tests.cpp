@@ -44,6 +44,7 @@ template <int index> void OneBuild() {
             CHECK(machine->moved() == 8369);
         }
         CHECK(Sha256(ReadWhole(RealImages() / expected.key / "boot.bin")) == before);
+        std::printf("coverage: Processors without MOVBE, BMI1 and LZCNT | %s\n", expected.key);
     }
 }
 // Regions that share their code are the same to all of this, whatever their files are called.

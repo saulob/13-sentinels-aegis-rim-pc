@@ -20,10 +20,12 @@ import ftex
 
 ADDITIVE, SOLID = 1, 3
 TEXT_TEXTURE = 4
+PETALS = 3
 EDGE = 960  # canvas units from the middle to where 16:9 ends
 CUT = 1.5  # units before it where the original's cut pieces are transparent at the end of the opening
 TOP = -540
 LUMA = np.array([0.299, 0.587, 0.114], np.float32)
+DAMAGES = 10  # of `damages`
 REFERENCE = '5120x1440_waiting'  # the frame that is damaged on purpose to try the measurements
 SHOWN = '3414x1440_waiting', REFERENCE, '3414x1440_exit_game', '3414x1440_logo'  # in the summary picture
 
@@ -214,9 +216,21 @@ def finest(luma, select):
 def framing(before, after):
     """The largest move of an original part, in canvas units: any zoom, crop or change of height shows here."""
     kept = [quad for quad in after if not quad['added']]
-    if len(kept) != len(before):
-        return float('inf')
-    return max(float(np.abs(a['at'] - b['at']).max()) for a, b in zip(kept, before))
+    worst, place = 0.0, 0
+    for quad in before:
+        same = place < len(kept) and all(kept[place][name] == quad[name] for name in ('texture', 'mode')) and np.array_equal(kept[place]['uv'], quad['uv'])
+        moved = float(np.abs(kept[place]['at'] - quad['at']).max()) if same else float('inf')
+        if may_be_gone(quad) and moved > LIMITS['framing moved']:
+            continue
+        if not same:
+            return float('inf')
+        worst, place = max(worst, moved), place + 1
+    return worst if place == len(kept) else float('inf')
+
+
+def may_be_gone(quad):
+    """A petal wholly beside 16:9, where a wider picture fades it in and out instead of letting it appear at once."""
+    return quad['texture'] == PETALS and np.abs(quad['at'][:, 0]).min() > EDGE and not np.ptp(np.sign(quad['at'][:, 0]))
 
 
 def is_backdrop(quad):
@@ -297,6 +311,8 @@ def damages(before, after, half):
     wide = max(q['at'][:, 0].max() - q['at'][:, 0].min() for q in tile)
     row = [copied(q, lambda x, y: (x + side * wide * n + (0 if side < 0 else 2 * EDGE), y))
            for q in tile for side in (-1, 1) for n in range(1 if side < 0 else 0, 5)]
+    seen = next(k for k, q in enumerate(after) if not q['added'] and q['texture'] == PETALS and np.abs(q['at'][:, 0]).max() < EDGE)
+    beside = lambda q, distance: q if q is not after[seen] else dict(q, at=q['at'] + [distance, 0])
     return [
         ('mirrored sides', 'reflected', mirrored(before, half, 1) + rubble),
         ('sides stretched 1.8 times', 'stretched', mirrored(before, half, 1.8) + rubble),
@@ -305,6 +321,9 @@ def damages(before, after, half):
         ('parts moved apart', 'uncovered', [away(q) for q in after]),
         ('parts over the 16:9 art', 'centre changed', originals + [inwards(q) for q in added]),
         ('everything enlarged', 'framing moved', [dict(q, at=q['at'] * 1.1) for q in after]),
+        ('a petal of 16:9 gone', 'framing moved', [q for q in after if q is not after[seen]]),
+        ('a petal moved a little', 'framing moved', [beside(q, 0.5) for q in after]),
+        ('a petal moved out of 16:9', 'framing moved', [beside(q, 2 * EDGE) for q in after]),
     ]
 
 
@@ -466,7 +485,7 @@ def main():
             # The largest first, so that none is left to run alone at the end.
             frames.sort(key=lambda path: (-int(path.stem.split('x')[0]), path))
             checks = [(path, pool.submit(check_frame, path, decoded)) for path in frames]
-            trials = [pool.submit(check_damage, reference, decoded, index) for index in range(-1, 7)] if reference else []
+            trials = [pool.submit(check_damage, reference, decoded, index) for index in range(-1, DAMAGES)] if reference else []
             for path, job in checks:
                 found = job.result()
                 why = [f'{name} {found[name]:.4f}' for name in refused(found)]

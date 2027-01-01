@@ -456,7 +456,7 @@ def check_archive_patch(archives, patch, templates):
     paths = {name: archives.path(folders, name) for name in names}
     missing = [name for name, path in paths.items() if path is None]
     if missing:
-        print(f'skipped {key}: no {", ".join(missing)} under {archives.root} ({", ".join(folders)})')
+        print(f'skipped: {key}: no {", ".join(missing)} under {archives.root} ({", ".join(folders)})')
         return False
     # The patch applied to the original archives: each target once per archive, the original before, the recorded
     # result after, and runs only inside the texture it repaints.

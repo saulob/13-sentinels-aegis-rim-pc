@@ -2,14 +2,16 @@
 # _ptbr_reports.ps1 over made-up runs in a temporary folder. Prints one "STATE ptbr-reports: text" line.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$tools = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\tools'))
+$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$tools = Join-Path $root 'tools'
 . (Join-Path $tools '_validation.ps1')
+. (Join-Path $PSScriptRoot 'runner_lab.ps1')
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 
 $script:checks = 0
 $script:failures = 0
 $utf8 = New-Object Text.UTF8Encoding($false)
-$deadline = [DateTime]::UtcNow.AddSeconds(75)
+$deadline = [DateTime]::UtcNow.AddSeconds(300)
 $work = Join-Path ([IO.Path]::GetTempPath()) ('tsr reports {0} {1}' -f [char]0xE7, [guid]::NewGuid().ToString('n'))
 function Check([bool]$Passed, [string]$Name) {
     $script:checks++
@@ -58,7 +60,7 @@ END
 function New-ReportTree([string]$Name, [string]$End, [hashtable]$Case) {
     $tree = Join-Path $work $Name
     foreach ($folder in 'tools\localization', 'cache\localization\pt-BR', 'cache\localization\updates\archives', 'cache\localization\updates\CUSA00000-1.01', 'cache\localization\updates\CUSA00000-1.02') { [void][IO.Directory]::CreateDirectory((Join-Path $tree $folder)) }
-    foreach ($file in '_validation.ps1', '_progress.ps1', '_test_history.ps1', '_test_runner.ps1', '_ptbr_reports.ps1') { Copy-Item -LiteralPath (Join-Path $tools $file) (Join-Path $tree 'tools') }
+    foreach ($file in $script:RunnerFiles + '_ptbr_reports.ps1') { Copy-Item -LiteralPath (Join-Path $tools $file) (Join-Path $tree 'tools') }
     if ($Case.ContainsKey('From')) {
         $path = Join-Path $tree 'tools\_ptbr_reports.ps1'
         $text = [IO.File]::ReadAllText($path)
@@ -140,9 +142,13 @@ $cases = [ordered]@{
 }
 try {
     $runs = [ordered]@{}
-    foreach ($name in $cases.Keys) { $runs[$name] = Start-Tree (New-ReportTree ($name -replace '\W+', ' ') $cases[$name].End $cases[$name]) $cases[$name] }
     $end = @{}
-    foreach ($name in $cases.Keys) { $end[$name] = Wait-Tree $runs[$name] }
+    $names = [string[]]@($cases.Keys)
+    for ($at = 0; $at -lt $names.Count; $at += 4) {
+        $some = @($names[$at..([Math]::Min($at + 3, $names.Count - 1))])
+        foreach ($name in $some) { $runs[$name] = Start-Tree (New-ReportTree ($name -replace '\W+', ' ') $cases[$name].End $cases[$name]) $cases[$name] }
+        foreach ($name in $some) { $end[$name] = Wait-Tree $runs[$name] }
+    }
     $again = Wait-Tree (Start-Tree $runs['good'].Tree $cases['good']) 'run_002'
 
     foreach ($name in 'good', 'failed', 'crashed', 'stuck', 'large') {

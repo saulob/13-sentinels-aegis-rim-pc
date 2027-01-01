@@ -599,6 +599,70 @@ void Direct3D11() { // OpenGL ES through ANGLE: the OpenGL presenter, with the t
     CHECK(Has(Source("gpu/shim/window.cpp"), "GraphicsApi::Angle"));
 }
 
+// ------------------------------------------------------------ the sides when a scene changes ---
+
+struct Uncovered {
+    int leftovers = 0;  // pictures shown with what an older one left beside them
+    int late = 0;       // the most pictures with something beside them that were shown covered in a row
+};
+// A run of the game: `needs` is the middle part each picture has something in, 0 for all of it. The game asks while it makes a
+// picture, which is shown `behind` pictures later.
+template <typename Cover> Uncovered Run(Cover cover, const std::vector<float>& needs, float shape, int behind) {
+    Uncovered result;
+    int covered = 0;
+    for (size_t made = 0; made < needs.size(); ++made) {
+        const float asked = needs[made], need = made < size_t(behind) ? needs.front() : needs[made - size_t(behind)];
+        const float kept = cover.Kept(asked, shape);
+        result.leftovers += need > 0 && (kept <= 0 || std::abs(kept - shape) < std::abs(need - shape) - 1e-4f);
+        covered = need <= 0 && kept > 0 ? covered + 1 : 0;
+        result.late = std::max(result.late, covered);
+        cover.Shown(asked, shape);
+    }
+    return result;
+}
+// Scenes, videos, a page of a wider shape and black, for one picture or for many.
+std::vector<float> SceneChanges(float shape) {
+    const float original = TsrPicture::kOriginalShape, page = shape > original ? original * 1.2f : original / 1.05f;
+    std::vector<float> needs(8, original);
+    for (const auto& [need, pictures] : {std::pair{0.0f, 12}, {original, 1}, {0.0f, 1}, {original, 6}, {page, 5}, {0.0f, 3}, {page, 4}, {original, 2}, {0.0f, 9}}) {
+        needs.insert(needs.end(), size_t(pictures), need);
+    }
+    return needs;
+}
+void SidesAtSceneChanges() {
+    for (const TsrSize size : {TsrSize{2560, 1600}, {3440, 1440}, {3414, 1440}, {5120, 1440}}) {
+        const float shape = float(Shape(TargetFor(size)));
+        for (int behind = 0; behind <= TsrPicture::SideCover::kPicturesOnTheirWay; ++behind) {
+            const About about(Named(size) + ", " + std::to_string(behind) + " pictures behind");
+            const Uncovered result = Run(TsrPicture::SideCover(), SceneChanges(shape), shape, behind);
+            CHECK(result.leftovers == 0);
+            CHECK(result.late <= TsrPicture::SideCover::kPicturesOnTheirWay + 2);
+        }
+    }
+    TsrPicture::SideCover cover;
+    CHECK(cover.Kept(0, 2.4f) == 0);
+    CHECK(cover.Kept(TsrPicture::kOriginalShape, 2.4f) == TsrPicture::kOriginalShape); // at once
+}
+struct AtOnce {
+    float Kept(float asked, float) const { return asked; }
+    void Shown(float, float) {}
+};
+void SidesUncoveredAtOnce() {
+    const float shape = 3440.0f / 1440;
+    CHECK(Run(AtOnce(), SceneChanges(shape), shape, 0).leftovers == 0);
+    CHECK(Run(AtOnce(), SceneChanges(shape), shape, 1).leftovers > 0 && Run(AtOnce(), SceneChanges(shape), shape, 2).leftovers > 0);
+}
+// A window dragged down to almost nothing still has a frame the presenter can make.
+void SmallestWindows() {
+    for (const float shape : {16.0f / 9, 3440.0f / 1440, 5120.0f / 1440, 1.6f}) {
+        for (const auto& [width, height] : {std::pair{1, 1}, {1, 900}, {900, 1}, {2, 3}, {0, 0}}) {
+            const About about(std::to_string(width) + "x" + std::to_string(height));
+            const Area frame = TsrPicture::Frame(shape, width, std::max(height, 1));
+            CHECK(frame.width >= 1 && frame.height >= 1 && frame.width <= std::max(width, 1) && frame.height <= std::max(height, 1));
+        }
+    }
+}
+
 // ---------------------------------------------------------------- counterproofs ---
 
 void LeftoverSeen() {
@@ -670,6 +734,9 @@ constexpr Scenario kScenarios[] = {
     {161, "Vulkan [source]", Vulkan},
     {162, "OpenGL [source]", OpenGl},
     {163, "Direct3D 11 [source]", Direct3D11},
+    {1101, "the sides when a scene begins or ends, up to two pictures behind [mathematics]", SidesAtSceneChanges},
+    {1102, "the smallest windows [mathematics]", SmallestWindows},
+    {1103, "counterproof: the sides uncovered at once", SidesUncoveredAtOnce},
     {188, "counterproof: an old frame at the sides", LeftoverSeen},
     {189, "counterproof: stretched video", StretchedVideo},
     {192, "counterproof: wrong pitch", WrongPitch},

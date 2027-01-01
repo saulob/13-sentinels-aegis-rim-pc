@@ -1,6 +1,6 @@
 # PTBR-T03: Segundo grupo narrativo
 
-Gerado por `ptbr.py batches --write`. Não edite à mão. Os números são do corpus `a424690a47c21673`.
+Gerado por `ptbr.py batches --write`. Não edite à mão. Os números são do corpus `5df2ae0120f37a27`.
 
 **Situação:** done, 100.00% traduzido, 100.00% revisado, 0.00% validado.
 

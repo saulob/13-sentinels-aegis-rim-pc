@@ -1,5 +1,6 @@
 // Stands in for the renderer backends tsr_overlay.cpp calls. Nothing is drawn to a window or a GPU.
-#include "overlay_bridge.h"
+// tsr_overlay.h comes first, as in tsr_overlay.cpp: it sets up the Vulkan headers that Dear ImGui's backend would include plain.
+#include "tsr_overlay.h"
 
 #include <mutex>
 
@@ -9,7 +10,7 @@
 #include "imgui_impl_gles3.h"
 #endif
 #include "imgui_impl_vulkan.h"
-#include "tsr_overlay.h"
+#include "overlay_bridge.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 
 VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
@@ -24,7 +25,6 @@ bool StartRenderer() {
     return true;
 }
 
-// The textures' pixels stay in memory, where the tests read them.
 void Draw(ImDrawData* data) {
     for (ImTextureData* texture : *data->Textures) {
         if (texture->Status == ImTextureStatus_WantDestroy) {
@@ -69,7 +69,13 @@ void Dialog(bool shown) { TsrOverlay::SetTextEntry(shown, "Name", ""); }
 
 void Loading(bool shown) { TsrOverlay::SetLoading(shown, 0, 0); }
 
+void SaveList(const std::string& title, const std::vector<std::string>& items) { TsrOverlay::BeginChoice(title, items, {}, 0); }
+
 void DisplayScale(float scale) { TsrOverlay::SetDisplayScale(scale); }
+
+void CoverOutside(float kept) { TsrOverlay::SetOutsideCovered(kept); }
+
+void PictureShown() { TsrOverlay::LogPresent(); }
 
 bool CapturesInput() { return TsrOverlay::CapturesInput(); }
 

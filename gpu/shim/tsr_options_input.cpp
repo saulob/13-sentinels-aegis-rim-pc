@@ -23,8 +23,10 @@ namespace {
 // what it received is released.
 enum class Menu { None, Options, Cheats };
 std::atomic<Menu> shown{Menu::None};
+std::atomic<uint32_t> openings{0};
 tsr::menu::CloseGate closing;
 std::bitset<ImGuiKey_NamedKey_COUNT> held;
+bool escape_held = false; // Dear ImGui is not told of Escape, so `held` misses it
 
 ImGuiKey KeyFromSdl(SDL_Keycode key) {
     switch (key) {
@@ -112,6 +114,7 @@ void Close() {
     const Menu closed = shown.exchange(Menu::None);
     closing = {};
     held.reset();
+    escape_held = false;
     ImGuiIO& io = ImGui::GetIO();
     io.ClearEventsQueue(); // or the next menu to open gets them
     io.ClearInputKeys();
@@ -126,8 +129,10 @@ void Close() {
 
 void Show(Menu menu) {
     shown = menu;
+    ++openings;
     closing = {};
     held.reset();
+    escape_held = false;
     if (menu == Menu::Cheats) {
         TsrCheatPanel::OpenCheatMenu();
     } else {
@@ -158,10 +163,14 @@ bool Open() {
     return shown != Menu::None;
 }
 
+uint32_t Openings() {
+    return openings;
+}
+
 void Frame(const TsrCheatPanel::Surroundings& around) {
     TrackHeld();
     if (closing.requested()) {
-        if (closing.Step(held.any(), ImGui::GetTime())) {
+        if (closing.Step(held.any() || escape_held, ImGui::GetTime())) {
             Close();
         }
         return;
@@ -194,8 +203,9 @@ bool HandleEvent(const SDL_Event& event, bool busy) {
         if (!Open()) {
             return false;
         }
-        if (event.key.key == SDLK_ESCAPE && down) {
-            if (!event.key.repeat && !CancelQuestion()) {
+        if (event.key.key == SDLK_ESCAPE) {
+            escape_held = down;
+            if (down && !event.key.repeat && !CancelQuestion()) {
                 closing.Request();
             }
             return true;
@@ -269,6 +279,7 @@ bool HandleEvent(const SDL_Event& event, bool busy) {
         return true;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         if (Open()) {
+            escape_held = false;
             io.AddFocusEvent(false);
         }
         return false;

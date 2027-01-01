@@ -6,9 +6,11 @@
 #include <memory>
 
 #include "build_diagnostics.h"
+#include "build_survey.h"
 #include "log_scrubber.h"
 #include "lzcnt_compat.h"
 #include "pkg_extract.h"
+#include "real_files.h"
 #include "tsr_launcher.h"
 
 using namespace fixture;
@@ -30,7 +32,6 @@ constexpr uint64_t kReportedEbootSize = 15083161;
 constexpr const char* kReportedModules[] = {"563d2245c3527c63c68aa20ab0fefd43d5be6b726701ce4e8bf73c31a15901ea",
                                             "5c0b66d684eb83190f9d0ef487d3196d1423c8fed320ac3ff1e1cecbecd6bdc6",
                                             "0a27321f79ce7d5c20464174c6f9d6f3a3c58909e9e8fc18c4f61839761e15d5"};
-constexpr char kNotHere[] = "the executable reported in issue 4 is not on this system: whether it is compatible stays unproven";
 
 bool Has(std::string_view text, std::string_view part) { return text.find(part) != std::string_view::npos; }
 
@@ -257,10 +258,44 @@ BootImage ImageOf(const GameBuild& build, const std::string& eboot) {
 // ------------------------------------------------------------- local game files ---
 
 // scripts\ps4_module.py computed the registered identities; this program has to find the same ones in the same files.
+// Both executables of Europe 1.01 when its two packages are here.
+bool PackagesMatch(const GameBuild& real) {
+    const auto games = realfiles::LayeredGames(real);
+    size_t official = 0;
+    for (const auto& game : games) {
+        const auto read = [&](const std::string& path) {
+            std::vector<uint8_t> bytes;
+            CHECK(game->Read(path, 256u << 20, bytes));
+            return std::string(bytes.begin(), bytes.end());
+        };
+        const std::string file = read("eboot.bin");
+        const FileIdentity eboot = Identify(file, real, SupportedBuilds());
+        CHECK(eboot.accepted() && eboot.exact && eboot.build == &real && IsBuildExecutable(real, Sha256(file)));
+        CHECK(Is(eboot, eboot.packaging ? FileKind::kKnownVariant : FileKind::kOfficial, real.label));
+        const std::string_view canonical = eboot.packaging ? real.alternate_canonical_sha256[eboot.packaging - 1] : real.eboot_canonical_sha256;
+        CHECK(Canonical(file) == canonical && eboot.canonical_sha256 == canonical);
+        const GameExecutables together = ReadExecutables(*game, game->Sfo(), SupportedBuilds());
+        for (size_t i = 0; i < std::size(kBundledModules); ++i) {
+            const std::string name = std::string(real.label) + " " + kBundledModules[i], module = read(std::string("sce_module/") + kBundledModules[i]);
+            // The other executable's package has modules of its own, which nothing but that executable vouches for.
+            CHECK(Sha256(module) == (eboot.packaging ? real.alternate_modules : real.modules)[i]);
+            CHECK(Is(IdentifyModule(Bytes(module), i, &real, real.title_id, SupportedBuilds()), eboot.packaging ? FileKind::kUnknown : FileKind::kOfficial, name));
+            CHECK(eboot.packaging || Canonical(module) == real.module_canonical_sha256[i]);
+            const FileIdentity& found = together.modules[i].identity;
+            CHECK(Is(found, eboot.packaging ? FileKind::kKnownVariant : FileKind::kOfficial, name) && found.build == &real && found.exact);
+        }
+        official += !eboot.packaging;
+        std::printf("note: %s: eboot.bin %s, canonical identity %s, %s\n", real.label, eboot.sha256.c_str(), eboot.canonical_sha256.c_str(), FileKindName(eboot.kind));
+    }
+    CHECK(games.empty() || official == 1);
+    return !games.empty();
+}
+
 bool RealFilesMatch(const GameBuild& real) {
+    const bool packages = PackagesMatch(real);
     const fs::path game = RealGame(real);
     if (game.empty()) {
-        return false;
+        return packages;
     }
     const FileIdentity eboot = IdentifyExecutable(game / "eboot.bin", real, SupportedBuilds());
     CHECK(Is(eboot, FileKind::kOfficial, real.label) && eboot.exact);
@@ -306,7 +341,7 @@ const RealPair* RealRepackaged() {
     return pair.get();
 }
 
-void SkipReal(const GameBuild& real) { Skip(std::string("no local ") + real.label + " files (game\\prepared, game\\work)"); }
+void SkipReal(const GameBuild& real) { Skip(std::string("no local ") + real.label + " files (game\\prepared, game\\work) and not all of its official packages (TSR_TEST_PACKAGES)"); }
 
 // ------------------------------------------------------------------- identity ---
 
@@ -468,12 +503,23 @@ void ReportedHash() {
     CHECK(check.state == GameFileState::kDifferentVersion && !check.foreign);
     CHECK(Has(check.detail, kReportedEboot) && Has(check.detail, europe.eboot_sha256));
 
+    // Never in a table: what it is stays open until the file itself is here, in a prepared game or in any package.
+    std::vector<uint8_t> file;
     const fs::path game = RealGame(europe);
-    if (game.empty() || Sha256Hex(game / "eboot.bin") != kReportedEboot) {
-        Skip(kNotHere);
+    if (!game.empty() && Sha256Hex(game / "eboot.bin") == kReportedEboot) {
+        const std::string text = ReadWhole(game / "eboot.bin");
+        file.assign(text.begin(), text.end());
+    }
+    for (const realfiles::PackageFacts& facts : realfiles::EveryPackage()) {
+        realfiles::LayeredSource source;
+        if (file.empty() && facts.eboot_sha256 == kReportedEboot) REQUIRE(source.Add(facts.path) && source.Read("eboot.bin", 256u << 20, file));
+    }
+    if (file.empty()) {
+        std::printf("optional: outside the nine supported builds: the CUSA19620 1.00 eboot.bin reported in issue 4, SHA-256 %s, is in no prepared game and in none of "
+                    "the %zu packages here, so its canonical identity is not known (needed: that file)\n", std::string(kReportedEboot).c_str(), realfiles::EveryPackage().size());
         return;
     }
-    const FileIdentity found = IdentifyExecutable(game / "eboot.bin", europe, SupportedBuilds());
+    const FileIdentity found = IdentifyExecutable(file, &europe, europe.title_id, SupportedBuilds());
     std::printf("note: the reported executable is here: %s, canonical identity %s\n", FileKindName(found.kind),
                 found.canonical_sha256.c_str());
     CHECK(found.accepted() == IsBuildCanonical(europe, found.canonical_sha256));

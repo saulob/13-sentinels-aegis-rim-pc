@@ -559,6 +559,13 @@ FeatureSurvey SurveyImports(const Code& code) {
     return feature;
 }
 
+// The modules one package has together with its build's other executable.
+bool AreAlternateModules(const GameExecutables& files, const GameBuild& build) {
+    return files.eboot.identity.packaging > 0 &&
+           std::equal(files.modules.begin(), files.modules.end(), build.alternate_modules.begin(), build.alternate_modules.end(),
+                      [](const auto& module, const char* known) { return module.identity.sha256 == known; });
+}
+
 FeatureSurvey SurveyModules(const Code& code, const GameExecutables& files, const Selection& selection, std::span<const GameBuild> builds) {
     FeatureSurvey feature{kSurveyModules, SurveyState::kMissing, {}, {}};
     std::vector<std::string> missing, damaged, unknown, in_base;
@@ -603,7 +610,7 @@ FeatureSurvey SurveyModules(const Code& code, const GameExecutables& files, cons
             const FileIdentity& found = files.modules[i].identity;
             all = found.sha256 == build.modules[i] || found.canonical_sha256 == build.module_canonical_sha256[i];
         }
-        if (all) {
+        if (all || (&build == code.build && AreAlternateModules(files, build))) {
             together.push_back(build.label);
             own = own || &build == code.build;
         }
@@ -1167,6 +1174,19 @@ size_t BuildSurvey::Count(SurveyState state) const {
     return static_cast<size_t>(std::count_if(features.begin(), features.end(), [&](const FeatureSurvey& f) { return f.state == state; }));
 }
 
+// As the installer does, only beside the executable of the package that has these modules.
+static void RecognizeAlternateModule(FileIdentity& module, size_t index, const FileIdentity& eboot) {
+    if (module.accepted() || eboot.packaging == 0 || !eboot.build || index >= eboot.build->alternate_modules.size() ||
+        module.sha256 != eboot.build->alternate_modules[index]) {
+        return;
+    }
+    module.kind = FileKind::kKnownVariant;
+    module.build = eboot.build;
+    module.exact = true;
+    module.packaging = eboot.packaging;
+    module.problem.clear();
+}
+
 GameExecutables ReadExecutables(const GameSource& source, const std::string& sfo, std::span<const GameBuild> builds) {
     GameExecutables files;
     files.named = CheckSfoIdentity(sfo, builds).build;
@@ -1180,6 +1200,7 @@ GameExecutables ReadExecutables(const GameSource& source, const std::string& sfo
         module.read = source.Read(std::string("sce_module/") + kBundledModules[i], kMaxModule, module.bytes);
         if (module.read) {
             module.identity = IdentifyModule(module.bytes, i, files.named, title, builds);
+            RecognizeAlternateModule(module.identity, i, files.eboot.identity);
         }
     }
     return files;

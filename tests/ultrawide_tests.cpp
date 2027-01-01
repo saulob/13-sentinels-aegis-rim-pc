@@ -646,12 +646,14 @@ Point MarkedAt(WideGame& game, Point place) { return game.real ? game.ToInterfac
 
 // The code that says how large the game's picture is; its viewports and scissors come from there.
 void PictureSizeInTheCode() {
+    size_t missing = 0;
     for (const GameBuild& build : SupportedBuilds()) {
         const About about(BuildKey(build));
         const auto& sites = build.resolution_sites;
         for (const bool real : {false, true}) {
             std::optional<Guest> guest = real ? OpenGuest(BootOf(BuildKey(build))) : std::optional(BlankGuest());
             if (!guest) {
+                ++missing;
                 continue;
             }
             for (const TsrResolutionSite& site : sites) {
@@ -676,6 +678,7 @@ void PictureSizeInTheCode() {
             }
         }
     }
+    MissingImages(missing, SupportedBuilds().size());
 }
 void Viewports() {
     ForEach(kSome, [](WideGame& game, const Shot&, const Shot& shot) {

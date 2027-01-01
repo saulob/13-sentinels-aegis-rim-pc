@@ -51,6 +51,8 @@ bool RemoveTree(const std::filesystem::path& path, FsError& error);
 
 enum class EntryKind { kMissing, kFile, kFolder, kLink, kSpecial, kUnknown };
 // What has this name, without following a link. kUnknown when the system does not tell.
+// Absolute, without links and `..`.
+std::filesystem::path Normal(const std::filesystem::path& path);
 EntryKind KindOf(const std::filesystem::path& path);
 bool ListNames(const std::filesystem::path& dir, std::vector<std::filesystem::path>& names, FsError& error);
 
@@ -75,6 +77,11 @@ bool ReadWholeFile(const std::filesystem::path& from, uint64_t most, std::vector
 
 // Writes a new file; one that exists already is an error.
 bool WriteNewFile(const std::filesystem::path& to, const void* data, size_t size, FsError& error);
+
+// Gives `path` these contents once they are on the drive; a file that was there stays whole until then.
+bool WriteOver(const std::filesystem::path& path, const void* data, size_t size, FsError& error);
+// Writes what the system still holds of a file to the drive.
+bool SyncFile(const std::filesystem::path& path, FsError& error);
 
 // Whether the file the player chose is an ordinary one, also behind a link. False with `error` when the system cannot tell.
 bool IsOrdinaryFile(const std::filesystem::path& path, bool& ordinary, FsError& error);
@@ -105,6 +112,7 @@ bool WriteTo(OpenFile& out, const void* data, size_t size, const std::filesystem
 // Closes the file. One of kSyncBytes or more is written to the drive first, so that a late error is not lost.
 bool FinishWriting(OpenFile& out, const std::filesystem::path& path, FsError& error);
 inline constexpr uint64_t kSyncBytes = 16u << 20;
+inline constexpr char kReplacementSuffix[] = ".new";
 
 struct TreeFile {
     std::filesystem::path relative;

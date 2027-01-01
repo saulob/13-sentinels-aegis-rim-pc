@@ -322,6 +322,16 @@ inline std::string ShortRowsTakeNumbersOnly() {
     return {};
 }
 
+inline std::string TrophiesAreKnownByTheirNumber() {
+    TextCorpus corpus;
+    corpus.texts["fms/dbtrophylist.fms"]["dbtrophylist-41c00ce4e5-0"] = {"Terceiro", "reviewed", {}, {}, 1};
+    UseCorpusForTests(&corpus);
+    const std::string own = TrophyTranslation("NPWR16758_00", 2, TrophyPart::kName, "三番目"), other = TrophyTranslation("NPWR16758_00", 1, TrophyPart::kName, "二番目");
+    UseCorpusForTests(nullptr);
+    WANT(own == "Terceiro" && other.empty());
+    return {};
+}
+
 inline std::string BuildsHaveTheirOwnText() {
     Corpus corpus;
     corpus.Add(kTips, Tips("English")[3], "Para todos: @#(2)").builds["CUSA19620-1.01"] = "Só para 1.01: @#(2)";

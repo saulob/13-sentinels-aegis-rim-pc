@@ -27,7 +27,8 @@ struct Retired {
 
 // Deletes the port's files of `folder`, which `replacement` has taken the place of. Everything else is kept: it is renamed
 // to `keep_as`, or to that name with a number. A game file without the marker is only deleted when the replacement has one
-// of the same size. Links are kept and never followed.
+// of the same size. Links are kept and never followed. Without a replacement the folder is one the port itself moved aside to
+// remove it: its game files, sce_sys and sce_module go.
 Retired RetireFolder(const std::filesystem::path& folder, InstalledFolder kind, const std::filesystem::path& replacement,
                      const std::filesystem::path& keep_as, const GameBuild& build, std::span<const GameBuild> builds = SupportedBuilds());
 

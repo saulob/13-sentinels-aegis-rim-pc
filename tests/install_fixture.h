@@ -206,6 +206,7 @@ inline int RunScenarios(const char* program, std::span<const Scenario> scenarios
         } catch (const Unprepared& stop) {
             StartLine();
             std::printf("  the scenario stopped at %s: what it needs could not be prepared\n", stop.what());
+            if (failures == failures_before) Check(false, 0, std::string("not prepared: ") + stop.what());
         } catch (const std::exception& error) {
             Check(false, 0, std::string("exception: ") + error.what());
         }

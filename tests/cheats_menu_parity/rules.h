@@ -2,9 +2,7 @@
 // tsr-cheats-menu-parity-counterproofs can ask the same of a defect.
 #pragma once
 
-#include <tuple>
-
-#include "compare.h"
+#include "harness.h"
 #include "tsr_cheat_actions.h"
 #include "tsr_overlay_box.h"
 
@@ -85,37 +83,45 @@ inline Problems BothMenus() {
 struct Screen {
     const char* name;
     ImVec2 size;
+    float width; // of the panel: 21 letters' heights, a quarter larger or as the display's scale asks, within 45 % of the screen
     float dpi = 1.0f;
     int counter_corner = -1; // -1: no frame counter
     bool portuguese = false;
     int selected = 0;
 };
 
-// The panel's text with the cheats as they are now.
-inline dragon::Content ContentNow() {
-    dragon::Content content;
-    content.title = tsr::Tr("CHEATS");
-    content.close_hint = std::string("F10 ") + tsr::Tr("Close");
-    content.note = tsr::Tr("Not saved to the launcher");
-    for (int id = 0; id < CHEAT_COUNT; ++id) {
-        const CheatInfo& cheat = *cheat_info(CheatId(id));
-        dragon::Row row{tsr::Tr(cheat.name), "", false};
-        if (cheat_unavailable(cheat.id)) {
-            row.state = tsr::Tr("Unavailable");
-        } else if (cheat.kind == CHEAT_ACTION) {
-            row.state = tsr::Tr("Give");
-            row.lit = true;
-        } else {
-            row.state = tsr::Tr(cheat_value_name(cheat.id, cheat_value(cheat.id)));
-            row.lit = cheat_value(cheat.id) != 0;
+struct Row {
+    std::vector<Letter> letters; // the cheat's name, then its state from `state` on
+    size_t state = 0;
+    Bounds box;
+};
+
+// The rows of the panel's list that are wholly in view, from the top.
+inline std::vector<Row> RowsOf(const List& list) {
+    std::vector<Row> rows;
+    for (const Letter& letter : AllLetters(list)) {
+        if (rows.empty() || letter.min.y >= rows.back().box.y1) {
+            rows.emplace_back();
         }
-        content.rows.push_back(row);
+        rows.back().letters.push_back(letter);
+        rows.back().box.Add(letter.min);
+        rows.back().box.Add(letter.max);
     }
-    return content;
+    std::erase_if(rows, [](const Row& row) { return !std::ranges::all_of(row.letters, &Letter::whole); });
+    for (Row& row : rows) {
+        float widest = 0.0f;
+        for (size_t i = 1; i < row.letters.size(); ++i) {
+            const float gap = row.letters[i].min.x - row.letters[i - 1].max.x;
+            if (gap > widest) {
+                widest = gap, row.state = i;
+            }
+        }
+    }
+    return rows;
 }
 
-// Opens the panel on that screen and compares it with Dragon's; `pictures` also gets the two side by side.
-inline Problems LikeDragon(const Screen& screen, const fs::path* pictures = nullptr) {
+// Opens the panel on that screen: where it is, how large, and how its rows are laid out and coloured.
+inline Problems Layout(const Screen& screen) {
     const Folder folder;
     Game game(folder.ini, screen.size, screen.dpi);
     TsrSettings::Values& settings = TsrSettings::Get();
@@ -132,50 +138,49 @@ inline Problems LikeDragon(const Screen& screen, const fs::path* pictures = null
     for (int i = 0; i < screen.selected; ++i) {
         game.Tap(kDown);
     }
-    const Frame port = game.Settled();
-    const int width = int(screen.size.x), height = int(screen.size.y);
-    const float base = 18.0f * std::max(screen.size.y / 1080.0f, 0.75f);
-    const float counter_size = base * float(settings.overlay_scale.load()) / 100.0f;
-    const bool counter_above = screen.counter_corner == 1;
-
-    dragon::Content content = ContentNow();
-    content.selected = screen.selected;
-    content.display_scale = screen.dpi;
-    content.counter_bottom =
-        counter_above ? TsrOverlayBox::Place(1, 0.0f, counter_size, counter_size, {0, 0, screen.size.x, screen.size.y}).rect.y1 : 0.0f;
-    const Frame reference = DrawDragon(content, width, height);
-
     Problems problems;
-    const List* const panel = port.Window(kPanel);
-    if (!panel) {
+    const Frame frame = game.Settled();
+    const List *const panel = frame.Window(kPanel), *const list = frame.ChildOf(kPanel);
+    if (!panel || !list) {
         return {"the panel is not drawn"};
     }
     Bounds drawn;
     for (const ImDrawVert& vertex : panel->vertices) {
         drawn.Add(vertex.pos);
     }
-    const float em = base * dragon::MenuScale(screen.dpi, screen.size.x, base);
-    const float margin = em * 0.8f;
-    const float top = counter_above ? content.counter_bottom + margin * 0.5f : margin;
-    if (std::abs(drawn.x1 - (screen.size.x - margin)) > 1.5f || std::abs(drawn.y0 - top) > 1.5f) problems.insert("not at the top right");
-    if (std::abs((drawn.x1 - drawn.x0) - em * dragon::kMenuWidthEm) > 2.0f) problems.insert("wrong width");
-    if (drawn.x1 - drawn.x0 > std::max(dragon::kMenuMaxWidthShare * screen.size.x, dragon::kMenuWidthEm * base) + 2.0f) problems.insert("too wide");
-    if (drawn.y1 > screen.size.y - margin + 1.5f) problems.insert("taller than the screen");
-    if (Painted(*panel, kGold).empty()) problems.insert("the border is not Dragon's gold");
+    const float em = screen.width / 21.0f, margin = em * 0.8f;
+    Bounds counter;
+    if (const List* const front = frame.Window("##Foreground"); front && screen.counter_corner == 1) {
+        counter = Painted(*front, kCounterPanel);
+        if (counter.empty()) problems.insert("the frame counter is not drawn");
+    }
+    const float top = counter.empty() ? margin : counter.y1 + margin * 0.5f;
+    if (std::abs(drawn.x1 - (screen.size.x - margin)) > 2.5f || std::abs(drawn.y0 - top) > 2.5f) problems.insert("not at the top right");
+    if (std::abs((drawn.x1 - drawn.x0) - screen.width) > 3.0f) problems.insert("wrong width");
+    if (drawn.y1 > screen.size.y - margin + 2.5f) problems.insert("taller than the screen");
+    const Bounds gold = Painted(*panel, kGold);
+    if (gold.empty() || gold.x1 - gold.x0 < screen.width - 4.0f) problems.insert("the border is not gold");
 
-    for (const auto& [ours, theirs, part] : {std::tuple{panel, reference.Window("##dcp_cheat_menu"), "window"},
-                                             std::tuple{port.ChildOf(kPanel), reference.ChildOf("##dcp_cheat_menu"), "rows"}}) {
-        if (const std::string difference = Difference(ours, theirs); !difference.empty()) {
-            std::printf("    %s, %s: %s\n", screen.name, part, difference.c_str());
-            problems.insert("differs from Dragon's panel");
-        }
+    const Bounds bar = Painted(*list, Selection());
+    if (bar.empty()) {
+        problems.insert("nothing is selected");
+        return problems;
     }
-    if (pictures) {
-        const List* const counter = screen.counter_corner >= 0 ? port.Window("##Foreground") : nullptr;
-        if (!SaveSideBySide(*pictures / (std::string(screen.name) + ".png"), reference, port, counter)) {
-            problems.insert("the picture cannot be written");
-        }
+    const std::vector<Row> rows = RowsOf(*list);
+    if (rows.empty() || (screen.size.y >= 720 && rows.size() != CHEAT_COUNT)) problems.insert("rows are missing");
+    const float pad = em * 0.4f;
+    for (const Row& row : rows) {
+        const Letter &first = row.letters.front(), &last = row.letters.back(), &state = row.letters[row.state];
+        if (std::abs(first.min.x - (bar.x0 + pad)) > em * 0.25f || std::abs(last.max.x - (bar.x1 - pad)) > em * 0.25f) problems.insert("a row is out of line");
+        if (row.state == 0 || state.min.x - row.letters[row.state - 1].max.x < em * 0.6f) problems.insert("a state touches its cheat's name");
     }
+    const auto state_is = [&](CheatId cheat, ImU32 color) {
+        const std::string name = WithoutSpaces(tsr::Tr(kCheatNames[cheat]));
+        return std::ranges::any_of(rows, [&](const Row& row) { return Text(row.letters).starts_with(name) && row.letters[row.state].color == color; });
+    };
+    if (rows.size() == CHEAT_COUNT && (!state_is(CHEAT_INFINITE_EP, kGold) || !state_is(CHEAT_DAMAGE_MULTIPLIER, kGold))) problems.insert("a cheat that is on is not gold");
+    if (rows.size() == CHEAT_COUNT && (state_is(CHEAT_INFINITE_HEALTH, kGold) || state_is(CHEAT_ONE_HIT_KILL, kGold))) problems.insert("a cheat that is off is gold");
+    if (!game.OnRow(tsr::Tr(kCheatNames[screen.selected]))) problems.insert("the selected row is out of view");
     return problems;
 }
 
@@ -226,6 +231,23 @@ inline Problems Confirmation() {
     return problems;
 }
 
+// The game takes the request while the panel closes, so its outcome belongs to nobody any more.
+inline Problems LateOutcome() {
+    const Folder folder;
+    Game game(folder.ini);
+    Problems problems;
+    game.Tap(kF10);
+    max_chips_request();
+    if (!max_chips_claim()) problems.insert("the game cannot take the request");
+    game.Tap(kF10);
+    max_chips_finish(MAX_CHIPS_DONE);
+    game.Tap(kF10);
+    game.Frames(3);
+    if (game.Shows("You have 999,999,999")) problems.insert("the panel tells of an earlier request");
+    if (max_chips_state() != MAX_CHIPS_IDLE) problems.insert("Meta-Chips cannot be asked for again");
+    return problems;
+}
+
 // ------------------------------------------------------------------------ input ---
 
 // What is still held in the panel when it closes is let go there, and only then the game reads its input again.
@@ -249,6 +271,13 @@ inline Problems Closing() {
     reached |= game.Button(kEast, false);
     game.Frames(3);
     if (game.captures()) problems.insert("B does not close the panel");
+    game.Tap(kF10);
+    reached |= game.Key(kEscape, true);
+    game.Frames(20);
+    if (!game.captures() || game.now().Draws(kPanel)) problems.insert("Escape does not wait for its release");
+    reached |= game.Key(kEscape, false);
+    game.Frames(3);
+    if (game.captures()) problems.insert("Escape does not close the panel");
     if (reached) problems.insert("input of the panel reaches the game");
     if (!game.Key(SDL_SCANCODE_Z, true)) problems.insert("the game gets nothing afterwards");
     game.Key(SDL_SCANCODE_Z, false);

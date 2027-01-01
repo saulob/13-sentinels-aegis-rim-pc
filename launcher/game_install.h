@@ -47,6 +47,7 @@ enum class InstallStatus {
     kUnexpected,
     kUnprovenBase,
     kUnprovenModule,
+    kGameRunning,
 };
 
 // What the player asked to install. An update and a base package are refused for each other's action.
@@ -139,7 +140,7 @@ InstallResult StageUpdate(const std::filesystem::path& base_app0, const std::fil
 // effective active build is always the highest-precedence one LastPreparedBuild finds ready, automatically.
 bool ActivateInstalledBuild(const GameRoots& roots, const GameBuild& build, std::span<const GameBuild> builds = SupportedBuilds());
 
-enum class RemoveStatus { kRemoved, kNotUpdate, kNotInstalled, kForeignFolder, kInUse };
+enum class RemoveStatus { kRemoved, kNotUpdate, kNotInstalled, kForeignFolder, kInUse, kBusy, kGameRunning };
 
 struct RemoveResult {
     RemoveStatus status = RemoveStatus::kRemoved;
@@ -151,7 +152,8 @@ struct RemoveResult {
 // Removes an installed update build: its game folder and boot image, nothing else. The base build, the other updates,
 // saves, trophies and settings live elsewhere or in other folders and are not touched; the update's files that are links
 // into the base only lose that link. Both folders are first renamed aside, so a removal that cannot start changes nothing
-// and one that stops halfway leaves no folder that passes as installed. The effective active build (LastPreparedBuild)
+// and one that stops halfway leaves no folder that passes as installed. Refused while another launcher changes the game
+// files (kBusy) and while a game runs from the update (kGameRunning). The effective active build (LastPreparedBuild)
 // is whichever remains highest in precedence; it is never forced.
 RemoveResult RemoveInstalledUpdate(const GameRoots& roots, const GameBuild& build,
                                    std::span<const GameBuild> builds = SupportedBuilds());
@@ -168,9 +170,10 @@ bool CanRemoveUpdatesOf(const GameRoots& roots, std::string_view title_id,
 struct RemoveAllResult {
     size_t removed = 0;
     size_t failed = 0;
+    RemoveStatus refused = RemoveStatus::kRemoved; // kBusy: nothing was tried; kGameRunning: one of them is being played
     std::string detail;         // for the log, not the UI
     bool base_selected = false; // the title's base build is the effective active build afterwards
-    bool ok() const { return failed == 0; }
+    bool ok() const { return failed == 0 && refused == RemoveStatus::kRemoved; }
 };
 
 // Removes every installed update of one title, never the base and never another title. Each update is removed as
@@ -178,7 +181,11 @@ struct RemoveAllResult {
 RemoveAllResult RemoveInstalledUpdatesOf(const GameRoots& roots, std::string_view title_id,
                                          std::span<const GameBuild> builds = SupportedBuilds());
 
-// Deletes what an interrupted removal left aside. True when nothing is left.
+// Why the title's base game cannot be gone back to, for the log; empty when it is complete.
+std::string RemovalProblem(const GameRoots& roots, std::string_view title_id, std::span<const GameBuild> builds = SupportedBuilds());
+
+// Finishes the removals that were interrupted. True when nothing is left; false also while another launcher changes the
+// game files.
 bool FinishInterruptedRemovals(const GameRoots& roots, std::span<const GameBuild> builds = SupportedBuilds());
 
 // True when the game was chosen in the wrong action: the update package in Install game, or the reverse.

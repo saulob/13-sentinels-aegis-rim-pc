@@ -16,6 +16,8 @@ typedef struct {
     int connected;
     uint16_t vendor, product;
     uint8_t buttons[32]; /* by SDL_GamepadButton */
+    int16_t axes[6];     /* by SDL_GamepadAxis */
+    uint8_t fingers;     /* on its touchpad, a bit for each */
 } GuestPad;
 
 extern GuestPad guest_pads[4];
@@ -26,6 +28,12 @@ extern uint64_t guest_clock_us;
 void guest_pad_start(const char *settings_file, const char *pad_map, const char *key_map);
 /* The buttons the game reads for player 1. */
 uint32_t guest_pad_read(void);
+/* All the game reads for player 1. */
+typedef struct {
+    uint32_t buttons;
+    uint8_t sticks[4], l2, r2, touches;
+} GuestInput;
+GuestInput guest_pad_read_all(void);
 
 /* What an import of the game ("NID#library") or a service name resolves to; NULL when the services lack it. */
 void *guest_service(const char *name);

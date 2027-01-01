@@ -64,6 +64,8 @@ void tsrgpu_choice_set_input(uint32_t (*buttons)(void));
 void tsrgpu_dialog_set_bindings(uint32_t (*pad_button)(int sdl_button), uint32_t (*key)(int scancode));
 /* 1 while the settings menu is open: the game's pad input should be held neutral. */
 int tsrgpu_overlay_captures_input(void);
+/* How many times a menu or a dialog has taken the game's input. */
+uint32_t tsrgpu_overlay_captures(void);
 /* TSR_INPUT_LATENCY_TRACE=1: 1 when set; the SDL_GetTicksNS time of the newest host button or key press. */
 int tsrgpu_latency_trace_enabled(void);
 uint64_t tsrgpu_latency_press_ns(void);

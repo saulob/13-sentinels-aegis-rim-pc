@@ -305,10 +305,12 @@ inline std::string Session094IsExplained() {
     WANT(FieldOf(report, "RequestedUntranslated") == "0" && FieldOf(report, "ObservedRecords") == "0" && FieldOf(report, "UnknownRequests") == "0");
     std::vector<std::string> told = LinesOf(all, "PTBR_PRESENTED");
     WANT(told.size() == 1 && FieldOf(told[0], "OriginalLanguage") == "not-observed");
+    WANT(Has(FieldOf(told[0], "Note"), "as on the title screen"));
     WANT(LinesOf(all, "PTBR_TEXT_OBSERVED").size() == 20);
     for (size_t i = 359; i < 1428; ++i) Show(*log.requests(), translated.contains(i) ? translated[i] : own[i]);
     all = ReportOf(log, lines);
     WANT(FieldOf(SummaryOf(all), "ObservedRecords") == "1069" && FieldOf(LinesOf(all, "PTBR_PRESENTED")[0], "OriginalLanguage") == "none-seen");
+    WANT(FieldOf(LinesOf(all, "PTBR_PRESENTED")[0], "Note") == "none");
     return {};
 }
 // Each unknown request by its table and the code that asked, and the scene that was read last.

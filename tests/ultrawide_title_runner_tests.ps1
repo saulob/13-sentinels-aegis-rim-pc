@@ -3,7 +3,7 @@
 function Invoke-UltrawideTitleRunnerTests {
     $failures = New-Object System.Collections.Generic.List[string]
     $work = Join-Path $root ('build\test-title-runner\' + [guid]::NewGuid().ToString('n'))
-    $before = $env:TSR_TITLE_PROOF
+    $before = $env:TSR_TITLE_PROOF, $env:TSR_PTBR_TITLE_PROOF
     $count = 0
     try {
         foreach ($case in @(
@@ -23,7 +23,8 @@ function Invoke-UltrawideTitleRunnerTests {
                 [IO.File]::WriteAllText((Join-Path $folder "$platform\CUSA19610-1.00\5120x1440_waiting.txt"), 'frame')
                 [IO.File]::WriteAllText((Join-Path $folder "$platform\textures-00000000.ftx"), 'textures')
             }
-            $env:TSR_TITLE_PROOF = $folder
+            $env:TSR_TITLE_PROOF = if (-not $case['Menu']) { $folder }
+            $env:TSR_PTBR_TITLE_PROOF = if ($case['Menu']) { $folder }
             $got = Invoke-TitleProofWithStandIn (Join-Path $work "$count") $case.Asked $case.Code ([bool]$case['Menu'])
             if ($got.State -ne $case.State -or ($case['Why'] -and "$($got.Reason)" -notmatch $case['Why'])) { $failures.Add("$($case.Name): $($got.State) $($got.Reason)") }
             if (Get-ChildItem -Path $folder -Recurse -Filter '*.ftx' -ErrorAction SilentlyContinue) {
@@ -44,8 +45,14 @@ function Invoke-UltrawideTitleRunnerTests {
         $env:TSR_TITLE_PROOF = $old
         if (@(Get-LinuxTestPaths 'wsl') -notcontains "`"TSR_TITLE_PROOF=linux:$old`"") { $failures.Add('UbuntuBuild is not told where the frames go') }
         $count++
+        $root = Join-Path $work 'both'
+        $plan = @('ultrawide-title-proof', 'ptbr-title-alignment-proof' | ForEach-Object { [pscustomobject]@{ Target = $_ } })
+        $folders = @((Get-TitleProofFolder $plan 'ultrawide-title-proof' 'one'), (Get-TitleProofFolder $plan 'ptbr-title-alignment-proof' 'two'))
+        if (@($folders | Select-Object -Unique).Count -ne 2 -or @($folders | Where-Object { -not (Test-Path -LiteralPath $_) }).Count) { $failures.Add('two proofs in one run do not have a folder each') }
+        if (Get-TitleProofFolder $plan[0] 'ptbr-title-alignment-proof' 'two') { $failures.Add('a proof that is not in the run has a folder') }
+        $count++
     } finally {
-        $env:TSR_TITLE_PROOF = $before
+        $env:TSR_TITLE_PROOF, $env:TSR_PTBR_TITLE_PROOF = $before
         if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
     }
     if ($failures.Count) { return Result 'FAIL' ($failures -join '; ') @() $count 1 }

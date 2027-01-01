@@ -605,10 +605,10 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
         cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
                                vk::PipelineStageFlagBits::eAllCommands,
                                vk::DependencyFlagBits::eByRegion, {}, {}, post_barriers);
-        TsrOverlay::LogPresent();
         if (overlay) {
             TsrOverlay::Render(cmdbuf, swapchain.ImageView(), extent);
         }
+        TsrOverlay::LogPresent();
         const vk::ImageMemoryBarrier to_present{
             .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
             .dstAccessMask = vk::AccessFlagBits::eNone,

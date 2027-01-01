@@ -31,6 +31,23 @@ function Resolve-TestImages([string]$Root, [string]$Given) {
     return $cache
 }
 
+# The other real files the Linux tests read, by variable: from the environment, cache\test-paths.txt or their usual place.
+# What is not on this computer is left out, and the test that needs it says so.
+function Get-ReleaseTestPaths([string]$Root) {
+    $paths = [ordered]@{ TSR_TEST_GAMES = (Join-Path $Root 'game\prepared'); TSR_TEST_LOCALIZATION = (Join-Path $Root 'cache\localization'); TSR_TEST_PACKAGES = ''; TSR_TEST_MOD_PACKAGE = '' }
+    $list = Join-Path $Root 'cache\test-paths.txt'
+    foreach ($line in @(if (Test-Path -LiteralPath $list) { [IO.File]::ReadAllLines($list) })) {
+        if ($line -match '^\s*(TSR_TEST_[A-Z_]+)\s*=\s*(\S.*?)\s*$' -and $paths.Contains($Matches[1])) { $paths[$Matches[1]] = $Matches[2] }
+    }
+    $found = [ordered]@{}
+    foreach ($name in @($paths.Keys)) {
+        $given = [Environment]::GetEnvironmentVariable($name)
+        $path = if ($given) { $given } else { $paths[$name] }
+        if ($path -and (Test-Path -LiteralPath $path)) { $found[$name] = $path }
+    }
+    return $found
+}
+
 function Get-PinnedRuntimeSha256([string]$Root) {
     $baseline = Get-Content -LiteralPath (Join-Path $Root 'patches\appimage-runtime\baseline.env') -Raw
     if ($baseline -notmatch '(?m)^RUNTIME_SHA256=([0-9a-f]{64})\s*$') { throw 'RUNTIME_SHA256 not found in patches\appimage-runtime\baseline.env' }
@@ -84,5 +101,37 @@ function Resolve-ReviewedRuntime([string]$Root, [scriptblock]$Import) {
         if (-not $conflict) { return $file }
         Write-Warning "$conflict is malformed or names other pins than patches\appimage-runtime; the runtime beside it is not used."
     }
+    return $null
+}
+
+# The lines Git answers with; $null when it is not here or cannot tell.
+function Get-GitLines([string]$Root, [string[]]$Arguments) {
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return $null }
+    $ErrorActionPreference = 'Continue'
+    $lines = @(& git -C $Root @Arguments 2>$null)
+    if ($LASTEXITCODE -ne 0) { return $null }
+    return , $lines
+}
+
+# The published versions and their commits, from the tags this copy of the repository has; $null when Git cannot tell.
+function Get-PublishedVersions([string]$Root) {
+    $lines = Get-GitLines $Root @('for-each-ref', '--format=%(refname:strip=2) %(objectname) %(*objectname)', 'refs/tags')
+    if ($null -eq $lines) { return $null }
+    $versions = @{}
+    foreach ($line in $lines) {
+        $name, $object, $commit = "$line" -split ' '
+        if ($name -match '^v(\d+\.\d+\.\d+)$') { $versions[$Matches[1]] = if ($commit) { $commit } else { $object } }
+    }
+    return $versions
+}
+
+# Why a version cannot be packaged from this commit; $null when it can.
+function Get-PublishedVersionProblem([string]$Version, [hashtable]$Published, [string]$Head) {
+    if ($Published.ContainsKey($Version)) {
+        if ($Published[$Version] -eq $Head) { return $null }
+        return "Version $Version was already published from another commit. Raise the project VERSION in CMakeLists.txt."
+    }
+    $newest = $Published.Keys | Sort-Object { [version]$_ } | Select-Object -Last 1
+    if ($newest -and [version]$Version -lt [version]$newest) { return "Version $Version is older than the published $newest." }
     return $null
 }

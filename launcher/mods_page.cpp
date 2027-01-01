@@ -123,6 +123,18 @@ void ModsPage::Reload() {
 
 std::vector<std::string> ModsPage::EnabledIds() const { return mods::ParseModList(settings_.Get(kEnabledModsKey)); }
 
+// Only what changes here is changed in the file: another launcher may have enabled or disabled other mods meanwhile.
+bool ModsPage::SaveEnabled(const std::vector<std::string>& wanted, Values values) {
+    const std::vector<std::string> before = EnabledIds();
+    return settings_.UpdateNow(kEnabledModsKey, [&](const std::string& stored) {
+        std::vector<std::string> now = mods::ParseModList(stored);
+        if (now == before) return mods::FormatModList(wanted);
+        std::erase_if(now, [&](const std::string& id) { return Contains(before, id) && !Contains(wanted, id); });
+        std::copy_if(wanted.begin(), wanted.end(), std::back_inserter(now), [&](const std::string& id) { return !Contains(before, id) && !Contains(now, id); });
+        return mods::FormatModList(now);
+    }, std::move(values));
+}
+
 std::string ModsPage::NameOf(const std::string& id) const {
     const mods::InstalledMod* mod = mods::FindMod(installed_, id);
     return mod && mod->usable() ? mod->manifest.name : id;
@@ -279,7 +291,7 @@ void ModsPage::Disable(const std::string& id) {
     }
     std::vector<std::string> enabled = EnabledIds();
     std::erase(enabled, id);
-    if (!settings_.SaveNow({{kEnabledModsKey, mods::FormatModList(enabled)}})) {
+    if (!SaveEnabled(enabled)) {
         Notice(NameOf(id) + " was not disabled", "The settings file cannot be written.");
         return;
     }
@@ -303,11 +315,11 @@ void ModsPage::UseGameLanguage(const std::string& text_language, const std::stri
     if (!Allowed()) {
         return;
     }
-    const std::string list = mods::FormatModList(enabled);
-    if (!settings_.SaveNow({{kEnabledModsKey, list}, {kTextLanguageKey, text_language}, {kReplacedLanguageKey, replaced}})) {
+    if (!SaveEnabled(enabled, {{kTextLanguageKey, text_language}, {kReplacedLanguageKey, replaced}})) {
         hooks_.status("The settings file cannot be written.", kStatusSeconds);
         return;
     }
+    const std::string list = mods::FormatModList(EnabledIds());
     hooks_.log("translation off, enabled mods: " + (list.empty() ? "none" : list));
     Reload();
 }
@@ -357,7 +369,7 @@ void ModsPage::FinishChange() {
     if (change->kind == Change::kRemove) {
         if (change->removed) {
             std::vector<std::string> enabled = EnabledIds();
-            if (std::erase(enabled, change->id) && !settings_.SaveNow({{kEnabledModsKey, mods::FormatModList(enabled)}})) {
+            if (std::erase(enabled, change->id) && !SaveEnabled(enabled)) {
                 hooks_.log("could not save the enabled mods");
             }
             hooks_.log("mod " + change->id + " removed");
@@ -376,7 +388,7 @@ void ModsPage::FinishChange() {
         const std::string why = change->check.WhyNot(change->id);
         hooks_.log("mod " + change->id + " cannot be enabled: " + why);
         Notice(name + " cannot be enabled", Sentence(why));
-    } else if (!settings_.SaveNow({{kEnabledModsKey, mods::FormatModList(change->check.enabled)}})) {
+    } else if (!SaveEnabled(change->check.enabled)) {
         Notice(name + " was not enabled", "The settings file cannot be written.");
     } else {
         hooks_.log("mod " + change->id + " enabled");

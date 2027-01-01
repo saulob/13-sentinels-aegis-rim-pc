@@ -210,6 +210,8 @@ constexpr Scenario kScenarios[] = {
     {215, "an official language watched for its log", Detects<PTBR_LOG_IN_ANY_LANGUAGE, OtherLanguagesHaveNoProblems>},
     {216, "a table of Japan alone measured by its own texts", Detects<PTBR_WIDTH_OF_THE_REGION, RegionsAreMeasuredByTheirPlace>},
     {217, "the lines of a place counted in Japanese", Detects<PTBR_LINES_OF_THE_REGION, RegionsAreMeasuredByTheirPlace>},
+    {218, "a trophy of the Asian edition left in Japanese", Detects<PTBR_TROPHIES_BY_TEXT_ONLY, TrophiesAreKnownByTheirNumber>},
+    {219, "a session on the title told as one without texts", Detects<PTBR_TITLE_NOT_EXPLAINED, Session094IsExplained>},
     {139, "sound again after them", SoundAgain},
 };
 

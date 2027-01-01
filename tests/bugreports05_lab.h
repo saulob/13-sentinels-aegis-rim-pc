@@ -11,6 +11,7 @@
 
 #include "bugreports05_guest.h"
 #include "cheat_sites.h"
+#include "crash_report.h"
 #include "isa_emulate.h"
 #include "isa_fault.h"
 #include "lzcnt_compat.h"
@@ -128,7 +129,11 @@ inline void OnFault(int number, siginfo_t* info, void* context) {
     if (number == SIGSEGV ? Untrack(info->si_addr) : Resume(context, rip)) {
         return;
     }
-    std::signal(number, SIG_DFL); // it happens again, and ends the process
+    if (fixture::crash::watching) {
+        fixture::crash::Seen(number, info, context);
+    } else {
+        std::signal(number, SIG_DFL); // it happens again, and ends the process
+    }
 }
 inline void InstallHandler() {
     const rlimit none{0, 0};
@@ -599,8 +604,10 @@ inline bool Decides(const Processor& processor) {
 inline constexpr int kFineExit = 0, kBadExit = 7;
 #ifdef _WIN32
 inline constexpr int kIllegalInstruction = int(0xC000001Du), kBadAddress = int(0xC0000005u);
+inline constexpr char kNowhere[] = "NUL";
 #else
 inline constexpr int kIllegalInstruction = 1000 + SIGILL, kBadAddress = 1000 + SIGSEGV;
+inline constexpr char kNowhere[] = "/dev/null";
 #endif
 // The program again with "--child name"; 1000 + the signal on Linux.
 inline std::string program;
@@ -621,9 +628,20 @@ inline int Child(const std::string& name) {
 #endif
 }
 inline int RunChild(const std::string& name) {
+    if (name == "watched" || name == "displaced") {
+        fixture::crash::Watch();
+    }
+    if (name == "displaced") {
+        std::fflush(stdout);
+        CHECK(std::freopen(kNowhere, "w", stdout)); // the crash it reports is the expected one
+    }
+    if (name == "watched") {
+        InstallHandler();
+        fixture::crash::Watch(); // as every announced program does when it starts
+    }
     const MadeUp& lab = TheMadeUp();
     Machine machine(lab.guest, lab.segments, kBothSets);
-    const auto function = lab.functions.at(name == "old" || name == "recovered" ? "whole" : name == "unknown" ? "undefined" : "store");
+    const auto function = lab.functions.at(name == "old" || name == "recovered" || name == "watched" || name == "displaced" ? "whole" : name == "unknown" ? "undefined" : "store");
     machine.Trap(function.first, function.second, kBothSets);
     if (name == "old") {
         old_handler = true;
@@ -657,8 +675,12 @@ inline void Start(int argc, char** argv) {
     }
     _putenv_s("TSR_RED_ZONE_SCRIBBLE", "1"); // as a system whose exception frame leaves nothing of the red zone
 #endif
+    const bool child = argc == 3 && std::string(argv[1]) == "--child";
+    if (!child) {
+        fixture::crash::Watch();
+    }
     InstallHandler();
-    if (argc == 3 && std::string(argv[1]) == "--child") {
+    if (child) {
         std::exit(RunChild(argv[2]));
     }
 }

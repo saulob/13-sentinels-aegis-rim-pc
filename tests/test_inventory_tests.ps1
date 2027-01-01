@@ -21,6 +21,13 @@ function Get-TestSourceName([string]$Target, [string]$CMake) {
     }
 }
 
+# Every test source a program is made of.
+function Get-CompiledTests([string]$Target, [string]$CMake) {
+    Get-TestSourceName $Target $CMake
+    $call = [regex]::Match($CMake, "(?:tsr_add_test|add_executable)\($([regex]::Escape($Target))\s[^)]*\)").Value
+    foreach ($match in [regex]::Matches($call, '(?<=[\s/])tests/([\w/]+\.c(?:pp)?)\b')) { $match.Groups[1].Value }
+}
+
 # A program's own file and the headers of tests\ it includes, directly or not.
 function Get-IncludedTests([string]$Name) {
     $all = New-Object Collections.Generic.List[string]
@@ -84,7 +91,7 @@ function Get-GroupInventory($Group, [object[]]$Steps) {
     foreach ($name in $Group.First) { if ($Group.Tests -notcontains $name) { $problems.Add("$name is to start first and is not in the group") } }
     if (@($Group.Tests | Group-Object | Where-Object { $_.Count -gt 1 }).Count) { $problems.Add('a test is twice in the group') }
     # Of every group: a test program in tests\ that no step runs.
-    $run = @($Steps | Where-Object { $_.Target } | ForEach-Object { Get-TestSourceName $_.Target $cmake })
+    $run = @($Steps | Where-Object { $_.Target } | ForEach-Object { Get-CompiledTests $_.Target $cmake })
     foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root 'tests') -File | Where-Object { $_.Name -match '_(tests|counterproofs)\.c(pp)?$' }) {
         if ($run -notcontains $file.Name) { $problems.Add("nothing runs tests\$($file.Name)") }
     }
@@ -109,6 +116,7 @@ function Invoke-TestInventory($Group, [object[]]$Steps) {
         ("$(Get-InventoryProblems @($empty) @())" -match 'no scenario found')
         ("$(Get-InventoryProblems @($good) @(1, 2, 3))" -match 'gone: 3')
         ("$(Get-NumbersOf '1-3,7')" -eq '1 2 3 7')
+        ("$(Get-CompiledTests 'tsr-x' "tsr_add_test(tsr-x tests/x_scenarios.cpp tests/x_tests.c)`ntsr_add_test(tsr-y tests/y_tests.c)")" -eq 'x_scenarios.cpp x_scenarios.cpp x_tests.c')
     )
     for ($i = 0; $i -lt $made.Count; ++$i) { if (-not $made[$i]) { $failed.Add("the inventory misses made-up case $($i + 1)") } }
 
@@ -123,4 +131,68 @@ function Invoke-TestInventory($Group, [object[]]$Steps) {
     $checks = $inventory.Programs.Count + $made.Count
     if ($failed.Count) { return Result 'FAIL' ($failed -join '; ') $notes $checks }
     return Result 'PASS' '' $notes $checks
+}
+
+function Get-LinuxTargets {
+    @([regex]::Match([IO.File]::ReadAllText((Join-Path $root 'tools\build.sh')), '(?ms)^linux_tests=\((.*?)^\)').Groups[1].Value -split '\s+' | Where-Object { $_ })
+}
+
+# The file whose output has a program's lines of the matrix; a step's is its script.
+function Get-PrintingSource([string]$Program) {
+    if ($Program -eq 'imports') { return [IO.File]::ReadAllText((Join-Path $root 'scripts\import_coverage.py')) }
+    $files = @(Get-TestSourceName $Program $script:InventoryCMake) + "$($Program.Substring(4).Replace('-', '_')).c" # text_watch_tests.c is beside its scenarios
+    @($files | Select-Object -Unique | Where-Object { Test-Path -LiteralPath (Join-Path $root "tests\$_") } | ForEach-Object { Read-TestSource $_ }) -join "`n"
+}
+# A line both platforms owe, behind a condition only one of them meets.
+function Test-OnePlatformOnly([string]$Source, [string]$Start) {
+    $words = [regex]::Escape("coverage: $Start")
+    return $Source -match "(?m)^\s*if \((?:kStubs|kOnWindows|kWindows|kOnLinux|kDirect3D)\b[^;{]*$words" -or $Source -match "(?m)^#if[^\r\n]*(?:_WIN32|__linux__)[^\r\n]*\r?\n(?:(?!#endif|#else)[^\n]*\n)*[^\n]*$words"
+}
+
+# What a group of everything misses: a step neither in it nor inside another, a program on the wrong platform, a matrix row nobody prints.
+function Get-ReleaseGroupProblems($Group, [object[]]$Steps, [string[]]$InAnother, [string[]]$Linux, [object[]]$Expected) {
+    $names = @($Steps | ForEach-Object { $_.Name })
+    foreach ($name in $names) { if ($Group.Tests -notcontains $name -and $InAnother -notcontains $name) { "$name is left out" } }
+    foreach ($twice in $Group.Tests | Group-Object | Where-Object { $_.Count -gt 1 }) { "$($twice.Name) is twice in the group" }
+    foreach ($name in @($Group.First) + $InAnother) { if ($names -notcontains $name) { "$name is no step" } }
+    foreach ($step in $Steps | Where-Object { $_.Target }) {
+        if (($Linux -contains $step.Name) -ne ($Group.LinuxTests -contains $step.Name)) { "$($step.Name) is on the wrong side of what runs in UbuntuBuild" }
+    }
+    $sources = @{}
+    foreach ($row in $Expected) {
+        if ($Group.Tests -notcontains $row.Program) { "$($row.Program) is not in the group"; continue }
+        if (-not $sources.ContainsKey($row.Program)) {
+            $sources[$row.Program] = Get-PrintingSource $row.Program
+        }
+        $start = ($row.Feature -split '(?<=: |, | in place of |^Official |^Shaders for )')[0].TrimEnd()
+        if (-not $sources[$row.Program].Contains("coverage: $start")) { "$($row.Program) never prints: $($row.Feature)" }
+        if ($row.Platforms.Count -gt 1 -and (Test-OnePlatformOnly $sources[$row.Program] $start)) { "$($row.Program) prints it on one platform only: $($row.Feature)" }
+    }
+}
+
+function Invoke-ReleaseGroupTests {
+    . (Join-Path $root 'tools\_coverage.ps1')
+    $script:InventoryCMake = [IO.File]::ReadAllText((Join-Path $root 'CMakeLists.txt')) + [IO.File]::ReadAllText((Join-Path $root 'launcher\CMakeLists.txt'))
+    $linux = @(Get-LinuxTargets)
+    $expected = @(Get-ExpectedCoverage)
+    $failed = New-Object Collections.Generic.List[string]
+    foreach ($problem in Get-ReleaseGroupProblems $release020Final $knownSteps $inAnother $linux $expected) { $failed.Add($problem) }
+
+    $copy = { [pscustomobject]@{ Tests = @($release020Final.Tests); LinuxTests = @($release020Final.LinuxTests); First = @($release020Final.First) } }
+    $left = & $copy; $left.Tests = @($left.Tests | Where-Object { $_ -ne 'tsr-cheats-tests' })
+    $twice = & $copy; $twice.Tests += 'tsr-cheats-tests'
+    $side = & $copy; $side.LinuxTests += 'tsr-log-tests'
+    $silent = @([pscustomobject]@{ Program = 'tsr-cheats-tests'; Feature = 'Nobody says this: one'; Platforms = @('Windows') })
+    $made = @(
+        ("$(Get-ReleaseGroupProblems $left $knownSteps $inAnother $linux $expected)" -match 'tsr-cheats-tests is left out')
+        ("$(Get-ReleaseGroupProblems $twice $knownSteps $inAnother $linux $expected)" -match 'tsr-cheats-tests is twice')
+        ("$(Get-ReleaseGroupProblems $side $knownSteps $inAnother $linux $expected)" -match 'tsr-log-tests is on the wrong side')
+        ("$(Get-ReleaseGroupProblems $release020Final $knownSteps $inAnother $linux $silent)" -match 'never prints: Nobody')
+        ((Test-OnePlatformOnly "    if (kStubs) std::printf(`"coverage: One | x`");" 'One') -and (Test-OnePlatformOnly "#ifdef _WIN32`n    puts(`"coverage: One | x`");`n#endif`n" 'One'))
+        (-not (Test-OnePlatformOnly "#ifdef _WIN32`n    a();`n#endif`n    std::printf(`"coverage: One | x`");" 'One'))
+    )
+    for ($i = 0; $i -lt $made.Count; ++$i) { if (-not $made[$i]) { $failed.Add("the check misses made-up case $($i + 1)") } }
+    $checks = $release020Final.Tests.Count + $expected.Count + $made.Count
+    if ($failed.Count) { return Result 'FAIL' ($failed -join '; ') @() $checks }
+    return Result 'PASS' '' @("note: $($release020Final.Tests.Count) steps, $($release020Final.LinuxTests.Count) of them also asked of UbuntuBuild; $($inAnother.Count) run inside another; $($expected.Count) rows of the matrix") $checks
 }

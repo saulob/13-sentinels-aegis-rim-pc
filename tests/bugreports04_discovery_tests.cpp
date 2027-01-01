@@ -482,8 +482,36 @@ bool FoundRight(const char* key, const Guest& image, const char* feature, size_t
     }
     return right;
 }
+// The code before the render passes, the same in every family.
+constexpr uint8_t kPassesLead[] = {0x41, 0x0f, 0x95, 0x84, 0x24, 0x48, 0x05, 0x00, 0x00, 0xe8, 0x00, 0x00, 0x00, 0x00};
+CodePoint PassesOf(const char* key, Guest image, std::initializer_list<uint64_t> leads) {
+    for (const uint64_t at : leads) {
+        std::ranges::copy(kPassesLead, image.bytes.begin() + std::ptrdiff_t(at));
+    }
+    return SurveyWithout(image, Known(CodeBuildKey(RealBuild(key)), Hidden::kFamily), kSurveyors[FeatureIndex(kSurveyWideView)]).points[WIDE_SITE_PASSES];
+}
+// The earlier family's render passes have only that code in common with the later one's: there twice, it tells no place. The
+// later family's have the whole structure of the earlier one's, which no second lead makes doubtful.
+bool LeadTwiceTellsNothing(const char* key, const Guest& image) {
+    const CodePoint once = LookAt(key, image, Hidden::kFamily, kSurveyWideView).points[WIDE_SITE_PASSES];
+    const CodePoint twice = PassesOf(key, image, {image.size - 64});
+    const bool by_lead = once.score == 0;
+    const bool right = by_lead ? twice.found == 0 : twice.found == 1 && twice.offset == once.offset && twice.score == once.score;
+    if (!right || by_lead == IsLater(key)) {
+        std::printf("  render passes of %s: found %u at 0x%x with %u of %u; the lead twice: found %u at 0x%x\n", key, unsigned(once.found), once.offset,
+                    once.score, once.full_score, unsigned(twice.found), twice.offset);
+    }
+    return right && by_lead != IsLater(key);
+}
+// Whichever family is unknown: where nothing else is, one lead tells the place behind it and two tell none.
+bool LoneLeadsJudged(const char* key) {
+    const Guest blank = BlankGuest(1u << 20);
+    const CodePoint one = PassesOf(key, blank, {0x4000});
+    return one.found == 1 && one.offset == 0x4000 + sizeof(kPassesLead) && PassesOf(key, blank, {0x4000, 0x8000}).found == 0;
+}
 // What only another place of the same game tells: a function's distance, a call's number, a constant's only reader.
 void FamilyFound() {
+    CHECK(LoneLeadsJudged("CUSA19610-1.01") && LoneLeadsJudged("CUSA19610-1.02"));
     const LineList map = MapOf(WithMetaCalls(), EarlyBuilds());
     CHECK(IsAt(map, kSurveyCheats, "active unit", "UNIQUE", CheatPlace(CHEAT_SITE_ACTIVE_UNIT)));
     for (const auto& [site, at] : {std::pair(CHEAT_SITE_META_USE, kUseCall), std::pair(CHEAT_SITE_META_GAUGE, kGaugeCall)}) {
@@ -499,7 +527,8 @@ void FamilyFound() {
         for (const CheatSite site : {CHEAT_SITE_EP_SPEND, CHEAT_SITE_META_USE, CHEAT_SITE_META_GAUGE, CHEAT_SITE_ACTIVE_UNIT}) {
             CHECK(FoundRight(key, *image, kSurveyCheats, site));
         }
-        for (const WideSite site : {WIDE_SITE_COPY_0, WideSite(WIDE_SITE_COPY_0 + 1), WideSite(WIDE_SITE_COPY_0 + 2), WIDE_SITE_TILE_TEXTURE}) {
+        CHECK(TitleOf(key) != "CUSA19610" || LeadTwiceTellsNothing(key, *image));
+        for (const WideSite site : {WIDE_SITE_PASSES, WIDE_SITE_COPY_0, WideSite(WIDE_SITE_COPY_0 + 1), WideSite(WIDE_SITE_COPY_0 + 2), WIDE_SITE_TILE_TEXTURE}) {
             CHECK(FoundRight(key, *image, kSurveyWideView, site));
         }
         CHECK(ScoreOf(LookAt(key, *image, Hidden::kFamily, kSurveyCheats), key).right == 14);

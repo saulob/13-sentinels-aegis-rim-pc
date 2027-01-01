@@ -172,12 +172,20 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, const char* title, GraphicsApi api
 // Borderless is a desktop-sized fullscreen window, without a display mode change. Window thread only (SDL); the
 // swapchain follows the size events.
 void WindowSDL::ApplyDisplayMode(int mode) {
-    display_mode = mode;
     const bool borderless = mode == TsrGraphics::Borderless;
     if (borderless && !SDL_SetWindowFullscreenMode(window, nullptr)) {
         LOG_WARNING(Frontend, "Borderless fullscreen: {}", SDL_GetError());
     }
-    SDL_SetWindowFullscreen(window, borderless);
+    if (!SDL_SetWindowFullscreen(window, borderless)) {
+        // The saved choice stays; F11 tries again from what the window is.
+        const bool full = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+        display_mode = full ? TsrGraphics::Borderless : TsrGraphics::Windowed;
+        TsrSettings::Get().display_mode = display_mode;
+        std::printf("Window: %s refused, still %s: %s\n", TsrGraphics::DisplayModeNames[mode], TsrGraphics::DisplayModeNames[display_mode],
+                    SDL_GetError());
+        return;
+    }
+    display_mode = mode;
     SDL_SyncWindow(window);
     std::printf("Window: %s\n", TsrGraphics::DisplayModeNames[borderless ? TsrGraphics::Borderless : TsrGraphics::Windowed]);
 }

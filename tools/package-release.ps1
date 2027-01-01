@@ -49,10 +49,22 @@ param(
 . (Join-Path $PSScriptRoot '_common.ps1')
 . (Join-Path $PSScriptRoot 'release-inputs.ps1')
 
+# An error nobody expected must not leave the exit code of the last program behind.
+trap {
+    Write-Host "error: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host 'RELEASE NOT PREPARED' -ForegroundColor Red
+    exit 1
+}
+
 $root = $script:RepoRoot
 $cmake = Get-Content -LiteralPath (Join-Path $root 'CMakeLists.txt') -Raw
 if ($cmake -notmatch '(?m)^project\(thirteen_sentinels_aegis_rim_pc VERSION ([0-9]+\.[0-9]+\.[0-9]+)') { Stop-Tool 'project VERSION not found in CMakeLists.txt' }
 $version = $Matches[1]
+$published = Get-PublishedVersions $root
+if ($null -ne $published) {
+    $versionProblem = Get-PublishedVersionProblem $version $published "$(Get-GitLines $root @('rev-parse', 'HEAD'))"
+    if ($versionProblem) { Stop-Tool $versionProblem }
+}
 $dist = Join-Path $root 'dist'
 $release = Join-Path $root 'build\release'
 $windowsName = "13SentinelsAegisRimPC-v$version-windows-x64"
@@ -103,8 +115,9 @@ function Remove-Artifacts([string[]]$Files) {
 
 function Get-Sha256([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
 
-$results = [ordered]@{ 'Windows package' = $false; 'Windows tests' = $false; 'Linux AppImage' = $false; 'Parity gate' = $false; 'Release notes' = $false }
+$results = [ordered]@{ 'Published versions' = ($null -ne $published); 'Windows package' = $false; 'Windows tests' = $false; 'Linux AppImage' = $false; 'Parity gate' = $false; 'Release notes' = $false }
 $notes = New-Object System.Collections.Generic.List[string]
+if ($null -eq $published) { $notes.Add('Published versions: Git did not tell them, so a published version could be packaged again') }
 $powershell = (Get-Process -Id $PID).Path
 
 Write-Step "13 Sentinels: Aegis Rim PC Port $version - release packages for Windows and Linux (local only)"
@@ -176,7 +189,7 @@ if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
 } else {
     $probe = & {
         $ErrorActionPreference = 'Continue'
-        & wsl.exe @wslArgs --exec /bin/sh -c '. /etc/os-release; echo "$(uname -sm) $VERSION_ID"' 2>&1
+        & wsl.exe @wslArgs --exec /bin/sh -c '. /etc/os-release; echo $(uname -sm) $VERSION_ID' 2>&1
     }
     if ($LASTEXITCODE -ne 0 -or "$probe" -notmatch 'Linux x86_64 20\.04') {
         $linuxProblems += "WSL distribution $WslDistro is not a usable Ubuntu 20.04 ($(("$probe" -replace '\0', '').Trim())). $wslHint"
@@ -202,7 +215,12 @@ if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
             $linuxArgs = @()
             if ($Clean) { $linuxArgs += '--clean' }
             if ($SkipBuild) { $linuxArgs += '--skip-build' }
-            & wsl.exe @wslArgs --exec /usr/bin/env "TSR_TEST_IMAGES=$imagesWsl" "TSR_APPIMAGE_RUNTIME=$runtimeWsl" /bin/bash "$repoWsl/tools/package-release-linux.sh" @linuxArgs
+            $testPaths = @()
+            if (-not $SkipBuild) {
+                $real = Get-ReleaseTestPaths $root
+                foreach ($name in $real.Keys) { $testPaths += "$name=$((& wsl.exe @wslArgs --exec /usr/bin/wslpath -a -u $real[$name] | Out-String).Trim())" }
+            }
+            & wsl.exe @wslArgs --exec /usr/bin/env "TSR_TEST_IMAGES=$imagesWsl" "TSR_APPIMAGE_RUNTIME=$runtimeWsl" @testPaths /bin/bash "$repoWsl/tools/package-release-linux.sh" @linuxArgs
             if ($LASTEXITCODE -ne 0) {
                 $linuxProblems += "tools/package-release-linux.sh failed (exit $LASTEXITCODE). If it listed missing tools: $wslHint"
             } else {
@@ -263,7 +281,8 @@ if ($results['Windows package'] -and $results['Linux AppImage']) {
 
 Write-Host ''
 foreach ($key in $results.Keys) {
-    if ($results[$key]) { Write-Host ("{0}: OK" -f $key) -ForegroundColor Green }
+    if ($results[$key] -and $SkipBuild -and $key -eq 'Windows tests') { Write-Host 'Windows tests: NOT RUN (-SkipBuild); only the feature contract was made' -ForegroundColor Yellow }
+    elseif ($results[$key]) { Write-Host ("{0}: OK" -f $key) -ForegroundColor Green }
     else { Write-Host ("{0}: FAILED" -f $key) -ForegroundColor Red }
 }
 if ($results.Values -contains $false) {

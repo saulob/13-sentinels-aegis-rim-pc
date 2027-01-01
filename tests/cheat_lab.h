@@ -20,6 +20,7 @@
 #include "cheat_sites.h"
 #include "cheats.h"
 #include "test_pages.h"
+#include "text_watch.h"
 
 namespace lab {
 
@@ -269,6 +270,20 @@ private:
     const CheatLayout* layout_;
 };
 
+// Room for the text watch, with no table of texts in it.
+struct WatchedTexts {
+    TextWatchTable table{};
+    std::array<uint16_t, 16> heads{};
+    std::array<TextWatchContent, 16> contents{};
+    std::array<TextWatchSeen, 16> seen{};
+    std::array<TextWatchStranger, 16> strangers{};
+    std::array<TextWatchRequest, 16> requests{};
+    TextWatchCounts counts{};
+    uint32_t scene = 0;
+    TextWatchList list{&table, 0, heads.data(), heads.size(), contents.data(), contents.size(), seen.data(), seen.size(),
+                       strangers.data(), strangers.size(), requests.data(), requests.size(), &counts, &scene};
+};
+
 class Game {
 public:
     static constexpr int64_t kMostChips = 9999999990;
@@ -322,6 +337,11 @@ public:
         const int available = HookImage(pages_, size_, entry_point_, build, pages_ + size_, cheat_sites_stub_bytes());
         patched_ = available > 0;
         return available;
+    }
+    // The texts of Portuguese (Brazil) are watched in the same code, as the loader does after the cheats.
+    bool WatchTexts() {
+        static WatchedTexts texts;
+        return text_watch_install(pages_, size_, entry_point_, form.build, pages_ + size_ + cheat_sites_stub_bytes(), text_watch_stub_bytes(), &texts.list);
     }
     // The game's own code again, with the pointers to its objects that are part of the image.
     void Uninstall() {
@@ -421,15 +441,7 @@ public:
 
     // The damage the game goes on with. `scripted`: a kill the game itself orders.
     int Damage(uint64_t target, uint64_t attacker, int amount, bool scripted = false) {
-        GuestState state = Fresh();
-        state.*form.damage = uint32_t(amount);
-        state.*form.target = target;
-        if (form.attacker) {
-            state.*form.attacker = attacker;
-        } else {
-            Local<uint64_t>(form.attacker_local) = attacker;
-        }
-        Local<uint8_t>(form.scripted_local) = scripted;
+        GuestState state = Struck(target, attacker, amount, scripted);
         const Place& place = places_[CHEAT_SITE_DAMAGE];
         const bool whole = target && target % 8 == 0;
         hit_ = {See(target), See(attacker), amount, amount, scripted};
@@ -510,6 +522,76 @@ public:
         CHECK(only_site_ || state.rcx == state.rdx);
         return int64_t(state.rcx);
     }
+    // ---- the real code on to where the game keeps the result; a made-up image has no such code ---
+
+    bool IsReal() const { return real_; }
+    // The HP the game's own code leaves the target with.
+    int HealthAfter(Unit& target, const Unit* attacker, int amount, int most) {
+        const bool later = form.layout.health == kLaterLayout.health;
+        target.At<int32_t>(form.layout.health + 4) = most;
+        target.At<uint64_t>(later ? 0x2158 : 0x6c0) = Address(save_);
+        GuestState state = Struck(target.address(), attacker ? attacker->address() : 0, amount, false);
+        state.*(later ? &GuestState::r15 : &GuestState::rcx) = 0; // the 0 it compares and clamps with
+        const uint32_t site = places_[CHEAT_SITE_DAMAGE].site;
+        Run(state, CHEAT_SITE_DAMAGE, site, Find(site, {0xff, 0x90})); // up to the call that tells the unit
+        return target.hp();
+    }
+    float EpAfter(Unit& unit, float cost, float most) {
+        unit.At<float>(form.layout.ep + 4) = most;
+        GuestState state = Fresh();
+        state.r14 = unit.address();
+        Local<float>(-0x78) = Local<float>(-0x7c) = cost;
+        const Place& place = places_[CHEAT_SITE_EP_SPEND];
+        OnTheirOwn(place.site, [&] { Run(state, CHEAT_SITE_EP_SPEND, place.start, place.end); });
+        return unit.ep();
+    }
+    // `left`: what the unit still waits for.
+    float WaitAfter(Unit& unit, int wait, float left) {
+        float& waits = unit.At<float>(form.layout.ep + 8);
+        waits = left;
+        GuestState state = Fresh();
+        state.r14 = unit.address();
+        state.rdx = state.rbx = uint32_t(wait);
+        const Place& place = places_[CHEAT_SITE_WEAPON_WAIT];
+        OnTheirOwn(place.site, [&] { Run(state, CHEAT_SITE_WEAPON_WAIT, place.start, place.site_end); });
+        return waits;
+    }
+    int BrainLoadAfter(int before, int added) {
+        GuestState state = Fresh();
+        Save<int32_t>(0x378a8) = before;
+        state.rbx = uint32_t(added);
+        state.r13 = 0;
+        state.r14 = 10000;
+        const uint32_t site = places_[CHEAT_SITE_BRAIN_LOAD].site;
+        Run(state, CHEAT_SITE_BRAIN_LOAD, site, Find(site, {0x42, 0x89, 0x8c, 0x28, 0xa8, 0x78, 0x03, 0x00}) + 8);
+        return Save<int32_t>(0x378a8);
+    }
+    int64_t ChipsAfter(CheatSite site, int64_t have, int64_t gain) {
+        GuestState state = Fresh();
+        chips() = have;
+        state.*(site == CHEAT_SITE_CHIPS_STORY ? &GuestState::rcx : &GuestState::rbx) = uint64_t(gain);
+        state.rdx = uint64_t(kMostChips);
+        Run(state, site, places_[site].site, Find(places_[site].site, {0x48, 0x89, 0x88, 0x88, 0x9d, 0x02, 0x00}) + 7);
+        return chips();
+    }
+    int UsesAfter(int left) {
+        Save<int32_t>(form.layout.meta_uses) = left;
+        GuestState state = Fresh();
+        const Place& place = places_[CHEAT_SITE_META_USE];
+        OnTheirOwn(place.site, [&] { Run(state, CHEAT_SITE_META_USE, place.site, place.site_end); });
+        return Save<int32_t>(form.layout.meta_uses);
+    }
+    uint64_t GaugeAfter(uint64_t have, uint64_t full) {
+        const uint32_t at = form.layout.health == kLaterLayout.health ? 0xc8 : 0x158;
+        Save<uint64_t>(at) = have;
+        Save<uint64_t>(at + 8) = full;
+        GuestState state = Fresh();
+        state.rsi = 0;
+        const Place& place = places_[CHEAT_SITE_META_GAUGE];
+        OnTheirOwn(place.site, [&] { Run(state, CHEAT_SITE_META_GAUGE, place.site, place.site_end); });
+        return Save<uint64_t>(at);
+    }
+
     // The game's function that tells a menu how many Meta-Chips there are, whole.
     int64_t ShownChips() {
         const uint32_t function = places_[CHEAT_SITE_CHIPS_TOTAL].start - 1;
@@ -672,7 +754,7 @@ private:
     };
     static constexpr uint32_t kMadeUpSize = 0x400000, kStandIns = 0x3e0000, kSlots = 0x3f0000, kAnswers = 0x3f0100, kTables = 0x3f1000;
 
-    static size_t Room() { return (cheat_sites_stub_bytes() + 0xffff) & ~size_t(0xffff); }
+    static size_t Room() { return (cheat_sites_stub_bytes() + text_watch_stub_bytes() + 0xffff) & ~size_t(0xffff); }
     template <typename T> static uint64_t Address(const std::vector<T>& data) { return reinterpret_cast<uint64_t>(data.data()); }
 
     Seen See(uint64_t unit) const {
@@ -809,6 +891,36 @@ private:
     }
     uint64_t* Global(CheatSite link) { return reinterpret_cast<uint64_t*>(const_cast<uint8_t*>(Slot(link))); }
 
+    // A hit as the game's code has it in its registers and locals when it comes to the damage.
+    GuestState Struck(uint64_t target, uint64_t attacker, int amount, bool scripted) {
+        GuestState state = Fresh();
+        state.*form.damage = uint32_t(amount);
+        state.*form.target = target;
+        if (form.attacker) {
+            state.*form.attacker = attacker;
+        } else {
+            Local<uint64_t>(form.attacker_local) = attacker;
+        }
+        Local<uint8_t>(form.scripted_local) = scripted;
+        return state;
+    }
+    // Where the code after a site has these bytes, close to it and only once.
+    uint32_t Find(uint32_t site, std::initializer_list<uint8_t> code) const {
+        const uint8_t *const from = pages_ + site + 5, *const end = pages_ + site + 0x70;
+        const uint8_t* const at = std::search(from, end, code.begin(), code.end());
+        Need(real_ && at != end && std::search(at + 1, end, code.begin(), code.end()) == end, "the code after a place is another");
+        return uint32_t(at - pages_);
+    }
+    // With the function the call goes to as the game has it.
+    template <typename Function> void OnTheirOwn(uint32_t call, Function run) {
+        const auto& [target, own] = stood_in_.at(call);
+        std::array<uint8_t, 12> stand_in;
+        std::memcpy(stand_in.data(), pages_ + target, stand_in.size());
+        std::memcpy(pages_ + target, own.data(), own.size());
+        run();
+        std::memcpy(pages_ + target, stand_in.data(), stand_in.size());
+    }
+
     // The function a call goes to only tells that it was called, or gives the save.
     void StandIn(uint32_t call, bool gives_save) {
         Need(pages_[call] == 0xe8, "a call is not where it should be");
@@ -819,6 +931,9 @@ private:
         for (const Place& place : places_) {
             Need(target >= place.end || target + 12 <= place.start, "a call leads to a place of the cheats");
         }
+        std::pair<uint32_t, std::array<uint8_t, 12>>& kept = stood_in_[call];
+        kept.first = target;
+        std::memcpy(kept.second.data(), pages_ + target, kept.second.size());
         if (gives_save) {
             const uint64_t save = Address(save_);
             const uint8_t head[] = {0x48, 0xb8};
@@ -902,6 +1017,7 @@ private:
     uint8_t* pages_ = nullptr;
     uint64_t size_ = 0, entry_point_ = 0, flags_ = 0x202;
     std::vector<uint8_t> prepared_;
+    std::map<uint32_t, std::pair<uint32_t, std::array<uint8_t, 12>>> stood_in_; // by call: its function, and what was there
     Trace* record_ = nullptr;
     Piece last_;
     Blow hit_;

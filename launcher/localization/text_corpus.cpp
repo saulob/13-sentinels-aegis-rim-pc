@@ -29,6 +29,12 @@ constexpr std::string_view kReviewedStates[] = {"reviewed", "validated", "approv
 std::mutex loaded_mutex;
 std::unique_ptr<const TextCorpus> loaded; // guarded by loaded_mutex
 const TextCorpus* corpus_for_tests = nullptr;
+
+struct TrophyRecord {
+    std::string_view name, detail;
+};
+#include "localization/trophy_records.inc"
+constexpr std::string_view kTrophySet = "NPWR16758_00", kGameTitle = "13 Sentinels: Aegis Rim"; // the one name of the set that stays
 std::span<const EmbeddedFile> visuals_for_tests;
 
 std::span<const EmbeddedFile> FilesOf(const EmbeddedFile* table) { // ends with a file without a name
@@ -253,15 +259,22 @@ std::string CorpusTranslation(const TextCorpus& corpus, std::string_view table, 
     return entry != texts->second.end() && IsShownState(entry->second.state) ? entry->second.text : std::string();
 }
 
-std::string TrophyTranslation(const std::string& english) {
+std::string TrophyTranslation(std::string_view set, int number, TrophyPart part, const std::string& text) {
     constexpr std::string_view kFile = "dbtrophylist.json", kTable = "fms/dbtrophylist.fms";
-    if (corpus_for_tests) return CorpusTranslation(*corpus_for_tests, kTable, english);
     static const TextCorpus names = [&] {
         const std::span<const EmbeddedFile> files = EmbeddedCorpusFiles();
         const auto file = std::find_if(files.begin(), files.end(), [&](const EmbeddedFile& one) { return one.name == kFile; });
         return file == files.end() ? TextCorpus() : LoadTextCorpus({&*file, 1});
     }();
-    return CorpusTranslation(names, kTable, english);
+    const TextCorpus& corpus = corpus_for_tests ? *corpus_for_tests : names;
+    std::string found = CorpusTranslation(corpus, kTable, text);
+    if (!found.empty() || set != kTrophySet || number < 0 || size_t(number) >= std::size(kTrophyRecords)) return found;
+    const TrophyRecord& record = kTrophyRecords[number];
+    const auto texts = corpus.texts.find(std::string(kTable));
+    if (texts == corpus.texts.end()) return {};
+    const auto entry = texts->second.find("dbtrophylist-" + std::string(part == TrophyPart::kName ? record.name : record.detail) + "-0");
+    if (entry == texts->second.end()) return {};
+    return IsKeptState(entry->second.state) ? std::string(kGameTitle) : IsShownState(entry->second.state) ? entry->second.text : std::string();
 }
 
 bool PortugueseBrazilOffered(const TextCorpus& corpus) {

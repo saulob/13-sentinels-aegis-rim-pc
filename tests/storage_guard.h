@@ -19,6 +19,7 @@
 #include <windows.h>
 #else
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 #include "install_fs.h"
@@ -75,9 +76,9 @@ public:
     void Write(const fs::path& file, std::span<const uint8_t> bytes, std::string_view stage, std::string_view component) {
         fs::path part = file;
 #ifdef _WIN32
-        part += ".windows.part";
+        part += ".windows-" + std::to_string(::GetCurrentProcessId()) + ".part";
 #else
-        part += ".linux.part";
+        part += ".linux-" + std::to_string(::getpid()) + ".part";
 #endif
         Allow(file, bytes.size(), stage, component);
         Allow(part, bytes.size(), stage, component);

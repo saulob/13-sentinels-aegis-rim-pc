@@ -26,15 +26,18 @@ namespace tsr {
 
 #ifdef _WIN32
 
-FileLock::FileLock(const std::filesystem::path& path) {
+FileLock::FileLock(const std::filesystem::path& path, LockKind kind) {
+    const bool shared = kind == LockKind::kShared;
     std::error_code ec;
     std::filesystem::create_directories(installfs::Extended(path.parent_path()), ec);
-    // The file goes with its last handle; while that is pending, opening it is denied for a moment.
+    // An exclusive holder's file goes with its handle; while that is pending, opening it is denied for a moment.
     for (int attempt = 0; attempt < 50; ++attempt) {
-        const HANDLE handle = CreateFileW(installfs::Extended(path).c_str(), GENERIC_READ | GENERIC_WRITE | DELETE, 0, nullptr,
-                                          OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+        const HANDLE handle = CreateFileW(installfs::Extended(path).c_str(), shared ? GENERIC_READ : GENERIC_READ | GENERIC_WRITE | DELETE,
+                                          shared ? FILE_SHARE_READ : 0, nullptr, OPEN_ALWAYS,
+                                          shared ? FILE_ATTRIBUTE_NORMAL : FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
         if (handle != INVALID_HANDLE_VALUE) {
             handle_ = handle;
+            shared_path_ = shared ? path : std::filesystem::path();
             return;
         }
         const DWORD error = GetLastError();
@@ -52,6 +55,9 @@ FileLock::FileLock(const std::filesystem::path& path) {
 FileLock::~FileLock() {
     if (handle_) {
         CloseHandle(static_cast<HANDLE>(handle_));
+        if (!shared_path_.empty()) {
+            DeleteFileW(installfs::Extended(shared_path_).c_str()); // refused while another holder has it open
+        }
     }
 }
 
@@ -59,7 +65,7 @@ FileLock::~FileLock() {
 
 // A holder removes the file before it releases the lock, and a lock only counts while the path still names the locked
 // file: a process that locked a removed file tries again on the new one, so two holders never share a path.
-FileLock::FileLock(const std::filesystem::path& path) : path_(path) {
+FileLock::FileLock(const std::filesystem::path& path, LockKind kind) : path_(path) {
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
     for (int attempt = 0; attempt < 5; ++attempt) {
@@ -67,7 +73,7 @@ FileLock::FileLock(const std::filesystem::path& path) : path_(path) {
         if (fd < 0) {
             return;
         }
-        if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        if (flock(fd, (kind == LockKind::kShared ? LOCK_SH : LOCK_EX) | LOCK_NB) != 0) {
             held_ = errno != EWOULDBLOCK;
             close(fd);
             return;
@@ -85,11 +91,53 @@ FileLock::FileLock(const std::filesystem::path& path) : path_(path) {
 
 FileLock::~FileLock() {
     if (fd_ >= 0) {
-        unlink(path_.c_str());
+        if (flock(fd_, LOCK_EX | LOCK_NB) == 0) { // the last holder
+            unlink(path_.c_str());
+        }
         close(fd_);
     }
 }
 
 #endif
+
+// Another launcher that only asks holds a game folder for an instant.
+static constexpr int kAskingTries = 10;
+
+std::filesystem::path InstallLockPath(const GameRoots& roots) {
+    return installfs::Normal(roots.prepared).parent_path() / kInstallLockFile;
+}
+
+std::filesystem::path GameUsePath(const std::filesystem::path& app0) {
+    const std::filesystem::path folder = installfs::Normal(app0);
+    std::filesystem::path name = folder.filename();
+    name += ".in-use";
+    return folder.parent_path().parent_path() / name;
+}
+
+std::unique_ptr<FileLock> WaitForLock(const std::filesystem::path& path, LockKind kind, int tries) {
+    for (int attempt = 0; attempt < tries; ++attempt) {
+        if (auto lock = std::make_unique<FileLock>(path, kind); lock->held()) {
+            return lock;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return nullptr;
+}
+
+bool GameFolderFree(const std::filesystem::path& app0) {
+    return FileLock(GameUsePath(app0)).held();
+}
+
+bool GameFolderPlayable(const std::filesystem::path& app0) {
+    return FileLock(GameUsePath(app0), LockKind::kShared).held();
+}
+
+std::unique_ptr<FileLock> HoldGameFolder(const std::filesystem::path& app0) {
+    return WaitForLock(GameUsePath(app0), LockKind::kShared, kAskingTries);
+}
+
+std::unique_ptr<FileLock> ChangeGameFolder(const std::filesystem::path& app0) {
+    return WaitForLock(GameUsePath(app0), LockKind::kExclusive, kAskingTries);
+}
 
 } // namespace tsr

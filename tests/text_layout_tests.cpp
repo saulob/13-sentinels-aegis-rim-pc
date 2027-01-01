@@ -503,7 +503,8 @@ void OneBuild(const Layout& layout) {
     TheBoxesAreTheDatas(layout, *build);
     Game game(layout);
     if (!game.found()) {
-        CHECK(!std::getenv("TSR_TEST_IMAGES"));
+        const char* const named = std::getenv("TSR_TEST_IMAGES");
+        CHECK(!named || !*named);
         return Skip(std::string("no boot image of ") + layout.build + " (cache\\test-images or TSR_TEST_IMAGES)");
     }
     TheCodeIsThere(layout, game.image());
@@ -523,11 +524,13 @@ void OneBuild(const Layout& layout) {
         }
         if (!drawn) continue;
         unknown_letters = 0;
+        const int skipped = fixture::skips;
         TheRoutineBreaksAsItDoes(layout, game);
         PlacesAreHeldAsTheEditionDoes(layout, game);
         ShortenedTextsAreNarrower(layout, game);
         TheTablesHold(layout, game, *build, language);
         CHECK(unknown_letters == 0);
+        if (fixture::skips == skipped) std::printf("coverage: Portuguese (Brazil) in place of %s: lines and widths by the game's own code | %s\n", language.c_str(), layout.build);
     }
 }
 template <size_t which> void Build() { OneBuild(kLayouts[which]); }

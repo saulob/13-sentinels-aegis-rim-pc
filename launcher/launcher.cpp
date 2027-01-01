@@ -45,6 +45,7 @@
 #include "header_art.h"
 #include "host.h"
 #include "incident_page.h"
+#include "install_lock.h"
 #include "install_report.h"
 #include "install_source.h"
 #include "launcher_quit.h"
@@ -83,6 +84,7 @@ const ImVec4 kAccent = ImVec4(kAccentRed / 255.0f, kAccentGreen / 255.0f, kAccen
 const ImVec4 kActionEdge = ImVec4(kTealRed / 255.0f, kTealGreen / 255.0f, kTealBlue / 255.0f, 1.0f);
 const ImVec4 kActionLink = ImVec4(kLightCyanRed / 255.0f, kLightCyanGreen / 255.0f, kLightCyanBlue / 255.0f, 1.0f);
 constexpr double kPlayFeedbackSeconds = 0.4;
+constexpr char kGameFilesBusy[] = "The game is running, or another launcher window is changing its files. Close it, then try again.";
 constexpr char kPortTitle[] = "13 Sentinels: Aegis Rim PC Port";
 const std::string kPortUrl = std::string("https://") + kPortRepository;
 
@@ -336,8 +338,7 @@ public:
     LauncherApp(const TsrLauncherConfig& config, const LauncherSeams& seams, LauncherSettings& settings, GamePaths paths,
                 GameCheck check)
         : config_(config), seams_(seams), settings_(settings), paths_(std::move(paths)), files_(check.state), build_(check.build),
-          eboot_sha256_(check.eboot_sha256), languages_(LanguagesOf(paths_.app0, build_)),
-          installed_builds_(PreparedBuilds(RootsOf(paths_))) {}
+          eboot_sha256_(check.eboot_sha256), languages_(LanguagesOf(paths_.app0, build_)) {}
 
     bool game_process_started() const { return game_process_started_; }
 
@@ -462,6 +463,11 @@ private:
         PollUpdate();
         NormalizeGraphicsSettings();
         PollGraphics();
+        if (play_.starting() && ImGui::GetTime() - play_started_ >= kPlayFeedbackSeconds && !GameFolderPlayable(paths_.app0)) {
+            Log("not started: another launcher is changing %s", Utf8(paths_.app0).c_str());
+            play_.Cancel();
+            launcher_->SetStatus(Tr(kGameFilesBusy), 8.0);
+        }
         if (play_.starting() && ImGui::GetTime() - play_started_ >= kPlayFeedbackSeconds) {
             if (!SeparateGameProcess(config_, settings_)) {
                 return Outcome::kPlay;
@@ -661,7 +667,6 @@ private:
         mixed_files_ = MixedFilesText(check);
         eboot_sha256_ = check.eboot_sha256;
         languages_ = LanguagesOf(paths_.app0, build_);
-        installed_builds_ = PreparedBuilds(RootsOf(paths_));
         RefreshMods();
     }
 
@@ -863,14 +868,15 @@ private:
     }
 
     void RemoveUpdates() {
-        if (install_.running() || prompts_.running() || mods_page_->running() || !build_) {
-            return;
-        }
-        if (OtherProcessRunning(CurrentExecutablePath())) {
-            launcher_->SetStatus(Tr("Close the game before removing installed updates"), 6.0);
+        if (install_.running() || prompts_.running() || refresh_.running() || mods_page_->running() || !build_) {
             return;
         }
         const std::string title_id = build_->title_id;
+        if (const std::string problem = RemovalProblem(RootsOf(paths_), title_id); !problem.empty()) {
+            Log("updates of %s not removed, the base game is not complete: %s", title_id.c_str(), problem.c_str());
+            launcher_->SetStatus(Tr("The base game is not complete. Install it again before removing the update."), 8.0);
+            return;
+        }
         const RemoveAllResult removed = RemoveInstalledUpdatesOf(RootsOf(paths_), title_id);
         Log("remove updates of %s: %zu removed, %zu failed%s%s", title_id.c_str(), removed.removed, removed.failed,
             removed.detail.empty() ? "" : ": ", removed.detail.c_str());
@@ -880,6 +886,11 @@ private:
             trophy_page_->Invalidate();
         }
         RefreshPrompts();
+        if (removed.refused != RemoveStatus::kRemoved) {
+            launcher_->SetStatus(removed.refused == RemoveStatus::kBusy ? Tr(kGameFilesBusy)
+                                                                        : Tr("Close the game before removing installed updates"), 6.0);
+            return;
+        }
         launcher_->SetStatus(removed.ok() ? Tr("Installed updates removed")
                                           : Tr("Some installed updates could not be removed. Close anything using the game files and try again."),
                              removed.ok() ? 6.0 : 8.0);
@@ -1281,18 +1292,6 @@ private:
         }
     }
 
-    // The folders of the other installed builds, which may share archives with this one by hard links.
-    std::vector<std::filesystem::path> OtherBuildFolders() const {
-        std::vector<std::filesystem::path> folders;
-        const GameRoots roots = RootsOf(paths_);
-        for (const GameBuild* other : installed_builds_) {
-            if (other != build_) {
-                folders.push_back(BuildPaths(roots, *other).app0);
-            }
-        }
-        return folders;
-    }
-
     void StartPrompts(PromptStyle style, bool restoring) {
         if (prompts_.running() || install_.running() || refresh_.running() || mods_page_->running() || !build_) {
             return; // refresh_ and the mods only read the same archives, but never alongside a write to them
@@ -1302,8 +1301,7 @@ private:
         prompts_outcome_ = std::make_shared<PromptsResult>();
         const char* title = style == PromptStyle::kXbox ? "Switching to Xbox icons..." : "Restoring PlayStation icons...";
         const bool started = prompts_.Start(
-            title, [outcome = prompts_outcome_, style, app0 = paths_.app0, build = *build_,
-                    linked = OtherBuildFolders()](trg::Task& task) {
+            title, [outcome = prompts_outcome_, style, roots = RootsOf(paths_), build = *build_](trg::Task& task) {
                 PatchHooks hooks;
                 hooks.phase = [&task](const char* text) {
                     task.SetLabel(text);
@@ -1313,7 +1311,7 @@ private:
                     task.Progress(static_cast<long long>(done), static_cast<long long>(total));
                     return !task.cancelled();
                 };
-                *outcome = SetPromptStyle(app0, build, style, XboxPromptsPatch(build), hooks, linked);
+                *outcome = SetInstalledPromptStyle(roots, build, style, XboxPromptsPatch(build), hooks);
                 if (outcome->ok) {
                     return std::string();
                 }
@@ -1354,6 +1352,8 @@ private:
         const char* status = "Could not change the game files. See the log.";
         if (outcome->cancelled) {
             status = "Game files unchanged.";
+        } else if (outcome->busy) {
+            status = kGameFilesBusy;
         } else if (outcome->rollback_incomplete) {
             status = "Could not restore every game file. Please provide the log.";
         } else if (!outcome->unsupported.empty()) {
@@ -1500,7 +1500,6 @@ private:
     std::string unsupported_logged_; // the prompt asset lines last logged, so a refresh repeats nothing
     trg::Task refresh_;
     PackageBrowser browser_;
-    std::vector<const GameBuild*> installed_builds_;
     InstallFailureNotice install_failure_;
     InstallPart selected_base_;                    // what the last Install game was given
     const GameBuild* completing_update_ = nullptr; // the update that can be installed together with it
@@ -1580,7 +1579,7 @@ std::optional<TsrLauncherResult> PlayOrExplain(const TsrLauncherConfig& config, 
     if (StartGameProcess(config, error)) {
         return TSR_LAUNCHER_GAME_STARTED;
     }
-    return ExplainInWindow(seams, settings, "Launcher", "Could not start the game.", TrValue(error).c_str());
+    return ExplainInWindow(seams, settings, "Launcher", "Could not start the game.", error.c_str());
 }
 
 } // namespace
@@ -1600,7 +1599,8 @@ TsrLauncherResult tsr::RunLauncher(const TsrLauncherConfig& launched_with, const
     const TsrLauncherConfig* const config = &launched_with;
     GamePaths paths{PathFromUtf8(config->app0 ? config->app0 : ""), PathFromUtf8(config->image_dir ? config->image_dir : "")};
     if (FinishInterruptedInstalls(RootsOf(paths))) {
-        paths = ActiveBuildPaths(RootsOf(paths));
+        const char* pinned = std::getenv(kPinnedBuildVariable);
+        paths = pinned && *pinned ? paths : ActiveBuildPaths(RootsOf(paths));
         Log("an interrupted installation was put in order");
     }
     LauncherSettings settings(SettingsPath(*config));

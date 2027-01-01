@@ -178,7 +178,7 @@ void Off() {
 }
 
 void On() {
-    InEveryBuild([](const GameBuild&, WideGame& game) {
+    InEveryBuild([](const GameBuild& build, WideGame& game) {
         LogoScene logo(game);
         Features features(game);
         REQUIRE(game.Install({3440, 1440}));
@@ -189,6 +189,7 @@ void On() {
         skip_intro_arm();
         CHECK(logo.Run(false, true) == kNobodyAsked); // logos over before the first poll
         CHECK(skip_intro_claim() == 1);
+        std::printf("coverage: Skip Intro in the game's own scene | %s\n", BuildKey(build).c_str());
     });
 }
 

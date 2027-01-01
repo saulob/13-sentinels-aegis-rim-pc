@@ -60,7 +60,7 @@ inline Area Frame(float shape, int window_width, int window_height) {
     } else {
         height = Snap(int(window_width / shape), window_height, shape);
     }
-    return {0, 0, width, height};
+    return {0, 0, std::max(width, 1), std::max(height, 1)};
 }
 
 /// Where the Vulkan presenter blits that frame. One made for this window keeps its size: its rounded shape would make
@@ -117,5 +117,30 @@ inline Outside Cover(int picture_width, int picture_height, int window_width, in
                                  : Fit(picture_width, picture_height, window_width, window_height);
     return OutsideOriginal(shown, float(picture_width) / float(picture_height), kept);
 }
+
+/// The sides are covered at once and uncovered only after the pictures already on their way, which have nothing there, were
+/// shown. The game asks while it makes a picture; both functions are the presenting thread's.
+class SideCover {
+public:
+    static constexpr int kPicturesOnTheirWay = 2;
+
+    /// The middle part to keep now; `picture` is the picture's shape.
+    float Kept(float asked, float picture) const { return Uncovers(asked, picture) ? kept_ : asked; }
+    /// After each picture that was shown.
+    void Shown(float asked, float picture) {
+        if (Uncovers(asked, picture) && ++waited_ < kPicturesOnTheirWay) {
+            return;
+        }
+        kept_ = asked;
+        waited_ = 0;
+    }
+
+private:
+    bool Uncovers(float asked, float picture) const {
+        return kept_ > 0.0f && (asked <= 0.0f || std::abs(asked - picture) < std::abs(kept_ - picture));
+    }
+    float kept_ = 0.0f;
+    int waited_ = 0;
+};
 
 } // namespace TsrPicture

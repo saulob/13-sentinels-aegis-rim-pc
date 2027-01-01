@@ -1,12 +1,35 @@
 ## 13 Sentinels: Aegis Rim PC Port v@VERSION@
 
-**v@VERSION@ is the first release.** 13 Sentinels: Aegis Rim for PlayStation 4 runs natively on Windows and Linux: the game's own code runs on the PC with a replacement for the PS4 system libraries and a Vulkan renderer. Windows and Linux ship together, from the same version and with the same game support.
+13 Sentinels: Aegis Rim for PlayStation 4 runs natively on Windows and Linux: the game's own code runs on the PC with a replacement for the PS4 system libraries and a Vulkan renderer. Windows and Linux ship together, from the same version and with the same game support.
 
 No game files are included. You need your own legally obtained, decrypted 13 Sentinels: Aegis Rim PS4 package (.pkg) of a supported build.
 
-## Highlights
+## Highlights of v@VERSION@
 
-- **Exclusive Brazilian Portuguese Translation**, developed specifically for this port and built into it: choose **Gameplay → Text Language → Português (Brasil)**. No separate download and no mod.
+- **Exclusive built-in Brazilian Portuguese translation**, developed specifically for this port: choose **Gameplay → Text Language → Português (Brasil)**. No separate download and no mod, in all nine supported builds.
+- **Cheats with their own F10 menu**: eleven optional cheats in a compact panel in the top right corner, for keyboard, controller and mouse, apart from the Options menu (F1). They are also on the launcher's **Cheats** page. Everything is off until you turn it on.
+- **True Ultrawide and True Aspect Ratio**: more of the scenes at the sides on 21:9 and 32:9 displays, or above and below on 16:10, 4:3 and 5:4, with the title screen filling the width.
+
+## New since v0.1.0
+
+- **Mods** page: install, enable, disable and remove translations and other mods, with the installed game never changed. The Russian translation released as a game update can be installed there.
+- **Install from an extracted folder** as well as from a .pkg, and a base game with its update in one step.
+- **Japanese Menu Buttons**: Circle confirms and Cross cancels, with matching prompts.
+- **Bug Report** shows the developer's replies and test requests, and refused packages give a technical report that says why.
+- The launcher opens on a computer without Vulkan, explains the problem and offers another renderer.
+
+## Fixed since v0.1.0
+
+- Crashes at start-up with a damaged or old Vulkan pipeline cache, and crashes from invalid graphics descriptors.
+- Endless shader loops with OpenGL and Direct3D 11, which a player saw as 1 to 5 frames a second.
+- Processors without MOVBE or BMI1: an instruction the port had moved ended the game.
+- Incomplete installations are repaired instead of refused, and package metadata is read whole.
+- Save thumbnails were black.
+- The game window comes to the front once when it opens; the picture stays right in borderless, windowed and after F11.
+- A save the game opens for reading only is never written to, and a save's picture is replaced only once the new one is complete.
+
+## What the port has
+
 - **Nine supported game builds** in four regions: USA, Europe, Japan and Asia, base games and updates.
 - **Launcher** with **Install Game**, **Install Update** and **Remove Update**; the newest installed update of the region you installed last starts, with no version to pick.
 - **Render resolutions** from 480p to 4K, with the game's PS4 Pro path above 1080p, at **60 FPS**.
@@ -46,11 +69,11 @@ What differs is what only one operating system has:
 - **Ultrawide and other aspect ratios**: **True Ultrawide** shows more of the scenes at the sides on 21:9 and 32:9 displays, and **True Aspect Ratio** more above and below on 16:10, 4:3 and 5:4. Off by default; the original picture is 16:9 with black bars on other window shapes.
 - **60 FPS**, VSync, Windowed and Borderless Fullscreen (F11), monitor and graphics card choice, SMAA, texture filtering, FSR 1 and RCAS.
 - **Text language**: the build's own languages and **Português (Brasil)** in every supported build, and the game's own **voice** options, chosen apart.
-- **Exclusive Brazilian Portuguese Translation**: the stories of all 13 protagonists, dialogue, menus, combat, tutorials, Mystery Files, Event Archive and the ending, with the words in the title menu, the interface and the built-in manual redrawn, and the launcher and the port's menus in Portuguese. It follows the scope of the official Western releases and keeps the original artwork of signs, packages and scenery. An original translation made for this port, not an official one; the voices are the game's own.
+- **Exclusive built-in Brazilian Portuguese translation**: the stories of all 13 protagonists, dialogue, menus, combat, tutorials, Mystery Files, Event Archive and the ending, with the words in the title menu, the interface and the built-in manual redrawn, and the launcher and the port's menus in Portuguese. It follows the scope of the official Western releases and keeps the original artwork of signs, packages and scenery. An original translation made for this port, not an official one; the voices are the game's own.
 - **Controllers**: Xbox controllers with Xbox button prompts in the menus, help screens and talk prompts; PlayStation controllers with the original prompts; keyboard.
 - **Skip Intro** and **Exit Game** in every supported build.
 - **Saves** per Title ID, so regions never mix, and the Japanese and Asian builds read a prologue demo save when one is present.
-- **Trophies** kept locally, per game.
+- **Trophies** kept locally, one list for every region.
 - **Window title** with the running build (`13 Sentinels: Aegis Rim | CUSA19610 1.02`), and optionally the render resolution and frame rate; an optional frame counter.
 - **Renderers**: Vulkan, OpenGL and, on Windows, Direct3D 11, all with anti-aliasing, upscaling and sharpening.
 - **Older processors**: BMI1, MOVBE and LZCNT are handled in software where the CPU lacks them.
@@ -67,7 +90,9 @@ What differs is what only one operating system has:
 - Only USA has been played extensively; the other regions have passed focused checks only.
 - The Linux AppImage is built and headless-tested, not yet gameplay-tested.
 - Gameplay testing has used Vulkan. OpenGL and Direct3D 11 are not validated in gameplay: a player reported 1 to 5 frames a second with Direct3D 11 in 0.1.0; the shader cause has been fixed and its effect in the game is not yet measured.
-- True Ultrawide and True Aspect Ratio are checked against the code of every supported build, not yet played on such a display. The title screen fills the width with sides made from its own art. Videos and illustrations stay 16:9.
+- True Ultrawide and True Aspect Ratio are checked against the code of every supported build and were played at 21:9 with USA 1.00 and Vulkan only. The title screen fills the width with sides made from its own art. Videos and illustrations stay 16:9.
+- Cheats are checked against the code of every supported build, not played through in all of them. What Experience, Meta-Chips Multiplier and Max Meta-Chips give stays in your save.
+- Two other Asian editions of CUSA18093, whose `param.sfo` says VERSION 01.00 or 01.02, are recognized and not installed: they are not supported yet. The supported one says 01.01.
 - The Brazilian Portuguese translation has been checked against the files of every supported build, and has not been played through from start to finish in all of them.
 - The German manual page Manual10 keeps one PlayStation L2 button.
 
@@ -78,9 +103,9 @@ Use the launcher's **Bug Report** page: it shows exactly what will be sent, remo
 ## Requirements
 
 - **Windows**: Windows 10 version 1903 or later, or Windows 11, 64-bit.
-- **Linux**: x86_64 with glibc 2.31 or newer and a Vulkan 1.3 loader and driver (Ubuntu 20.04's own Vulkan loader is too old; current distributions and SteamOS have one). FUSE is optional.
+- **Linux**: x86_64 with glibc 2.31 or newer and for the Vulkan renderer, a Vulkan 1.3 loader and driver (Ubuntu 20.04's own Vulkan loader is too old; current distributions and SteamOS have one). FUSE is optional.
 - A processor with AVX (Intel Sandy Bridge, AMD FX or newer).
-- A graphics card and driver with Vulkan 1.3, `VK_EXT_robustness2`, `VK_KHR_push_descriptor` and `VK_EXT_vertex_attribute_divisor`.
+- For the Vulkan renderer, a graphics card and driver with Vulkan 1.3, `VK_EXT_robustness2`, `VK_KHR_push_descriptor` and `VK_EXT_vertex_attribute_divisor`. The launcher starts without them; OpenGL needs version 3.3, and Direct3D 11 is offered on Windows.
 - Your own supported 13 Sentinels: Aegis Rim package and up to 5 GB of free space next to the program (up to 1.3 GB more for an update).
 - Port updates and Bug Report need an internet connection; nothing else does.
 

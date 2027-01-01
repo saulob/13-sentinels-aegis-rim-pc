@@ -64,8 +64,10 @@ std::vector<std::string> RecordIds(std::string_view table, std::span<const std::
 // The shown translation of one of the game's own texts for use outside the game, empty when there is none.
 std::string CorpusTranslation(const TextCorpus& corpus, std::string_view table, const std::string& source);
 
-// The same for a text of the trophy set, from its own table alone: the launcher does not read the others for it.
-std::string TrophyTranslation(const std::string& english);
+// The same for a text of the trophy set, from its own table alone: the launcher does not read the others for it. A pack
+// without English, as the Asian edition's, is known by the set and the trophy's number, which every edition shares.
+enum class TrophyPart { kName, kDetail };
+std::string TrophyTranslation(std::string_view set, int number, TrophyPart part, const std::string& text);
 
 // Whether the player can choose Portuguese (Brazil): the corpus is whole, not empty and released. The program's own is only
 // asked whether it is released, so that no other language pays for its texts.

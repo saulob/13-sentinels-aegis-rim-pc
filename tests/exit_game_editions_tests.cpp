@@ -43,7 +43,9 @@ public:
     void Tell() const {
         std::string builds;
         for (const GameBuild& build : SupportedBuilds()) {
-            if (Proved(BuildKey(build))) builds += (builds.empty() ? "" : ", ") + BuildKey(build);
+            if (!Proved(BuildKey(build))) continue;
+            builds += (builds.empty() ? "" : ", ") + BuildKey(build);
+            std::printf("coverage: Exit Game: %s | %s\n", what_, BuildKey(build).c_str());
         }
         std::printf("note: %s %zu/%zu: %s\n", what_, Proved(), SupportedBuilds().size(), builds.empty() ? "none" : builds.c_str());
         if (!missing_.empty()) Skip(std::string(what_) + ": " + missing_);
@@ -1167,7 +1169,7 @@ constexpr Scenario kScenarios[] = {
     {924, "counterproof: the label of another language", WrongLanguage},
     {925, "counterproof: a layout or an atlas that is not the expected one", DamagedFiles},
     {926, "counterproof: a third row that is missing, misplaced, with old text or another time", MenuDefects},
-    {930, "counterproof: the title in Brazilian Portuguese with a change that is not of its words or their light, or light that is not on its letter", PortugueseTitleDefects},
+    {918, "counterproof: the title in Brazilian Portuguese with a change that is not of its words or their light, or light that is not on its letter", PortugueseTitleDefects},
     {927, "counterproof: a file that is not here", MissingFiles},
     {928, "counterproof: builds counted without a proof of their own", HonestCount},
 };

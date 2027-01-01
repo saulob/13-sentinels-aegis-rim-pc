@@ -92,6 +92,11 @@ public:
                               FILE_ATTRIBUTE_NORMAL, nullptr);
         return handle_ != INVALID_HANDLE_VALUE;
     }
+    bool OpenExisting(const fs::path& path) {
+        handle_ = CreateFileW(Extended(path).c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        return handle_ != INVALID_HANDLE_VALUE;
+    }
     // The bytes read, 0 at the end of the file, -1 on an error.
     int64_t Read(void* data, size_t size) {
         DWORD got = 0;
@@ -149,6 +154,10 @@ public:
     }
     bool CreateNew(const fs::path& path) {
         fd_ = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+        return fd_ >= 0;
+    }
+    bool OpenExisting(const fs::path& path) {
+        fd_ = open(path.c_str(), O_WRONLY | O_CLOEXEC);
         return fd_ >= 0;
     }
     // The bytes read, 0 at the end of the file, -1 on an error.
@@ -699,6 +708,12 @@ bool IsLink(const fs::path& path) {
     return KindOf(path) == EntryKind::kLink;
 }
 
+fs::path Normal(const fs::path& path) {
+    std::error_code ec;
+    const fs::path absolute = fs::weakly_canonical(fs::absolute(path, ec), ec);
+    return (ec ? path : absolute).lexically_normal();
+}
+
 EntryKind KindOf(const fs::path& path) {
     return EntryOf(Extended(path)).kind;
 }
@@ -762,6 +777,14 @@ CopyOutcome CopyFileTo(const fs::path& from, const fs::path& to, uint64_t size,
     if (copied != size) {
         return read_failed(std::make_error_code(std::errc::io_error));
     }
+    if (copied >= kSyncBytes) {
+        if (Injected(error, "sync", to)) {
+            return CopyOutcome::kWriteFailed;
+        }
+        if (!out.Sync()) {
+            return write_failed(LastError());
+        }
+    }
     return out.Close() ? CopyOutcome::kCopied : write_failed(LastError());
 }
 
@@ -807,6 +830,28 @@ bool WriteNewFile(const fs::path& to, const void* data, size_t size, FsError& er
         size -= part;
     }
     return out.Close() || Fail(error, "write", to, LastError());
+}
+
+bool WriteOver(const fs::path& path, const void* data, size_t size, FsError& error) {
+    fs::path temp = path;
+    temp += kReplacementSuffix;
+    FsError ignored;
+    if (!RemoveTree(temp, error)) {
+        return false;
+    }
+    if (!WriteNewFile(temp, data, size, error) || !SyncFile(temp, error) || !RenameWithRetry(temp, path, error)) {
+        RemoveTree(temp, ignored);
+        return false;
+    }
+    return true;
+}
+
+bool SyncFile(const fs::path& path, FsError& error) {
+    if (Injected(error, "sync", path)) {
+        return false;
+    }
+    File file;
+    return (file.OpenExisting(path) && file.Sync() && file.Close()) || Fail(error, "sync", path, LastError());
 }
 
 TreeListing ListTree(const fs::path& root, const std::function<bool(const fs::path&)>& skip) {

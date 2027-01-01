@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(thirteen_sentinels_aegis_rim_pc VERSION 0.1.0 LANGUAGES C CXX)
+project(thirteen_sentinels_aegis_rim_pc VERSION 0.2.0 LANGUAGES C CXX)
 set(TSR_PORT_VERSION "${PROJECT_VERSION}")
 
 if (NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
@@ -235,6 +235,19 @@ target_link_libraries(tsr-runtime-tests PRIVATE ${TSR_TEST_SYSTEM_LIBS})
 tsr_add_test(tsr-savedata-tests tests/savedata_tests.c tests/long_paths.cpp src/runtime_file.c ${TSR_TEST_COMPAT_SOURCES} ${TSR_TEST_UTF8_PATHS})
 target_compile_definitions(tsr-savedata-tests PRIVATE TSR_SAVEDATA_TEST_ROOT="${CMAKE_BINARY_DIR}/savedata-tests")
 target_link_libraries(tsr-savedata-tests PRIVATE ${TSR_TEST_SYSTEM_LIBS})
+# What a failure or the end of the process leaves of a save's param.bin.
+set(TSR_FAULTY_SAVEDATA "${CMAKE_BINARY_DIR}/savedata-param-defects/runtime_savedata.c")
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/savedata-param-defects")
+add_custom_command(OUTPUT "${TSR_FAULTY_SAVEDATA}"
+    COMMAND ${CMAKE_COMMAND} -DSOURCE=${CMAKE_SOURCE_DIR}/src/runtime_savedata.c -DNAME=src/runtime_savedata.c -DOUTPUT=${TSR_FAULTY_SAVEDATA}
+        -DDEFECTS=${CMAKE_SOURCE_DIR}/tests/savedata_param -P ${CMAKE_SOURCE_DIR}/tests/ptbr_defects/inject.cmake
+    DEPENDS src/runtime_savedata.c tests/ptbr_defects/inject.cmake tests/savedata_param/defects.cmake tests/savedata_param/defects.h VERBATIM)
+set_source_files_properties("${TSR_FAULTY_SAVEDATA}" PROPERTIES HEADER_FILE_ONLY ON)
+tsr_add_test(tsr-savedata-param-tests tests/savedata_param_tests.c "${TSR_FAULTY_SAVEDATA}" src/runtime_file.c ${TSR_TEST_COMPAT_SOURCES}
+    ${TSR_TEST_UTF8_PATHS})
+target_compile_definitions(tsr-savedata-param-tests PRIVATE TSR_SAVEDATA_TEST_ROOT="${CMAKE_BINARY_DIR}/savedata-param-tests"
+    TSR_RUNTIME_SAVEDATA="${TSR_FAULTY_SAVEDATA}")
+target_link_libraries(tsr-savedata-param-tests PRIVATE ${TSR_TEST_SYSTEM_LIBS})
 # The game's file calls on files a mod's are laid over.
 tsr_add_test(tsr-mod-files-tests tests/file_overlay_tests.c src/runtime_file.c ${TSR_TEST_COMPAT_SOURCES} ${TSR_TEST_UTF8_PATHS})
 target_compile_definitions(tsr-mod-files-tests PRIVATE TSR_FILE_OVERLAY_TEST_ROOT="${CMAKE_BINARY_DIR}/file-overlay-tests")
@@ -277,8 +290,7 @@ foreach(test tsr-ptbr-runtime-tests tsr-ptbr-real-tests tsr-ptbr-t01-tests tsr-p
 endforeach()
 find_package(PNG REQUIRED)
 find_package(fmt REQUIRED)
-# F10's cheat panel through the program's own overlay, compared with Dragon's Crown Pro's; the counterproofs build copies
-# of the menu sources with one defect each.
+# F10's cheat panel through the program's own overlay; the counterproofs build copies of the menu sources with one defect each.
 set(TSR_PARITY_MENUS)
 foreach(source options_input options_menu cheat_panel)
     list(APPEND TSR_PARITY_MENUS gpu/shim/tsr_${source}.cpp)
@@ -300,9 +312,28 @@ tsr_add_test(tsr-cheats-menu-parity-tests tests/cheats_menu_parity_tests.cpp ${T
 tsr_add_test(tsr-cheats-menu-parity-counterproofs tests/cheats_menu_parity_counterproofs.cpp ${TSR_PARITY_FAULTY}
     gpu/shim/tsr_cheat_actions.cpp gpu/shim/tsr_settings.cpp)
 foreach(test tsr-cheats-menu-parity-tests tsr-cheats-menu-parity-counterproofs)
-    target_link_libraries(${test} PRIVATE tsr_overlay_headless tsr_launcher_core trg_launcher_headless PNG::PNG
-        ${TSR_TEST_SYSTEM_LIBS})
-    target_compile_definitions(${test} PRIVATE TSR_PROOF_DIR="${CMAKE_SOURCE_DIR}/build/cheats-menu-parity")
+    target_link_libraries(${test} PRIVATE tsr_overlay_headless tsr_launcher_core trg_launcher_headless ${TSR_TEST_SYSTEM_LIBS})
+endforeach()
+# The game's input around the menus, by the real menus and the real pad service; the counterproofs build copies with defects.
+set(TSR_INPUT_RELEASE_SOURCES tests/input_release/bridge.cpp tests/menu_buttons_guest.c src/runtime_services.c gpu/shim/tsr_options_menu.cpp
+    gpu/shim/tsr_cheat_panel.cpp gpu/shim/tsr_cheat_actions.cpp gpu/shim/tsr_settings.cpp ${TSR_HOOK_SOURCES} src/lzcnt_compat.c ${TSR_TEST_COMPAT_SOURCES})
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/input-release-defects")
+set(TSR_INPUT_FAULTY)
+foreach(source src/runtime_pad.c gpu/shim/tsr_options_input.cpp)
+    get_filename_component(file ${source} NAME)
+    set(copy "${CMAKE_BINARY_DIR}/input-release-defects/${file}")
+    add_custom_command(OUTPUT "${copy}"
+        COMMAND ${CMAKE_COMMAND} -DSOURCE=${CMAKE_SOURCE_DIR}/${source} -DNAME=${source} -DOUTPUT=${copy}
+            -DDEFECTS=${CMAKE_SOURCE_DIR}/tests/input_release -P ${CMAKE_SOURCE_DIR}/tests/ptbr_defects/inject.cmake
+        DEPENDS ${source} tests/ptbr_defects/inject.cmake tests/input_release/defects.cmake tests/input_release/defects.h VERBATIM)
+    list(APPEND TSR_INPUT_FAULTY "${copy}")
+endforeach()
+set_source_files_properties("${CMAKE_BINARY_DIR}/input-release-defects/runtime_pad.c" PROPERTIES HEADER_FILE_ONLY ON)
+tsr_add_test(tsr-input-release-tests tests/input_release_tests.cpp gpu/shim/tsr_options_input.cpp ${TSR_INPUT_RELEASE_SOURCES})
+tsr_add_test(tsr-input-release-counterproofs tests/input_release_counterproofs.cpp ${TSR_INPUT_FAULTY} ${TSR_INPUT_RELEASE_SOURCES})
+target_compile_definitions(tsr-input-release-counterproofs PRIVATE TSR_RUNTIME_PAD="${CMAKE_BINARY_DIR}/input-release-defects/runtime_pad.c")
+foreach(test tsr-input-release-tests tsr-input-release-counterproofs)
+    target_link_libraries(${test} PRIVATE tsr_launcher_core trg_launcher_headless SDL3::SDL3 ${TSR_TEST_SYSTEM_LIBS} $<$<BOOL:${WIN32}>:ws2_32>)
 endforeach()
 tsr_add_test(tsr-save-image-tests tests/save_image_tests.c tests/png_bridge.cpp gpu/shim/tsr_png.cpp src/runtime_file.c
     ${TSR_TEST_COMPAT_SOURCES} ${TSR_TEST_UTF8_PATHS})
@@ -316,10 +347,13 @@ set_target_properties(tsr-save-thumbnail-tests PROPERTIES CXX_STANDARD 23)
 target_include_directories(tsr-save-thumbnail-tests PRIVATE launcher gpu/shadps4)
 target_compile_definitions(tsr-save-thumbnail-tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(tsr-save-thumbnail-tests PRIVATE tsr_cheats fmt::fmt magic_enum)
-tsr_add_test(tsr-ajm-tests tests/ajm_tests.c)
-target_link_libraries(tsr-ajm-tests PRIVATE tsr_atrac9 -pthread)
+tsr_add_test(tsr-ajm-tests tests/ajm_tests.c tests/atrac9_samples.cpp)
+target_link_libraries(tsr-ajm-tests PRIVATE tsr_atrac9 tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
 tsr_add_test(tsr-graphics-tests tests/graphics_tests.cpp)
 target_link_libraries(tsr-graphics-tests PRIVATE tsr_launcher_core)
+# The first program of a release run: nothing else means anything without it.
+tsr_add_test(tsr-release-smoke-tests tests/release_smoke_tests.cpp)
+target_link_libraries(tsr-release-smoke-tests PRIVATE tsr_launcher_core)
 tsr_add_test(tsr-build-parity-tests tests/build_parity_tests.cpp ${TSR_HOOK_SOURCES} src/lzcnt_compat.c src/isa_emulate.c)
 target_link_libraries(tsr-build-parity-tests PRIVATE tsr_launcher_core)
 # The game's own line breaking over the Portuguese texts.
@@ -381,10 +415,10 @@ foreach(test ultrawide-title-tests ultrawide-title-card-tests ultrawide-title-co
     endif()
 endforeach()
 # The presenters' commands carried out without a graphics card.
-tsr_add_test(tsr-ultrawide-renderers-tests tests/ultrawide_renderers_tests.cpp)
+tsr_add_test(tsr-ultrawide-renderers-tests tests/ultrawide_renderers_tests.cpp tests/cheat_guest.c src/isa_emulate.c)
 set_target_properties(tsr-ultrawide-renderers-tests PROPERTIES CXX_STANDARD 23)
 target_include_directories(tsr-ultrawide-renderers-tests PRIVATE gpu/shadps4)
-target_link_libraries(tsr-ultrawide-renderers-tests PRIVATE tsr_launcher_core)
+target_link_libraries(tsr-ultrawide-renderers-tests PRIVATE tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS})
 # The game's window with SDL's calls replaced, from its creation to the end of the process.
 tsr_add_test(tsr-window-flow-tests tests/window_flow_tests.cpp gpu/shim/tsr_settings.cpp gpu/shim/common/assert.cpp)
 set_target_properties(tsr-window-flow-tests PROPERTIES CXX_STANDARD 23)
@@ -500,6 +534,11 @@ foreach(source frontend/structured_control_flow ir/passes/phi_simplification_pas
 endforeach()
 target_sources(tsr-bugreports06-corpus-tests PRIVATE tests/bugreports06_before.cpp)
 target_include_directories(tsr-bugreports06-corpus-tests PRIVATE ${TSR_BUGREPORTS06_BEFORE})
+# The program's own video decoder, without a graphics card.
+tsr_add_test(tsr-videodec2-tests tests/videodec2_tests.cpp)
+set_target_properties(tsr-videodec2-tests PROPERTIES CXX_STANDARD 23)
+target_include_directories(tsr-videodec2-tests PRIVATE gpu/shim gpu/shadps4)
+target_link_libraries(tsr-videodec2-tests PRIVATE tsrgpu tsr_launcher_core ${TSR_TEST_SYSTEM_LIBS} $<$<BOOL:${WIN32}>:onecore>)
 # The renderer's pipeline cache over a simulated Vulkan driver, and the bug report's scrubber; links the video core, no loader.
 tsr_add_test(tsr-bugreports01-tests tests/bugreports01_tests.cpp tests/bugreports01_refusals.cpp)
 set_target_properties(tsr-bugreports01-tests PROPERTIES CXX_STANDARD 23)
@@ -534,6 +573,13 @@ set_target_properties(tsr-launcher-no-vulkan-fake-driver tsr-launcher-no-vulkan-
 add_library(tsr-launcher-no-vulkan-dependency SHARED EXCLUDE_FROM_ALL tests/launcher_no_vulkan_linked.c)
 target_compile_definitions(tsr-launcher-no-vulkan-dependency PRIVATE main=tsr_vulkan_dependency)
 target_link_libraries(tsr-launcher-no-vulkan-dependency PRIVATE Vulkan::Vulkan)
+if (NOT WIN32)
+    # The programs have fixed addresses, a shared library cannot.
+    foreach(library fake-driver empty-driver dependency)
+        target_compile_options(tsr-launcher-no-vulkan-${library} PRIVATE -fPIC)
+        set_property(TARGET tsr-launcher-no-vulkan-${library} PROPERTY LINK_OPTIONS "")
+    endforeach()
+endif()
 tsr_add_test(tsr-launcher-no-vulkan-transitive tests/launcher_no_vulkan_transitive.c)
 target_link_libraries(tsr-launcher-no-vulkan-transitive PRIVATE tsr-launcher-no-vulkan-dependency)
 

@@ -229,11 +229,12 @@ void RealPackages() {
     }
     size_t read = 0;
     for (const fs::directory_entry& entry : fs::directory_iterator(PathFromUtf8(folder))) {
-        Package package;
-        if (entry.path().extension() != ".pkg" || !package.Open(Long(entry.path())).ok() || !package.LoadFiles().ok()) {
+        if (entry.path().extension() != ".pkg") {
             continue;
         }
-        const About about(package.content_id());
+        const About about(Utf8(entry.path().filename()));
+        Package package;
+        REQUIRE(package.Open(Long(entry.path())).ok() && package.LoadFiles().ok());
         const TempFolder out;
         const PackageResult result = package.Extract(out.path() / "out", [](uint64_t, uint64_t) { return false; });
         CHECK(result.code == PackageResult::kCancelled);

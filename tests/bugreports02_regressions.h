@@ -955,31 +955,55 @@ void EarlierEntryKept() {
     ReadStoredBack(game, 2);
     CheckStreams(game.Draw(scene), scene);
 }
+// Something made once, when a buffer is first needed, may come late; what comes back in every batch is lost each time.
+bool AddsNothingLasting(std::span<const size_t> made) {
+    return std::ranges::count(made, size_t{0}) + 1 >= std::ranges::ssize(made);
+}
+// The handles each batch of draws leaves behind.
+std::vector<size_t> HandlesOf(VulkanGame& game, const Scene& scene, u32 batches, u32 draws) {
+    const auto live = [] {
+        std::map<std::string, size_t> kinds;
+        std::scoped_lock lock{driver.mutex};
+        for (const auto& [handle, kind] : driver.live) {
+            ++kinds[kind];
+        }
+        return kinds;
+    };
+    std::vector<size_t> made;
+    for (u32 batch = 0; batch < batches; ++batch) {
+        auto before = live();
+        for (u32 i = 0; i < draws; ++i) {
+            game.Draw(scene);
+        }
+        size_t added = 0;
+        for (const auto& [kind, count] : live()) {
+            if (count > before[kind]) {
+                added += count - before[kind];
+                std::printf("note: batch %u left %zu more of %s\n", batch, count - before[kind], kind.c_str());
+            }
+        }
+        made.push_back(added);
+    }
+    return made;
+}
 void SameFailureSameStore() {
+    CHECK(AddsNothingLasting(std::vector<size_t>{0, 0, 0}) && AddsNothingLasting(std::vector<size_t>{2, 0, 0}));
+    CHECK(!AddsNothingLasting(std::vector<size_t>{1, 1, 1}) && !AddsNothingLasting(std::vector<size_t>{0, 1, 1}) && !AddsNothingLasting(std::vector<size_t>{300, 300, 300}));
     fixture::TempFolder cache;
     Scene scene;
     scene.table[1] = Broken(scene.table[1]);
-    std::vector<size_t> files, handles;
+    std::vector<size_t> files;
     for (u32 session = 0; session < 4; ++session) {
         VulkanGame game(kRx580, "CUSA10602", "01.00", cache.path());
         if (session) {
             ReadStoredBack(game, 1);
         }
         CheckStreams(game.Draw(scene), scene, 1);
-        const auto live = [] {
-            std::scoped_lock lock{driver.mutex};
-            return driver.live.size();
-        };
-        const size_t first = live();
-        for (u32 i = 0; i < 300; ++i) {
-            game.Draw(scene);
-        }
-        handles.push_back(live() - first);
+        CHECK(AddsNothingLasting(HandlesOf(game, scene, 3, 100)));
         CHECK_IS(PipelinesMade(), 1);
         files.push_back(StoredFiles(cache.path()).size());
     }
     CHECK_IS(files[1], files[3]);
-    CHECK_IS(handles[3], 0);
 }
 void NoLastingFallback() {
     fixture::TempFolder cache;
@@ -1353,17 +1377,23 @@ void NoDefectHere() {
     CHECK_IS(Run("report").status, 0);
 }
 void DefectsApart() {
-    // Defective and correct processes at once, each on its own thread.
-    std::array<Child, 6> children;
-    std::vector<std::thread> threads;
-    for (u32 i = 0; i < children.size(); ++i) {
-        threads.emplace_back([&, i] { children[i] = i % 2 ? RunDefect(163, "report") : Run("report"); });
-    }
-    for (auto& thread : threads) {
-        thread.join();
-    }
-    for (u32 i = 0; i < children.size(); ++i) {
-        CHECK_IS(children[i].status, i % 2);
+    // Six at once without a renderer; with one, which takes a gigabyte, a correct and a defective process at a time.
+    const auto at_once = [](u32 count, int defect, const char* what) {
+        std::vector<Child> children(count);
+        std::vector<std::thread> threads;
+        for (u32 i = 0; i < count; ++i) {
+            threads.emplace_back([&, i] { children[i] = i % 2 ? RunDefect(defect, what) : Run(what); });
+        }
+        for (auto& thread : threads) {
+            thread.join();
+        }
+        for (u32 i = 0; i < count; ++i) {
+            CHECK_IS(children[i].status, i % 2);
+        }
+    };
+    at_once(6, 152, "read");
+    for (u32 round = 0; round < 3; ++round) {
+        at_once(2, 163, "report");
     }
     Interrupted(*std::make_unique<VulkanGame>());
 }
@@ -1444,9 +1474,11 @@ void PlayersProfile() {
     }
     NoMisuse();
     CHECK(saves.Files() == files);
-    VulkanGame game(kRx6600, "CUSA10602", "01.00", cache.path());
-    CHECK(WaitWarmUp(game).loaded >= 2);
-    CheckStreams(game.Draw(title), title);
+    {
+        VulkanGame game(kRx6600, "CUSA10602", "01.00", cache.path());
+        CHECK(WaitWarmUp(game).loaded >= 2);
+        CheckStreams(game.Draw(title), title);
+    }
     const Child child = Run("report");
     CHECK(child.Says("guest vertex buffer rejected: no host format (data_format=15 num_format=7"));
     CHECK(child.Says("guest vertex buffer valid again"));

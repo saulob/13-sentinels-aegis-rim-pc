@@ -40,7 +40,7 @@ work=$deps/work
 downloads=$deps/downloads
 rm -rf -- "$work" "$out" "$out.stage"
 mkdir -p -- "$work" "$downloads"
-jobs=$(nproc)
+jobs=${TSR_COMPILE_JOBS:-$(nproc)}
 
 echo "== nasm $NASM_VERSION (build tool only)"
 fetch_pinned "https://www.nasm.us/pub/nasm/releasebuilds/$NASM_VERSION/nasm-$NASM_VERSION.tar.xz" \

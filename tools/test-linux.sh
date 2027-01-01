@@ -4,7 +4,7 @@
 # packaged, and nothing is written into the checkout but the title's frames, in TSR_TITLE_PROOF where that names a folder,
 # and the small packs and scans of the translation's tests, in TSR_TEST_LOCALIZATION.
 #
-#   tools/test-linux.sh [--test-timeout SECONDS] [--test-jobs N] TEST...
+#   tools/test-linux.sh [--test-timeout SECONDS] [--serve ORDERS] TEST...
 #
 # TSR_TEST_IMAGES names the folder with the real boot images of the nine builds, TSR_TEST_MOD_PACKAGE the real Russian
 # translation, TSR_TEST_GAMES the prepared games and TSR_TEST_SAVEDATA a folder of saves; all are only read.
@@ -18,7 +18,7 @@ options=()
 while (($#)); do
     case $1 in
         --test-timeout) options+=(--test-timeout "${2:-}"); (($# < 2)) || shift ;;
-        --test-jobs) options+=(--test-jobs "${2:-}"); (($# < 2)) || shift ;;
+        --serve) options+=(--serve "${2:-}"); (($# < 2)) || shift ;;
         -h|--help) sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "Unknown option: $1" >&2; exit 2 ;;
         *) break ;;

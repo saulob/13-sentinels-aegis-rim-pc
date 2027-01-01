@@ -1,13 +1,18 @@
 # One run of tools\test.ps1: a numbered folder under build\logs\validation, the captured script writing to its log as it
-# runs, one progress area on the terminal, and summary.txt and summary.json. The last line on the terminal is always the
-# path of validation.log. Works in Windows PowerShell 5.1 and PowerShell 7.
+# runs and held to its limits, every result kept as it comes, one progress area on the terminal, and summary.txt and
+# summary.json. The last line on the terminal is always the path of validation.log. Works in Windows PowerShell 5.1 and
+# PowerShell 7.
 
 . (Join-Path $PSScriptRoot '_test_history.ps1')
 . (Join-Path $PSScriptRoot '_progress.ps1')
 . (Join-Path $PSScriptRoot '_test_runner.ps1')
+. (Join-Path $PSScriptRoot '_coverage.ps1')
+. (Join-Path $PSScriptRoot '_resources.ps1')
+. (Join-Path $PSScriptRoot '_recovery.ps1')
 
 $script:Validation = $null
 $script:ValidationReports = $false # test.ps1 sets it for the groups of tools\_ptbr_reports.ps1
+$script:ValidationCoverage = $false # test.ps1 sets it for the group that owes a coverage matrix
 $script:ValidationRepo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $script:ValidationGame = '13 Sentinels: Aegis Rim'
 $script:ValidationFailure = '^\s*\|?\s*FAIL(ED)?\b|^not ok\b|\b(error|fatal error):|^ERROR:|^\s*[\w.]*(Error|Exception):|\bundefined (symbol|reference)\b|' +
@@ -127,7 +132,7 @@ function Start-Validation([string]$Scope, [string]$Command, [bool]$ShowVerbose =
         Interactive = (-not $ShowVerbose -and (Test-ValidationTerminal)); Drawn = 0; LastDraw = 0.0; Tick = 0; Closed = $false; Percent = 0
         Units = (New-Object System.Collections.Generic.List[object]); Setup = $setup; Current = $setup; Writers = @{}
         Platform = ''; Stage = 'Preparing'; StageStart = 0.0; Info = [ordered]@{}; Warnings = [ordered]@{}; LastLine = ''; Owner = ''; LinuxUsed = $false
-        Lanes = 0; History = (New-TestHistory $HistoryPath); Filters = (New-Object System.Collections.Generic.List[object]); Reports = $null
+        Matrix = $null; Told = $null; Left = ''; Job = $null; Saved = 0.0; Use = @{ At = 0.0; Logged = -30.0; Cpu = 0.0; Share = 0.0; Text = ''; Budget = 0L; Compilers = 0; Tests = 0; Lanes = 0; Note = '' }; Linux = @{ At = 0.0; Cpu = 0.0; Share = 0.0; Free = 0; Used = 0; Processes = 0 }; History = (New-TestHistory $HistoryPath); Filters = (New-Object System.Collections.Generic.List[object]); Reports = $null
     }
     $v = $script:Validation
     $v.Filters = Get-ValidationFilters
@@ -243,11 +248,31 @@ function Start-ValidationUnit($Unit) {
     Set-ValidationStage $Unit.Platform $(if ($Unit.Kind -eq 'build') { 'Preparing' } else { $Unit.Name })
 }
 
+# What a program says it covered; Proven has only what a scenario that then passed said.
+function Add-ValidationCoverage($Unit, [string]$Line) {
+    if ($Line -cmatch '^coverage: (.+ \| [A-Z0-9]+-[\d.]+)$') {
+        if (-not $Unit.Coverage.Contains($Matches[1])) { $Unit.Coverage.Add($Matches[1]) }
+        if ($null -ne $Unit.Scenario) { $Unit.Scenario.Add($Matches[1]) }
+    } elseif ($Line -cmatch '^start   \d+ ') { $Unit.Scenario = New-Object System.Collections.Generic.List[string] }
+    elseif ($null -ne $Unit.Scenario -and $Line -cmatch '^(ok|failed|not run) +\d+ .* \(\d+\)$') {
+        if ($Matches[1] -eq 'ok') { $Unit.Proven.AddRange($Unit.Scenario) }
+        $Unit.Scenario = $null
+    }
+}
+
+# A failure takes with it only what its own scenario covered; an end before the last scenario takes everything.
+function Limit-ValidationCoverage($Unit) {
+    if ($Unit.State -in 'PASS', 'PARTIAL', 'SKIPPED') { return }
+    $Unit.Coverage.Clear()
+    if ($Unit.State -eq 'FAIL' -and "$($Unit.Code)" -eq '1' -and $null -eq $Unit.Scenario) { $Unit.Coverage.AddRange($Unit.Proven) }
+}
+
 function Complete-ValidationUnit($Unit, [string]$State, [double]$Seconds, [string]$Reason = '') {
     $v = $script:Validation
     $Unit.State = $State
     $Unit.Seconds = $Seconds
     $Unit.Reason = Protect-ValidationText $Reason
+    Limit-ValidationCoverage $Unit
     $checks = if ($null -ne $Unit.Checks) { ", $($Unit.Checks) checks" } else { '' }
     $code = if ("$($Unit.Code)" -ne '') { ", exit code $($Unit.Code)" } else { '' }
     $line = "RESULT $($Unit.Platform) | $(Get-UnitTitle $Unit): $State in $($Seconds.ToString('0.0', [cultureinfo]::InvariantCulture)) s$checks$code$(if ($Unit.Reason) { " - $($Unit.Reason)" })"
@@ -264,10 +289,21 @@ function Read-ValidationMarker([string]$Line) {
     $v = $script:Validation
     $parts = $Line.Split('|')
     switch ($parts[0]) {
-        '@@tsr-unit' { $v.Units.Add((New-ProgressUnit $parts[1] $parts[2] $parts[3] $parts[4] (Get-DurationEstimate $v.History (Get-TimingKey $parts[2] $parts[4])))) }
+        '@@tsr-unit' {
+            $estimate = Get-DurationEstimate $v.History (Get-TimingKey $parts[2] $parts[4])
+            $unit = New-ProgressUnit $parts[1] $parts[2] $parts[3] $parts[4] $(if ($null -ne $estimate) { $estimate } else { 60 })
+            if ($parts.Count -gt 5) { $unit.Only = $parts[5] }
+            $v.Units.Add($unit)
+        }
+        '@@tsr-recovered' { Read-RecoveredResults }
+        '@@tsr-left' { $v.Left = Protect-ValidationText $parts[1] }
+        '@@tsr-share' { $unit = Get-ValidationUnit $parts[1] $parts[2]; if ($unit) { $unit.Share = [double]::Parse($parts[3], [cultureinfo]::InvariantCulture) } }
+        '@@tsr-wait' { $unit = Get-ValidationUnit $parts[1] $parts[2]; if ($unit) { $unit.State = 'WAITING' } }
+        '@@tsr-used' { $unit = Get-ValidationUnit $parts[1] $parts[2]; if ($unit) { $unit.Peak = [long]$parts[3]; $unit.Cpu = [double]::Parse($parts[4], [cultureinfo]::InvariantCulture); $unit.Tier = $parts[5]; $unit.Use = Protect-ValidationText (Get-UnitUse $parts) } }
+        '@@tsr-budget' { $v.Use.Budget = [long]$parts[1]; $v.Use.Compilers = [int]$parts[2]; $v.Use.Tests = [int]$parts[3]; $v.Use.Lanes = [int]$parts[4]; $v.Use.Note = $parts[5] }
+        '@@tsr-linux' { Set-LinuxUse ([long]$parts[1]) ([long]$parts[2]) ([double]$parts[3] / 1e6) ([int]$parts[4]) }
         '@@tsr-info' { Set-ValidationInfo $parts[1] ($parts[2..($parts.Count - 1)] -join '|') }
         '@@tsr-stage' { Set-ValidationStage $parts[1] (Protect-ValidationText $parts[2]) }
-        '@@tsr-lanes' { $v.Lanes = [int]$parts[1] }
         # Running beside others: its lines come later, all together, after its "begin".
         '@@tsr-run' { $unit = Get-ValidationUnit $parts[1] $parts[2]; if ($unit) { $unit.State = 'RUNNING'; $unit.Start = Get-ValidationNow; if ($unit.Platform -eq 'Linux') { $v.LinuxUsed = $true } } }
         '@@tsr-begin' { $unit = Get-ValidationUnit $parts[1] $parts[2]; if ($unit) { Start-ValidationUnit $unit } }
@@ -278,9 +314,75 @@ function Read-ValidationMarker([string]$Line) {
             if ($parts[5] -ne '') { $unit.Checks = [long]$parts[5] }
             $unit.Code = $parts[6]
             Complete-ValidationUnit $unit $parts[3] ([double]::Parse($parts[4], [cultureinfo]::InvariantCulture)) $parts[7]
-            Write-ValidationFiles 'RUNNING'
+            if ($unit.Kind -eq 'test') { Save-RunResult $v.Directory $unit }
+            if ((Get-ValidationNow) - $v.Saved -ge 10) { Write-ValidationFiles 'RUNNING' }
         }
     }
+}
+
+# What the captured script found in earlier runs: the results that still hold are this run's too.
+function Read-RecoveredResults {
+    $v = $script:Validation
+    $v.Told = [IO.File]::ReadAllText((Join-Path $v.Directory 'recovered.json')) | ConvertFrom-Json
+    $units = @{}
+    foreach ($unit in $v.Units) { $units["$($unit.Platform)|$($unit.Name)"] = $unit }
+    foreach ($result in @($v.Told.kept)) {
+        $unit = $units["$($result.Platform)|$($result.Name)"]
+        if (-not $unit) { continue }
+        $unit.State = $result.State; $unit.Run = $result.Run; $unit.Reason = "$($result.Reason)"; $unit.Seconds = [double]$result.Seconds; $unit.Checks = $result.Checks
+        foreach ($note in @($result.Notes)) { $unit.Notes.Add("$note") }
+        foreach ($cell in @($result.Coverage)) { $unit.Coverage.Add("$cell") }
+    }
+    Write-ValidationFiles 'RUNNING'
+}
+
+# One line from the fields of Send-Use in tools\_scheduler.ps1; what UbuntuBuild does not tell is left out.
+function Get-UnitUse([string[]]$Parts) {
+    $peak, $cpu, $before, $after, $one, $most, $started, $left, $grown = @(3, 4, 6, 7, 8, 9, 10, 11, 12 | ForEach-Object { [double]::Parse($Parts[$_], [cultureinfo]::InvariantCulture) })
+    $megabytes = { param([double]$bytes) "$([int]($bytes / 1MB)) MB" }
+    $text = "$(Format-Memory $before) available before, $(Format-Memory $after) after"
+    if ($peak) { $text += "; at most $(& $megabytes $peak) together$(if ($one) { " and $(& $megabytes $one) in one process" })" }
+    $text += "; processors $($cpu.ToString('0.0', [cultureinfo]::InvariantCulture)) s$(if ($most) { ", at most $($most.ToString('0.0', [cultureinfo]::InvariantCulture))% of all for a second" })"
+    if ($started) { $text += "; $([int]$started) process(es), $([int]$left) left" }
+    if ($Parts[13]) { $text += "; grew most, by $(& $megabytes $grown), in $($Parts[13])" }
+    return $text
+}
+
+function Set-LinuxUse([long]$Free, [long]$Used, [double]$Cpu, [int]$Processes) {
+    $linux, $now = $script:Validation.Linux, (Get-ValidationNow)
+    if ($now -gt $linux.At) { $linux.Share = 100 * [Math]::Max(0.0, $Cpu - $linux.Cpu) / (($now - $linux.At) * [Environment]::ProcessorCount) }
+    $linux.At = $now; $linux.Cpu = $Cpu; $linux.Free = $Free; $linux.Used = $Used; $linux.Processes = $Processes
+}
+
+# The progress area's last line; the budget is known once something is scheduled.
+function Get-UseText([double]$Cpu, [double]$Memory, [double]$Free, $Use) {
+    $format = { param($text, $values) [string]::Format([cultureinfo]::InvariantCulture, $text, [object[]]$values) }
+    if (-not $Use.Budget) { return & $format 'CPU {0:0}% | Memory {1:0.0} GB | Windows free {2:0.0} GB' @($Cpu, $Memory, $Free) }
+    $text = & $format 'CPU {0:0}% | free {1:0.0} GB | run {2:0.0}/{3:0.0} GB | compilers {4} | tests {5}' @($Cpu, $Free, $Memory, ($Use.Budget / 1GB), $Use.Compilers, $Use.Tests)
+    if ($Use.Note) { $text += " | $($Use.Note)" }
+    return $text
+}
+
+# What the run takes of the computer, all of it: on the progress area every two seconds and in the log every half a minute.
+function Update-ValidationUse {
+    $v = $script:Validation
+    if (-not $v.Job) { return }
+    $use, $linux, $now = $v.Use, $v.Linux, (Get-ValidationNow)
+    if ($now - $use.At -lt 2) { return }
+    $job = $v.Job.Usage()
+    $use.Share = 100 * [Math]::Max(0.0, $job.CpuSeconds - $use.Cpu) / (($now - $use.At) * [Environment]::ProcessorCount)
+    $use.At = $now
+    $use.Cpu = $job.CpuSeconds
+    if ($now - $linux.At -gt 30) { $linux.Share = 0; $linux.Used = 0; $linux.Processes = 0 }
+    $cpu, $memory, $free = ($use.Share + $linux.Share), (($job.Memory / 1GB) + ($linux.Used / 1024)), ((Get-FreeMemory) / 1GB)
+    $format = { param($text, $values) [string]::Format([cultureinfo]::InvariantCulture, $text, [object[]]$values) }
+    $use.Text = Get-UseText $cpu $memory $free $use
+    if ($now - $use.Logged -lt 30) { return }
+    $use.Logged = $now
+    $line = & $format 'RESOURCES processors {0:0.0}% of all (limit {1:0}%); memory {2:0.0} GB (limit {3:0} GB; Windows peak {4:0.0}, Linux {5:0.0}); processes {6} on Windows, {7} on Linux; free {8:0.0} GB on Windows' @($cpu, (100 * $script:Limits.Cpu), $memory, ($script:Limits.Memory / 1GB), ($job.PeakMemory / 1GB), ($linux.Used / 1024), $job.Processes, $linux.Processes, $free)
+    if ($use.Budget) { $line += & $format '; budget {0:0.0} GB, {1} compiler(s), {2} test(s)' @(($use.Budget / 1GB), $use.Compilers, $use.Tests) }
+    if ($linux.Free) { $line += & $format ', {0:0.0} GB in UbuntuBuild' @(, ($linux.Free / 1024)) }
+    $v.Log.WriteLine("$line; largest (name, process, MB): $(@($v.Job.Largest(3)) -join ', ')")
 }
 
 function Add-ValidationLine([string]$Line) {
@@ -291,14 +393,19 @@ function Add-ValidationLine([string]$Line) {
     Write-ValidationText $Line
     if ($Line.Trim()) { $v.LastLine = $Line.Trim() }
     if ($Line -match '\bwarning:' -and $v.Warnings.Count -lt 500) { $v.Warnings[$Line.Trim()] = 1 + [int]$v.Warnings[$Line.Trim()] }
+    Add-ValidationCoverage $v.Current $Line
     Add-ValidationFailure $v.Current $Line
     Update-ValidationActivity $Line
 }
+
+# How many run at once for the estimate of the time left.
+function Get-ValidationLanes { if ($script:Validation.Use.Lanes) { $script:Validation.Use.Lanes } else { $script:Limits.Programs } }
 
 # An interactive terminal redraws one area in place; other outputs get one line every half a minute.
 function Write-ValidationProgress([switch]$Force) {
     $v = $script:Validation
     if ($v -and $v.Reports) { try { Update-PtBrReports $v.Reports (Get-ValidationNow) } catch { $null = $_ } }
+    if ($v -and -not $v.Closed) { try { Update-ValidationUse } catch { $null = $_ } }
     if (-not $v -or $v.Verbose -or $v.Closed) { return }
     $now = Get-ValidationNow
     $v.Percent = [Math]::Max($v.Percent, (Get-ProgressPercent $v.Units.ToArray() $false))
@@ -306,15 +413,15 @@ function Write-ValidationProgress([switch]$Force) {
         if (-not $Force -and $now - $v.LastDraw -lt 0.5) { return }
         $escape = [char]27
         $text = if ($v.Drawn) { "$escape[$($v.Drawn)A`r" } else { '' }
-        $lines = Get-ProgressLines $v.Units.ToArray() $now $v.Percent $v.Platform $v.Stage $v.StageStart $v.Tick (Get-ValidationWidth) $v.Lanes
+        $lines = Get-ProgressLines $v.Units.ToArray() $now $v.Percent $v.Platform $v.Stage $v.StageStart $v.Tick (Get-ValidationWidth) (Get-ValidationLanes) $v.Use.Text
         foreach ($line in $lines) { $text += "$escape[2K$line`n" }
         [Console]::Out.Write($text)
         $v.Drawn = $lines.Count
         $v.Tick++
     } else {
         if ($Force -or $now - $v.LastDraw -lt 30) { return }
-        $lines = Get-ProgressLines $v.Units.ToArray() $now $v.Percent $v.Platform $v.Stage $v.StageStart 0 500 $v.Lanes
-        [Console]::WriteLine("[$($v.Percent)%] $($lines[1] -replace ' \S$', '') | $($lines[2]) | $($lines[3])")
+        $lines = Get-ProgressLines $v.Units.ToArray() $now $v.Percent $v.Platform $v.Stage $v.StageStart 0 500 (Get-ValidationLanes) $v.Use.Text
+        [Console]::WriteLine("[$($v.Percent)%] $($lines[1] -replace ' \S$', '') | $($lines[2]) | $($lines[3])$(if ($v.Use.Text) { " | $($v.Use.Text)" })")
     }
     $v.LastDraw = $now
 }
@@ -398,12 +505,14 @@ function Get-ValidationTotals([string]$State) {
     $tests = @(Get-ValidationTests)
     $failures = @($tests | Where-Object { Test-UnitFailed $_ }).Count
     $missing = @($tests | Where-Object { $_.State -in 'NOT RUN', 'INTERRUPTED' }).Count
+    $reused = @($tests | Where-Object { $_.Run }).Count
     $line = "$State $(@($tests | Where-Object { $_.State -eq 'PASS' }).Count)/$($tests.Count) | $failures failure$(if ($failures -ne 1) { 's' })"
     foreach ($state in 'PARTIAL', 'SKIPPED', 'BLOCKED') {
         $count = @($tests | Where-Object { $_.State -eq $state }).Count
         if ($count) { $line += " | $count $($state.ToLowerInvariant())" }
     }
     if ($missing) { $line += " | $missing not run" }
+    if ($reused) { $line += " | $reused from earlier runs" }
     return "$line | $(Format-RunTime (Get-ValidationNow))"
 }
 
@@ -421,9 +530,11 @@ function Get-ValidationFinalLines([string]$State, [string]$Stop, [int]$Width) {
     }
     if ($rows.Count) { '' }
     # A diagnosis may wrap; only the redrawn area must not.
-    $wide = [Math]::Max($Width, 240)
+    $wide = [Math]::Max($Width, 400)
     $problems = @(Get-ValidationProblems $wide)
-    if ($Stop) { $problems += Limit-Text "$(if ($State -eq 'INTERRUPTED') { 'INTERRUPTED' } else { 'ERROR' })  $Stop" $wide }
+    if ($Stop) { $problems += Limit-Text "$(if ($State -eq 'INTERRUPTED') { 'INTERRUPTED' } elseif ($v.Left) { 'LEFT' } else { 'ERROR' })  $Stop" $wide }
+    $waiting = @($tests | Where-Object { $_.State -in 'NOT RUN', 'INTERRUPTED' } | ForEach-Object { "$($_.Platform) $($_.Name)" })
+    if ($waiting.Count -and @($tests).Count -gt $waiting.Count) { $problems += "NOT RUN  $($waiting -join ', ')" }
     if ($problems.Count) { $problems; '' }
     Get-ValidationTotals $State
 }
@@ -454,7 +565,10 @@ function Get-ValidationReport([string]$State, [string]$Stop = '') {
         $line = '{0,-8} {1,-12} {2,-34} {3,-11} {4,8} s' -f $unit.Platform, $unit.Row, (Get-UnitTitle $unit), $word, $unit.Seconds.ToString('0.0', [cultureinfo]::InvariantCulture)
         if ($null -ne $unit.Checks) { $line += "  $($unit.Checks) checks" }
         if ("$($unit.Code)" -ne '') { $line += "  exit code $($unit.Code)" }
+        if ($unit.Run) { $line += "  from $($unit.Run)" }
+        if ($unit.Peak) { $line += "  peak $([int]($unit.Peak / 1MB)) MB" }
         $line
+        if ($unit.Use -and ($unit.Tier -ne 'light' -or $unit.Peak -ge 1GB)) { "    memory: $($unit.Use)" }
         if ($unit.Reason) { "    $($unit.Reason)" }
         foreach ($crash in @(Get-InnerCrashes $unit)) { "    CRASH inside: scenario $($crash.scenario), code $($crash.code) ($($crash.hex)), $($crash.said)" }
         foreach ($note in $unit.Notes) { "    $note" }
@@ -491,28 +605,44 @@ function Get-ValidationReport([string]$State, [string]$Stop = '') {
 
 function Write-ValidationFiles([string]$State, [string]$Stop = '', $ExitCode = $null) {
     $v = $script:Validation
-    $utf8 = New-Object Text.UTF8Encoding($false)
+    $v.Saved = Get-ValidationNow
     $json = [ordered]@{
         result = $State; exit_code = $ExitCode; stopped = $Stop; info = $v.Info; seconds = [Math]::Round((Get-ValidationNow), 1)
         log = "build/logs/validation/$(Split-Path $v.Directory -Leaf)/validation.log"
         tests = @($v.Units | ForEach-Object {
-            [ordered]@{ platform = $_.Platform; group = $_.Row; kind = $_.Kind; name = $_.Name; state = $_.State; seconds = $_.Seconds; checks = $_.Checks
-                        exit_code = $_.Code; reason = $_.Reason; notes = $_.Notes.ToArray(); inner_crashes = @(Get-InnerCrashes $_); failures = @(Get-FailureLines $_ 100 $true) } })
+            [ordered]@{ platform = $_.Platform; group = $_.Row; kind = $_.Kind; name = $_.Name; state = $_.State; run = $_.Run; seconds = $_.Seconds; checks = $_.Checks
+                        exit_code = $_.Code; reason = $_.Reason; notes = $_.Notes.ToArray(); coverage = $_.Coverage.ToArray(); by_scenario = $true; inner_crashes = @(Get-InnerCrashes $_); failures = @(Get-FailureLines $_ 100 $true) } })
     }
     $texts = @{ 'summary.txt' = ((@(Get-ValidationReport $State $Stop) -join "`n") + "`n"); 'summary.json' = (ConvertTo-Json $json -Depth 6) }
     foreach ($name in $texts.Keys) {
-        foreach ($folder in $v.Directory, $v.Latest) { try { [IO.File]::WriteAllText((Join-Path $folder $name), $texts[$name], $utf8) } catch { $null = $_ } }
+        foreach ($folder in $v.Directory, $v.Latest) { try { Write-AtomicText (Join-Path $folder $name) $texts[$name] } catch { $null = $_ } }
     }
+}
+
+# coverage.md: this run's results with the earlier ones it completes, build by build. Returns how many cells no program told of.
+function Write-ValidationCoverage {
+    $v = $script:Validation
+    $results = @($v.Units | Where-Object { $_.Kind -eq 'test' } | ForEach-Object { ConvertTo-CoverageResult $_ $v.Info['Run'] })
+    $matrix = @(Get-CoverageMatrix $results @(Get-ExpectedCoverage))
+    $cells = @($matrix | ForEach-Object { $_.Cells.Values })
+    $gaps = @($cells | Where-Object { $_ -eq 'GAP' }).Count
+    $lines = @(Get-CoverageReport "$($v.Info['Project']) | $($v.Scope)" $results $matrix) + @(Get-KeptReport $v.Told)
+    foreach ($folder in $v.Directory, $v.Latest) { [IO.File]::WriteAllText((Join-Path $folder 'coverage.md'), (($lines -join "`n") + "`n"), (New-Object Text.UTF8Encoding($false))) }
+    $v.Log.WriteLine('')
+    $v.Log.WriteLine('===== Coverage =====')
+    foreach ($line in $lines) { $v.Log.WriteLine($line) }
+    $v.Matrix = [pscustomobject]@{ Path = (Join-Path $v.Directory 'coverage.md'); Text = "Coverage: $(if ($cells.Count) { Get-StateCounts $cells } else { 'none' })"; Whole = "All tests: $(Get-StateCounts @($results | ForEach-Object { $_.State }))" }
+    return $gaps
 }
 
 # Ends the run, also from a finally block after Ctrl+C, and prints the last line. $Code is the captured script's exit code.
 function Complete-Validation([long]$Code, [switch]$Interrupted, [string]$Problem = '') {
     $v = $script:Validation
     if (-not $v.Closed -and -not $Interrupted -and -not $Problem) { Set-ValidationStage '' 'Collecting the results'; Write-ValidationProgress -Force }
-    if ($Interrupted -and $v.LinuxUsed) { Stop-LinuxOwned $v.Owner }
+    if (($Interrupted -or $Problem) -and $v.LinuxUsed) { Stop-LinuxOwned $v.Owner }
     $now = Get-ValidationNow
     foreach ($unit in $v.Units) {
-        if ($unit.State -eq 'RUNNING') { Complete-ValidationUnit $unit 'INTERRUPTED' ($now - $unit.Start) 'the run ended before its result' }
+        if ($unit.State -eq 'RUNNING') { Complete-ValidationUnit $unit 'INTERRUPTED' ($now - $unit.Start) 'the run ended before its result'; if ($unit.Kind -eq 'test') { try { Save-RunResult $v.Directory $unit } catch { $null = $_ } } }
         elseif ($unit.State -eq 'WAITING') { $unit.State = 'NOT RUN' }
     }
     $tests = @(Get-ValidationTests)
@@ -520,10 +650,19 @@ function Complete-Validation([long]$Code, [switch]$Interrupted, [string]$Problem
     $missing = @($tests | Where-Object { $_.State -in 'NOT RUN', 'INTERRUPTED' }).Count
     $stop = $Problem
     if ($Interrupted) { $state = 'INTERRUPTED'; $stop = 'the run was stopped before it ended' }
+    elseif (@($v.Units | Where-Object { $_.Kind -eq 'build' -and (Test-UnitFailed $_) }).Count) { $state = 'FAIL' }
+    elseif ($missing -and $v.Left -and -not $Problem) {
+        if ($state -ne 'FAIL') { $state = 'PARTIAL' }
+        $stop = "$($v.Left). $missing test(s) are left; the same command goes on with them"
+    }
     elseif ($missing -or -not $tests.Count -or $Problem) { $state = 'FAIL'; if (-not $stop) { $stop = Get-ValidationStop } }
     elseif ($Code -ne 0 -and $state -eq 'PASS') { $state = 'FAIL'; $stop = "the runner ended with exit code $Code" }
     $stop = Protect-ValidationText $stop
-    $exit = if ($Interrupted -or $state -eq 'FAIL') { 1 } elseif ($Code -gt 0 -and $Code -le 255) { [int]$Code } elseif ($Code) { 1 } else { 0 }
+    $exit = if ($Interrupted -or $state -eq 'FAIL') { 1 } elseif ($Code -gt 0 -and $Code -le 255) { [int]$Code } elseif ($Code) { 1 } elseif ($missing) { 3 } else { 0 }
+    if ($script:ValidationCoverage) {
+        try { $gaps = Write-ValidationCoverage } catch { $gaps = 0; if ($exit -ne 1) { $state = 'FAIL'; $exit = 1; $stop = "the coverage matrix was not made: $(Protect-ValidationText $_.Exception.Message)" } }
+        if ($gaps -and -not $exit) { $state = 'PARTIAL'; $exit = 3; $stop = "$gaps cell(s) of the coverage matrix were not told by a program that passed" }
+    }
     $v.Percent = if ($Interrupted -or $missing -or -not $tests.Count) { [Math]::Min($v.Percent, 99) } else { 100 }
     if (-not $Interrupted) { $null = Save-TestHistory $v.History }
 
@@ -546,7 +685,9 @@ function Complete-Validation([long]$Code, [switch]$Interrupted, [string]$Problem
     $v.Closed = $true
     if ($v.Verbose) { [Console]::WriteLine('') }
     foreach ($line in Get-ValidationFinalLines $state $stop (Get-ValidationWidth)) { [Console]::WriteLine($line) }
+    if ($v.Matrix) { [Console]::WriteLine($v.Matrix.Text); [Console]::WriteLine($v.Matrix.Whole) }
     [Console]::WriteLine('')
+    if ($v.Matrix) { [Console]::WriteLine("Matrix: $($v.Matrix.Path)") }
     if ($reports) { [Console]::WriteLine("Reports: $reports") }
     if ([IO.File]::Exists($v.Path)) { [Console]::WriteLine("Log: $($v.Path)") } else { [Console]::WriteLine('error: validation.log of this run no longer exists') }
     [Console]::Out.Flush()
@@ -554,14 +695,36 @@ function Complete-Validation([long]$Code, [switch]$Interrupted, [string]$Problem
     return $exit
 }
 
-function Get-ValidationShell {
-    $path = (Get-Process -Id $PID).Path
-    if ([IO.Path]::GetFileNameWithoutExtension($path) -in 'powershell', 'pwsh') { return $path }
+# What the PowerShell of the Microsoft Store starts leaves the run's job, and with it the limits.
+function Get-ValidationShell([string]$Path = (Get-Process -Id $PID).Path) {
+    if ([IO.Path]::GetFileNameWithoutExtension($Path) -in 'powershell', 'pwsh' -and $Path -notlike '*\WindowsApps\*') { return $Path }
     return Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 }
 
 # Runs a script of this repository as the captured half of one run and returns its exit code.
-function Invoke-CompactScript([string]$Script, [string[]]$Arguments, [string]$Scope, [bool]$ShowVerbose = $false, [string]$Root = '', [double]$Seconds = 28800) {
+function Invoke-CompactScript([string]$Script, [string[]]$Arguments, [string]$Scope, [bool]$ShowVerbose = $false, [string]$Root = '', [double]$Seconds = 0) {
+    if (-not $Seconds) { $Seconds = $script:Limits.RunSeconds + $script:Limits.RunGrace + 900 } # the captured script ends by itself long before
+    $folder = if ($Root) { $Root } else { Join-Path $script:ValidationRepo 'build\logs\validation' }
+    try { $lock = Enter-ValidationLock $folder } catch { [Console]::WriteLine("error: validation.log could not be created: $($_.Exception.Message)"); return 1 }
+    if (-not $lock.File) {
+        [Console]::WriteLine('error: another run of these tests is going on in this checkout; its results count for this one when it is over.')
+        [Console]::WriteLine("Log: $($lock.Log)")
+        return 1
+    }
+    try { return Invoke-LockedScript $Script $Arguments $Scope $ShowVerbose $Root $Seconds $lock.File } finally { $lock.File.Dispose() }
+}
+
+# Two runs at once would share the build, the limits and the results.
+function Enter-ValidationLock([string]$Root) {
+    [void][IO.Directory]::CreateDirectory($Root)
+    $path = Join-Path $Root 'running.txt'
+    try { return @{ File = [IO.File]::Open($path, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::Read); Log = '' } } catch { $null = $_ }
+    $log = ''
+    try { $reader = New-Object IO.StreamReader([IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)); try { $log = $reader.ReadToEnd().Trim() } finally { $reader.Dispose() } } catch { $null = $_ }
+    return @{ File = $null; Log = Join-Path $Root "$(if ($log -match '^run_\d+$') { $log } else { 'latest' })\validation.log" }
+}
+
+function Invoke-LockedScript([string]$Script, [string[]]$Arguments, [string]$Scope, [bool]$ShowVerbose, [string]$Root, [double]$Seconds, [IO.Stream]$Lock) {
     $command = (@(Split-Path $Script -Leaf) + $Arguments + @(if ($ShowVerbose) { '-Verbose' })) -join ' '
     try { Start-Validation $Scope $command $ShowVerbose $Root }
     catch {
@@ -570,7 +733,10 @@ function Invoke-CompactScript([string]$Script, [string[]]$Arguments, [string]$Sc
         return 1
     }
     $v = $script:Validation
-    $names = 'TSR_RUN_OWNER', 'WSLENV'
+    $bytes = [Text.Encoding]::UTF8.GetBytes((Split-Path $v.Directory -Leaf))
+    $Lock.Write($bytes, 0, $bytes.Length)
+    $Lock.Flush()
+    $names = 'TSR_RUN_OWNER', 'TSR_RUN_FOLDER', 'WSLENV'
     $before = @{}
     foreach ($name in $names) { $before[$name] = [Environment]::GetEnvironmentVariable($name) }
     $v.Owner = [guid]::NewGuid().ToString('N')
@@ -579,15 +745,22 @@ function Invoke-CompactScript([string]$Script, [string[]]$Arguments, [string]$Sc
     $problem = ''
     try {
         $env:TSR_RUN_OWNER = $v.Owner
+        $env:TSR_RUN_FOLDER = $v.Directory
         if (@("$env:WSLENV".Split(':')) -notcontains 'TSR_RUN_OWNER/u') { $env:WSLENV = (@($env:WSLENV, 'TSR_RUN_OWNER/u') | Where-Object { $_ }) -join ':' }
         try {
+            Import-TestNative
+            $held = $false
+            $v.Job = New-RunJob ([ref]$held)
+            Set-ValidationInfo 'Limits' (Get-LimitText $held)
             $line = ConvertTo-ArgumentString (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $Script) + $Arguments + '-Captured')
-            $run = Invoke-Streamed (Get-ValidationShell) $line $Seconds { param($text) Add-ValidationLine $text } { Write-ValidationProgress } $script:ValidationRepo
+            $run = Invoke-Streamed (Get-ValidationShell) $line $Seconds { param($text) Add-ValidationLine $text } { Write-ValidationProgress } $script:ValidationRepo $v.Job
             $code = $run.Code
             if ($run.TimedOut) { $problem = "no result within $Seconds s; the run was stopped" }
         } catch { $problem = "the runner failed: $($_.Exception.Message)" }
         $ended = $true
     } finally {
+        # Whatever is still there of it ends here, however the run ended.
+        if ($v.Job) { $v.Job.Stop(); $v.Job.Dispose(); $v.Job = $null }
         $exit = Complete-Validation $code -Interrupted:(-not $ended) -Problem $problem
         foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $before[$name]) }
     }

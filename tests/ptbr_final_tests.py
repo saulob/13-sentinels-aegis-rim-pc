@@ -46,7 +46,7 @@ TOLD = {
     'README.md': ('## ' + NAME, 'original artwork', 'Text\nLanguage', 'all 13 protagonists', 'voice tracks remain available', 'No separate translation download', 'not an official', 'not a dub'),
     'packaging/README.txt': (NAME.upper(), 'Text Language', 'official Western releases'),
     'packaging/README-linux.txt': (NAME.upper(), 'Text Language', 'official Western releases'),
-    'packaging/release-notes.md': (NAME, 'official Western releases'),
+    'packaging/release-notes.md': ('Exclusive built-in Brazilian Portuguese translation', 'official Western releases'),
     'docs/LOCALIZATION.md': ('exclusive built-in translation', 'LOCALIZATION-PTBR.md'),
     'docs/LOCALIZATION-PTBR.md': ('built-in language of this port', '## Pictures and videos', 'follow the official Spanish localization', 'SPANISH_PARITY.json', 'ptbr-size-report.md', '`"released": true`'),
     'docs/MODS.md': ('Brazilian Portuguese',),
@@ -248,6 +248,11 @@ def sizes(want, unseen, notes):
     want(size_report.growth(now, before) == {'file': 600, 'loaded': 300, 'resources': 250, 'rest': 50, 'code': 30}, 'what the program gained, by part')
     want(size_report.growth(dict(now, bytes=5000, loaded=600), before)['loaded'] == 0, 'debug information counted as growth')
     want(size_report.growth(None, before) is None and size_report.growth(now, None) is None, 'a growth told without both programs')
+    # What a build prints: the terminal showed the accents as other letters.
+    for state in (size_report.CURRENT, 'de outra vers\u00e3o da tradu\u00e7\u00e3o', 'sem PT-BR'):
+        lines = size_report.as_lines({size_report.WINDOWS: {'bytes': 900, 'loaded': 700, 'translation': state}, size_report.LINUX: {'bytes': 900, 'loaded': 700, 'translation': state}}, {'loaded': 500})
+        want(len(lines) >= 2 and '\n'.join(lines).isascii() and '?' not in ''.join(lines) and 'Executavel Windows compilado' in lines[0] and 'sem depuracao, traducao: ' in lines[0], 'the size of a build in plain letters: %s' % ascii(lines))
+    unseen('accents left for the terminal', not size_report.WINDOWS.isascii() and size_report.in_ascii(size_report.WINDOWS) == 'Executavel Windows compilado')
     held[size_report.WINDOWS]['translation'] = 'sem PT-BR'
     unseen('the growth of a program without this translation', len(size_report.as_lines(held, {'loaded': 500})) == 1)
     built_programs(want, unseen, notes, own, report)

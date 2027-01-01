@@ -236,6 +236,21 @@ endforeach()
 add_executable(tsr-bugreports04-counterproofs EXCLUDE_FROM_ALL ../tests/bugreports04_counterproofs.cpp ${TSR_FAULTY_RULES})
 target_link_libraries(tsr-bugreports04-counterproofs PRIVATE tsr_launcher_core ZLIB::ZLIB)
 target_include_directories(tsr-bugreports04-counterproofs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# Two launchers and a running game on one set of files. The installer's sources are copies with defects behind a switch.
+set(TSR_FAULTY_INSTALLER)
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/install-concurrency-defects")
+foreach(source game_install install_lock controller_prompts install_fs cpk_patch)
+    set(copy "${CMAKE_BINARY_DIR}/install-concurrency-defects/${source}.cpp")
+    add_custom_command(OUTPUT "${copy}"
+        COMMAND ${CMAKE_COMMAND} -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/${source}.cpp -DNAME=launcher/${source}.cpp -DOUTPUT=${copy}
+            -DDEFECTS=${PROJECT_SOURCE_DIR}/tests/install_concurrency -P ${PROJECT_SOURCE_DIR}/tests/ptbr_defects/inject.cmake
+        DEPENDS ${source}.cpp ../tests/ptbr_defects/inject.cmake ../tests/install_concurrency/defects.cmake
+            ../tests/install_concurrency/defects.h VERBATIM)
+    list(APPEND TSR_FAULTY_INSTALLER "${copy}")
+endforeach()
+add_executable(tsr-install-concurrency-tests EXCLUDE_FROM_ALL ../tests/install_concurrency_tests.cpp ${TSR_FAULTY_INSTALLER})
+target_link_libraries(tsr-install-concurrency-tests PRIVATE tsr_launcher_core ZLIB::ZLIB)
+target_include_directories(tsr-install-concurrency-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # The metadata entries of a package, pull request 9, and the trophies that need them; the counterproofs as above.
 foreach(part metadata install trophy)
     add_executable(tsr-pr09-${part}-tests EXCLUDE_FROM_ALL ../tests/pr09_${part}_tests.cpp)
@@ -350,9 +365,10 @@ add_executable(tsr-mods-ui-tests EXCLUDE_FROM_ALL ../tests/mods_ui_tests.cpp ${T
 target_include_directories(tsr-mods-ui-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/tests/ptbr_defects)
 target_link_libraries(tsr-mods-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
 # The pages in Portuguese (Brazil), at the resolutions players have.
-add_executable(tsr-ptbr-ui-tests EXCLUDE_FROM_ALL ../tests/ptbr_ui_tests.cpp cheats_page.cpp)
+add_executable(tsr-ptbr-ui-tests EXCLUDE_FROM_ALL ../tests/ptbr_ui_tests.cpp cheats_page.cpp problem_dialog.cpp)
 target_link_libraries(tsr-ptbr-ui-tests PRIVATE tsr_launcher_core trg_launcher_headless)
-foreach(test tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnosis-tests tsr-bugreports03-tests tsr-bugreports03-counterproofs
+target_include_directories(tsr-ptbr-ui-tests PRIVATE ${PROJECT_SOURCE_DIR}/gpu/shim)
+foreach(test tsr-install-concurrency-tests tsr-folder-install-tests tsr-install-source-tests tsr-build-diagnosis-tests tsr-bugreports03-tests tsr-bugreports03-counterproofs
         tsr-bugreports04-install-tests tsr-bugreports04-package-tests tsr-bugreports04-counterproofs
         tsr-pr09-metadata-tests tsr-pr09-install-tests tsr-pr09-trophy-tests tsr-pr09-counterproofs
         tsr-bugreports04-map-tests tsr-bugreports04-report-tests tsr-bugreports04-map-counterproofs

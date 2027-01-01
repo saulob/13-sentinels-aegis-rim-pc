@@ -1,6 +1,8 @@
 // Issue 12: installing from an extracted game folder. The real installer runs on made-up games in temporary folders; the
 // local game files, when there are any, are only read.
 #include "install_fixture.h"
+#include "icons_patch.h"
+#include "real_files.h"
 
 #include <atomic>
 #include <chrono>
@@ -711,7 +713,12 @@ void SymbolicLinks() {
     if (!refused("extra file", [&](const fs::path& source, std::error_code& ec) {
             fs::create_symlink(outside / "ROBO_US.CPK", source / "notes.bin", ec);
         })) {
-        Skip("symbolic links that need a permission (this account may not create them)");
+#ifdef _WIN32
+        // Windows lets only some accounts make these; the links any account can make are WSL's, above, and junctions, scenario 38.
+        std::printf("not applicable: symbolic links of Windows itself, which this account may not create\n");
+#else
+        Skip("symbolic links (this folder does not take them)");
+#endif
         return;
     }
     for (const char* required : {"ROBO_US.CPK", "eboot.bin"}) {
@@ -1160,31 +1167,6 @@ void OriginalsPreserved() {
         CHECK(Take(source) == before);
     }
     CHECK(RemoveInstalledUpdatesOf(port.roots(), "CUSA19620", All()).ok());
-}
-
-// An Xbox icons patch for the made-up button atlases of a base game.
-std::vector<uint8_t> IconsPatch(const GameBuild& build) {
-    const auto bytes = [](const std::string& text) {
-        return std::span(reinterpret_cast<const uint8_t*>(text.data()), text.size());
-    };
-    std::string out("DCPX3\0\0\0", 8);
-    AppendLe(out, uint32_t(build.prompt_archives.size()));
-    for (const char* archive : build.prompt_archives) {
-        const std::string before = AtlasOf(archive, BuildKey(build)), run = "<xbox buttons 1>";
-        std::string after = before;
-        after.replace(48, 16, run);
-        for (const std::string& text : {std::string(archive), std::string(kAtlas)}) {
-            AppendLe(out, uint16_t(text.size()));
-            out += text;
-        }
-        AppendLe(out, uint32_t(before.size()));
-        AppendLe(out, Crc32(bytes(before)));
-        AppendLe(out, Crc32(bytes(after)));
-        AppendLe(out, uint32_t(1));
-        AppendLe(out, uint32_t(48));
-        out += run;
-    }
-    return {out.begin(), out.end()};
 }
 
 void XboxIcons() {
@@ -2524,91 +2506,118 @@ void CounterProofs() {
 
 // ---------------------------------------------------------- local game files ---
 
-Files RealFiles(const fs::path& folder, const GameBuild& build, bool alone) {
-    Files files;
-    for (const char* name : kSharedGameFiles) {
-        if (Exists(folder / name)) {
-            files[name] = Read(folder / name);
+struct RealSet {
+    const GameBuild* build = nullptr;
+    Files files; // without the archives
+    std::string from;
+};
+
+// Each version once, and a second time for another executable of it.
+std::vector<RealSet> RealSets() {
+    std::vector<RealSet> sets;
+    const auto add = [&](RealSet set) {
+        const std::string& eboot = set.files["eboot.bin"];
+        if (std::ranges::none_of(sets, [&](const RealSet& other) { return other.build == set.build && other.files.at("eboot.bin") == eboot; })) {
+            sets.push_back(std::move(set));
         }
+    };
+    std::vector<std::string> broken;
+    std::vector<realfiles::RealPackage> changed;
+    for (const realfiles::RealPackage& package : realfiles::Packages(&broken, &changed)) {
+        std::optional<realfiles::SmallFiles> files = realfiles::FromPackage(package.path);
+        if (files) add({package.build, std::move(*files), Utf8(package.path.filename())});
+        else broken.push_back(Utf8(package.path.filename()));
     }
-    const Files made = alone ? UpdateAlone(Build(BuildKey(build))) : CompleteGame(Build(BuildKey(build)));
-    for (const auto& [name, contents] : made) {
-        if (name.ends_with(".CPK")) {
-            files[name] = contents;
-        } else if (name == "sce_discmap_patch.plt") {
-            files[name] = Read(folder / name);
-        }
+    for (const std::string& package : broken) {
+        const About which("a real package that cannot be read: " + package);
+        CHECK(package.empty());
+    }
+    for (const realfiles::RealPackage& package : changed) {
+        const About which("no official package: " + Utf8(package.path.filename()));
+        const std::optional<realfiles::SmallFiles> files = realfiles::FromPackage(package.path);
+        CHECK(files && !IsBuildExecutable(*package.build, Sha256(files->at("eboot.bin"))));
+    }
+    for (const GameBuild& build : SupportedBuilds()) {
+        const fs::path folder = realfiles::PreparedGames() / build.folder;
+        if (BaseBuildOf(build, SupportedBuilds()) || !Exists(folder / "eboot.bin")) continue;
+        Files files;
+        for (const char* name : kSharedGameFiles) files[name] = Read(folder / name);
+        add({&build, std::move(files), Utf8(folder)});
+    }
+    return sets;
+}
+
+// With made-up archives in place of gigabytes.
+Files WithArchives(const RealSet& set) {
+    const GameBuild& made_up = Build(BuildKey(*set.build));
+    Files files = set.files;
+    for (const auto& [name, contents] : BaseBuildOf(*set.build, SupportedBuilds()) ? UpdateAlone(made_up) : CompleteGame(made_up)) {
+        if (name.ends_with(".CPK")) files[name] = contents;
     }
     return files;
 }
 
+// A game with the version's own executable has nothing to tell; the other packaging comes with modules of its own, which are named.
+bool ToldOfModules(const GameCheck& check, const RealSet& set) {
+    size_t told = 0;
+    for (size_t i = 0; i < std::size(kBundledModules); ++i) {
+        const std::string name = std::string("sce_module/") + kBundledModules[i];
+        const auto own = set.files.find(name);
+        if (own == set.files.end() || Sha256(own->second) == set.build->modules[i]) continue;
+        const bool registered = i < set.build->alternate_modules.size() && Sha256(own->second) == set.build->alternate_modules[i];
+        const size_t at = check.detail.find(name + " is ");
+        if (!registered || at == std::string::npos || check.detail.find(Sha256(own->second), at) == std::string::npos) return false;
+        ++told;
+    }
+    const bool other = check.executable.packaging > 0;
+    return (told > 0) == other && size_t(std::ranges::count(check.detail, ';')) + 1 == std::max<size_t>(told, 1) && check.detail.empty() == !other;
+}
+
+// Real executables, modules and metadata of every version, through the real boot image.
 void RealGameFiles() {
-    const fs::path game = PathFromUtf8(TSR_SOURCE_DIR) / "game";
-    const auto real = [](const char* key) -> const GameBuild& { return RealBuild(Build(key)); };
-    const auto install = [](const Port& port, const fs::path& source, PackageKind kind, const GameBuild& build) {
+    const std::vector<RealSet> sets = RealSets();
+    const auto install = [](const Port& port, const fs::path& source, PackageKind kind, const RealSet& set) {
         InstallHooks hooks;
         hooks.expected = kind;
         const InstallResult result = InstallFromFolder(source, port.roots(), hooks);
-        CHECK(Expect(result, Status::kInstalled));
-        CHECK(result.build == &build);
-        const GameCheck check = CheckGameFiles(port.Paths(build));
-        CHECK(check.state == GameFileState::kValid && check.build == &build);
-        CHECK(check.detail.empty());
+        CHECK(Expect(result, Status::kInstalled) && result.build == set.build);
+        const GamePaths paths = port.Paths(*set.build);
+        const GameCheck check = CheckGameFiles(paths);
+        CHECK(check.state == GameFileState::kValid && check.build == set.build && ToldOfModules(check, set));
         CHECK(port.Clean());
+        const fs::path known = RealImages() / BuildKey(*set.build) / "boot.bin";
+        if (Exists(known) && Sha256(set.files.at("eboot.bin")) == set.build->eboot_sha256) {
+            CHECK(Read(paths.image_dir / "boot.bin") == Read(known));
+        }
     };
-    // Real executables, modules and metadata with made-up archives, through the real boot image.
-    const struct {
-        const char* key;
-        const char* folder;
-    } complete[] = {{"CUSA19610-1.00", "prepared/CUSA19610-1.00"}, {"CUSA19610-1.01", "work/view-1.01"},
-                    {"CUSA19610-1.02", "work/view-1.02"},          {"CUSA19620-1.00", "prepared/CUSA19620-1.00"},
-                    {"CUSA10602-1.00", "prepared/CUSA10602-1.00"}, {"CUSA18093-1.00", "prepared/CUSA18093-1.00"}};
-    std::string absent;
-    for (const auto& local : complete) {
-        const fs::path folder = game / local.folder;
-        if (!Exists(folder / "eboot.bin")) {
-            absent += std::string(absent.empty() ? "" : ", ") + local.key;
-            continue;
+    std::map<std::string, size_t> done;
+    for (const RealSet& set : sets) {
+        const About which(BuildKey(*set.build) + " from " + set.from);
+        const GameBuild* const base = BaseBuildOf(*set.build, SupportedBuilds());
+        const auto below = std::ranges::find_if(sets, [&](const RealSet& other) { return other.build == base; });
+        if (base && below == sets.end()) continue;
+        const int before = failures;
+        const Port port;
+        if (!base) {
+            install(port, port.Source("game", WithArchives(set)), kBase, set);
+        } else {
+            install(port, port.Source("base", WithArchives(*below)), kBase, *below);
+            install(port, port.Source("update", WithArchives(set)), kUpdate, set);
+            const Port other;
+            install(other, other.Source("game", Overlay(WithArchives(*below), WithArchives(set))), kBase, set);
         }
-        const Port port;
-        install(port, port.Source("game", RealFiles(folder, real(local.key), false)), kBase, real(local.key));
-        for (const std::string& name : ArchivesOf(real(local.key))) {
-            if (!name.ends_with(".CPK") || !Exists(folder / name)) {
-                continue;
-            }
-            CpkArchive archive;
-            CHECK(archive.Open(folder / name));
-            const uint64_t size = fs::file_size(folder / name);
-            CHECK(!archive.entries().empty() && std::all_of(archive.entries().begin(), archive.entries().end(), [&](const CpkEntry& entry) {
-                return entry.offset <= size && entry.size <= size - entry.offset;
-            }));
-        }
+        if (failures == before) ++done[BuildKey(*set.build)];
     }
-    if (!absent.empty()) {
-        Skip("real files of " + absent + " (not on this system)");
+    for (const GameBuild& build : SupportedBuilds()) {
+        const std::string key = BuildKey(build);
+        if (done.contains(key)) std::printf("coverage: Real files installed and linked | %s\n", key.c_str());
+        else Skip("the real files of " + key + " (TSR_TEST_PACKAGES, game\\prepared)");
     }
-    if (Exists(game / "work" / "base-1.00" / "eboot.bin") && Exists(game / "work" / "update-1.02" / "eboot.bin")) {
-        const Port port;
-        const GameBuild &base = real("CUSA19610-1.00"), &update = real("CUSA19610-1.02");
-        install(port, port.Source("base", RealFiles(game / "work" / "base-1.00", base, false)), kBase, base);
-        install(port, port.Source("update", RealFiles(game / "work" / "update-1.02", update, true)), kUpdate, update);
-    } else {
-        Skip("the real USA 1.02 update folder over the real base (not on this system)");
-    }
-    if (Exists(game / "work" / "view-1.01" / "eboot.bin")) {
-        // The European 1.01 executable is the American one, byte for byte; only its param.sfo is made up here.
-        const GameBuild& europe = real("CUSA19620-1.01");
-        Files files = RealFiles(game / "work" / "view-1.01", europe, false);
-        files["sce_sys/param.sfo"] = GameSfo(europe);
-        const Port port;
-        install(port, port.Source("game", files), kBase, europe);
-    }
-    Skip("real CUSA10602 1.03 and 1.04 files and the alternate CUSA19620 1.01 eboot.bin (only inside their packages)");
+    if (done["CUSA19620-1.01"] < 2) Skip("the second eboot.bin of CUSA19620 1.01 (its package for older firmware, in TSR_TEST_PACKAGES)");
 
-    const fs::path images = RealImages();
     size_t found = 0;
     for (const GameBuild& build : SupportedBuilds()) {
-        const fs::path image = images / BuildKey(build);
+        const fs::path image = RealImages() / BuildKey(build);
         if (Exists(image / "image.json")) {
             ++found;
             CHECK(BuildOfImageDir(Utf8(image).c_str()) == &build);
@@ -2617,6 +2626,42 @@ void RealGameFiles() {
     if (found != SupportedBuilds().size()) {
         Skip("the real boot images of " + std::to_string(SupportedBuilds().size() - found) + " builds (TSR_TEST_IMAGES)");
     }
+}
+
+// Every archive that is here, by its table of contents alone.
+void RealArchives() {
+    size_t archives = 0;
+    const auto sound = [&](CpkArchive& archive, uint64_t size) {
+        ++archives;
+        CHECK(!archive.entries().empty() && std::ranges::all_of(archive.entries(), [&](const CpkEntry& entry) {
+            return entry.offset <= size && entry.size <= size - entry.offset;
+        }));
+    };
+    for (const realfiles::RealPackage& real : realfiles::Packages()) {
+        Package package;
+        REQUIRE(package.Open(real.path).ok() && package.LoadFiles().ok());
+        for (const PackageFile& file : package.Files()) {
+            if (!file.path.ends_with(".CPK")) continue;
+            const About which(Utf8(real.path.filename()) + ": " + file.path);
+            const std::unique_ptr<GameSource> source = OpenPackageSource(package);
+            SourceStreamBuffer buffer(*source, file.path, file.size);
+            std::istream in(&buffer);
+            CpkArchive archive;
+            CHECK(archive.OpenStream(in));
+            sound(archive, file.size);
+        }
+    }
+    for (const GameBuild& build : SupportedBuilds()) {
+        for (const std::string& name : ArchivesOf(build)) {
+            const fs::path file = realfiles::PreparedGames() / build.folder / name;
+            if (!name.ends_with(".CPK") || !Exists(file)) continue;
+            const About which(BuildKey(build) + ": " + name);
+            CpkArchive archive;
+            CHECK(archive.Open(file));
+            sound(archive, fs::file_size(file));
+        }
+    }
+    if (!archives) Skip("no real archive (TSR_TEST_PACKAGES, game\\prepared)");
 }
 
 constexpr Scenario kScenarios[] = {
@@ -2704,6 +2749,7 @@ constexpr Scenario kScenarios[] = {
     {95, "unexpected errors", UnexpectedErrors},
     {96, "the lock after every outcome", LockReleased},
     {97, "recovery of an interrupted installation that mixes versions", RecoveryFromMixedGame},
+    {1321, "every archive of the real packages and prepared games", RealArchives},
 };
 
 } // namespace

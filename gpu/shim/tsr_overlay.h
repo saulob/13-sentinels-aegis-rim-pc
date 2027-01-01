@@ -57,6 +57,8 @@ void SetDisplayScale(float scale);
 
 /// A menu or a game dialog is shown: the game's input is held neutral.
 bool CapturesInput();
+/// How many times one has taken it.
+u32 Captures();
 
 /// The runtime's buttons (PS4 bits) that move and confirm the save list, polled every frame.
 void SetChoiceInput(uint32_t (*buttons)());

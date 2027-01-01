@@ -68,7 +68,8 @@ INSTALL
 4. Optional: click "Install update...", choose either source and select an
    update of the same region. The base stays installed; the newest installed
    update starts. "Remove Update..." removes the installed updates and returns
-   to the base.
+   to the base, which must be complete. Close the game before installing or
+   removing anything.
 5. Press PLAY.
 
 The file chooser is the desktop's own (zenity or kdialog) when one is
@@ -107,10 +108,10 @@ OTHER VERSIONS OF THE GAME
 - Supported builds: the versions listed at the top. They install and play.
 - Equivalent variants: files that differ from a supported version only in parts
   the game never loads. They install as that version.
-- Recognized, awaiting validation: the Asian edition CUSA18093 whose param.sfo
-  says VERSION 01.02 (the supported one says 01.01). The launcher names it but
-  does not install it. It is not supported, and neither its features nor its
-  languages have been validated.
+- Recognized, awaiting validation: the Asian editions CUSA18093 whose param.sfo
+  says VERSION 01.00 or 01.02 (the supported one says 01.01). The launcher names
+  them but does not install them. They are not supported, and neither their
+  features nor their languages have been validated.
 - Unknown editions: everything else. Nothing is installed.
 
 When a version is refused, the Play page offers a technical report of it:
@@ -213,8 +214,8 @@ The game shows its original 16:9 picture until you choose otherwise.
 - The game was made for 16:9: things waiting just outside the original picture
   may be seen at the sides.
 - Back to the original: "Aspect Ratio" on "16:9 Original", or both options off.
-It has been checked against the code of every supported version, but not yet
-played on such a display. Please report what looks wrong.
+It has been checked against the code of every supported version, and played at
+21:9 with the USA version and Vulkan only. Please report what looks wrong.
 
 
 CHEATS
@@ -222,9 +223,9 @@ CHEATS
 All cheats are off until you turn them on.
 
 - In the launcher: the Cheats page chooses what is on each time the game starts.
-- In the game: F10 opens the Cheats page and closes it again. F1 (or L3 + R3 on a
-  controller) opens the Options menu, which has the same page. A change there
-  works at once and lasts until you close the game. The next start uses the
+- In the game: F10 opens the cheat panel in the top right corner and closes it
+  again. F1 (or L3 + R3 on a controller) opens the Options menu, which has a
+  Cheats page with the same choices. A change in either works at once and lasts until you close the game. The next start uses the
   launcher's choice again.
 - Another key instead of F10: Controls page of the launcher, Port hotkeys.
 
@@ -246,9 +247,9 @@ All cheats are off until you turn them on.
 * What you gain stays in your save, also with the cheat off again. To be able to
   go back, copy the "user" folder before you use one of these.
 
-- Max Meta-Chips is only in the game's Options menu. Open it in a battle or in a
-  menu that shows your Meta-Chips, choose the cheat and confirm. It is given
-  once.
+- Max Meta-Chips is only in the game: in the cheat panel (F10) or the Options
+  menu. Open either in a battle or in a menu that shows your Meta-Chips, choose
+  the cheat and confirm. It is given once.
 - Back to normal: "Turn off every cheat" on the launcher's Cheats page.
 - Enemies the story keeps alive are not destroyed, nothing locked is unlocked,
   and a pilot who is already overloaded still has to rest.
@@ -274,7 +275,7 @@ trophies, logs and shader caches are kept. Port updates need curl.
 PLAYING
 -------
 - F1 (or L3 + R3 on a controller) opens the Options menu.
-- F10 opens and closes the Cheats page.
+- F10 opens and closes the cheat panel.
 - F11 switches between Windowed and Borderless Fullscreen. F2 shows the frame
   counter.
 - Xbox and PlayStation controllers work without setup.

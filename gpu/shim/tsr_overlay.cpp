@@ -71,10 +71,11 @@ std::atomic<u32> background_done{0}, background_total{0};
 std::string notice_text;
 std::atomic<std::chrono::steady_clock::rep> notice_until{0};
 // The game's text dialog (SetTextEntry), guarded by imgui_mutex.
-bool text_entry_active = false;
+std::atomic<bool> text_entry_active{false};
 std::string text_entry_prompt, text_entry_text;
 // The game's save list (sceSaveDataDialog): a choice made with the arrows/D-pad.
 std::atomic<bool> choice_active{false};
+std::atomic<u32> dialogs_shown{0};
 std::string choice_title;
 std::vector<std::string> choice_items;
 int choice_index = 0;
@@ -85,7 +86,8 @@ std::vector<TsrPng::Image> choice_pictures;
 std::vector<ImTextureData*> choice_textures, choice_retired;
 std::atomic<bool> choice_retiring{false};
 float base_scale = 1.0f;
-std::atomic<float> outside_kept{0.0f}; // the shape left uncovered, 0 for all of the picture
+std::atomic<float> outside_asked{0.0f}; // the shape left uncovered, 0 for all of the picture
+TsrPicture::SideCover side_cover;       // present thread
 
 // Present rate for the FPS counter.
 std::chrono::steady_clock::time_point last_present{};
@@ -105,11 +107,18 @@ std::string OverlayText() {
     return text;
 }
 
+float PictureShape() {
+    const auto& s = TsrSettings::Get();
+    return s.image_height > 0 ? float(s.image_width) / float(s.image_height) : TsrPicture::kOriginalShape;
+}
+
+float OutsideKept() { return side_cover.Kept(outside_asked, PictureShape()); }
+
 // Everything else of the overlay is drawn over it. The game's own fades are under it.
 void CoverOutside(u32 width, u32 height) {
     const auto& s = TsrSettings::Get();
     const TsrPicture::Outside outside = TsrPicture::Cover(s.image_width, s.image_height, int(width), int(height),
-                                                          s.presentation == TsrGraphics::Stretch, outside_kept);
+                                                          s.presentation == TsrGraphics::Stretch, OutsideKept());
     if (!outside.any) {
         return;
     }
@@ -199,7 +208,7 @@ void ChoiceBox() {
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                      ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
                      ImGuiWindowFlags_NoFocusOnAppearing);
-    ImGui::TextColored(ImVec4(0.85f, 0.72f, 0.45f, 1.0f), "%s", choice_title.c_str());
+    ImGui::TextColored(ImVec4(0.85f, 0.72f, 0.45f, 1.0f), "%s", tsr::Tr(choice_title.c_str()));
     ImGui::Separator();
     // Save pictures are 228x128; rows without one keep the text aligned when others have one.
     const bool pictures = std::any_of(choice_textures.begin(), choice_textures.end(),
@@ -207,6 +216,7 @@ void ChoiceBox() {
     const ImVec2 picture_size(228.0f * base_scale, 128.0f * base_scale);
     for (int i = 0; i < int(choice_items.size()); ++i) {
         const bool selected = i == choice_index;
+        const char* label = tsr::Tr(choice_items[i].c_str());
         ImGui::BeginGroup();
         ImTextureData* tex = i < int(choice_textures.size()) ? choice_textures[i] : nullptr;
         if (tex) {
@@ -218,9 +228,9 @@ void ChoiceBox() {
             ImGui::SameLine();
         }
         if (selected) {
-            ImGui::TextColored(ImVec4(1.0f, 0.9f, 0.55f, 1.0f), "> %s", choice_items[i].c_str());
+            ImGui::TextColored(ImVec4(1.0f, 0.9f, 0.55f, 1.0f), "> %s", label);
         } else {
-            ImGui::Text("  %s", choice_items[i].c_str());
+            ImGui::Text("  %s", label);
         }
         ImGui::EndGroup();
         if (selected) {
@@ -299,6 +309,23 @@ void Notice() {
 
 } // namespace
 
+// Always from the unscaled style: ScaleAllSizes rounds down, so scaling a scaled one loses spacing with every window size.
+void ScaleStyle(float scale) {
+    ImGuiStyle& current = ImGui::GetStyle();
+    ImGuiStyle style;
+    ImGui::StyleColorsDark(&style);
+    style.WindowRounding = 6.0f;
+    style.FrameRounding = 4.0f;
+    style.GrabRounding = 4.0f;
+    style.Colors[ImGuiCol_WindowBg].w = 0.92f;
+    style.ScaleAllSizes(scale);
+    style.FontScaleMain = scale;
+    style.FontSizeBase = current.FontSizeBase;
+    style._NextFrameFontSizeBase = current._NextFrameFontSizeBase;
+    current = style;
+    base_scale = scale;
+}
+
 // imgui_mutex held.
 void CreateImGuiContext() {
     IMGUI_CHECKVERSION();
@@ -310,12 +337,7 @@ void CreateImGuiContext() {
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     io.BackendPlatformName = "tsr";
 
-    ImGui::StyleColorsDark();
-    ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding = 6.0f;
-    style.FrameRounding = 4.0f;
-    style.GrabRounding = 4.0f;
-    style.Colors[ImGuiCol_WindowBg].w = 0.92f;
+    ScaleStyle(1.0f);
 
     ImFontConfig font_config;
     font_config.FontDataOwnedByAtlas = false;
@@ -520,7 +542,7 @@ void SetLoading(bool active, u32 done, u32 total) {
 }
 
 void SetOutsideCovered(float kept) {
-    outside_kept = kept;
+    outside_asked = kept;
 }
 
 void ShowNotice(const std::string& text) {
@@ -531,7 +553,7 @@ void ShowNotice(const std::string& text) {
 bool Visible() {
     const auto& s = TsrSettings::Get();
     return initialized && (loading || background_total || TsrOptionsInput::Open() || text_entry_active || choice_active ||
-                           choice_retiring || s.show_fps || outside_kept > 0.0f || NoticeShown());
+                           choice_retiring || s.show_fps || OutsideKept() > 0.0f || NoticeShown());
 }
 
 void SetDisplayScale(float scale) {
@@ -540,6 +562,10 @@ void SetDisplayScale(float scale) {
 
 bool CapturesInput() {
     return TsrOptionsInput::Open() || text_entry_active || choice_active;
+}
+
+u32 Captures() {
+    return TsrOptionsInput::Openings() + dialogs_shown;
 }
 
 void BeginChoice(const std::string& title, const std::vector<std::string>& items,
@@ -553,6 +579,7 @@ void BeginChoice(const std::string& title, const std::vector<std::string>& items
     choice_index = focus >= 0 && focus < int(items.size()) ? focus : 0;
     choice_result = -1;
     choice_active = true;
+    ++dialogs_shown;
 }
 
 int PollChoice() {
@@ -561,6 +588,7 @@ int PollChoice() {
 
 void SetTextEntry(bool active, const std::string& prompt, const std::string& text) {
     std::scoped_lock lock{imgui_mutex};
+    dialogs_shown += active && !text_entry_active;
     text_entry_active = active;
     text_entry_prompt = prompt;
     text_entry_text = text;
@@ -578,6 +606,7 @@ const u64* PresentedFrameCounter() {
 }
 
 void LogPresent() {
+    side_cover.Shown(outside_asked, PictureShape());
     presented_frames.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -608,10 +637,7 @@ void BuildFrame(u32 width, u32 height, void (*new_frame)()) {
     // UI scale follows the display height (1080p = 1).
     const float scale = std::max(float(height) / 1080.0f, 0.75f);
     if (std::abs(scale - base_scale) > 0.01f) {
-        ImGuiStyle& style = ImGui::GetStyle();
-        style.ScaleAllSizes(scale / base_scale);
-        style.FontScaleMain = scale;
-        base_scale = scale;
+        ScaleStyle(scale);
     }
 
     UpdateChoiceTextures();

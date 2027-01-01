@@ -16,6 +16,7 @@ struct Script {
     std::uint32_t exit_code = 0;
     std::chrono::milliseconds lasts{0};
     bool starts = true;
+    bool ends_as_time_runs_out = false; // by itself, before it can be ended
 };
 
 class ScriptedProbe final : public tsr::ProbeProcess {
@@ -35,7 +36,14 @@ public:
         std::this_thread::sleep_for(std::min(wait, left));
         return std::chrono::steady_clock::now() >= start_ + script_.lasts;
     }
-    void Kill() override { killed_ = true; }
+    void Kill() override {
+        killed_ = true;
+        const bool ended = script_.ends_as_time_runs_out || std::chrono::steady_clock::now() >= start_ + script_.lasts;
+        if (!ended) {
+            output_.clear();
+            script_.exit_code = 137;
+        }
+    }
     std::uint32_t ExitCode() const override { return script_.exit_code; }
     const std::string& Output() const override { return output_; }
 

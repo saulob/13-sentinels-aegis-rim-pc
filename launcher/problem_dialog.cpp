@@ -29,7 +29,7 @@ void ProblemDialog::Draw(const trg::Fonts& fonts, const trg::Theme& theme) {
     if (!open_) {
         return;
     }
-    const std::string title = std::string(Tr(kTitle)) + "##problem";
+    const std::string title = std::string(Tr(kTitle)) + "###problem";
     if (!opened_) {
         ImGui::OpenPopup(title.c_str());
         opened_ = true;
@@ -52,11 +52,11 @@ void ProblemDialog::Draw(const trg::Fonts& fonts, const trg::Theme& theme) {
                                         ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
     if (ImGui::BeginPopupModal(title.c_str(), nullptr, kFlags)) {
         ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextUnformatted(Tr(headline_.c_str()));
+        ImGui::TextUnformatted(TrValue(headline_).c_str());
         ImGui::Spacing();
-        ImGui::TextUnformatted(Tr(cause_.c_str()));
+        ImGui::TextUnformatted(TrValue(cause_).c_str());
         ImGui::Spacing();
-        ImGui::TextUnformatted(Tr(advice_.c_str()));
+        ImGui::TextUnformatted(TrValue(advice_).c_str());
         ImGui::PopTextWrapPos();
         ImGui::Dummy(ImVec2(0.0f, fonts.size * 0.5f));
         const bool key = ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||

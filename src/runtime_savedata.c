@@ -35,6 +35,8 @@
 #define MODE_COPY_ICON 16
 #define MODE_CREATE2 32
 #define SLOTS 16
+#define REPLACE_TRIES 20
+#define LEFTOVER_SECONDS 60
 
 typedef struct { char data[10]; char pad[6]; } TitleId;
 typedef struct { char data[32]; } DirName;
@@ -92,20 +94,17 @@ static int valid_name(const char *name, size_t max) {
     for (size_t i=0;i<n;++i) if (name[i]=='/' || name[i]=='\\' || (name[i]=='.' && (i==0 || name[i-1]=='.'))) return 0;
     return 1;
 }
-static void write_param(const char *meta, const Param *p) {
-    char path[700]; snprintf(path,sizeof(path),"%s/param.bin",meta);
-    FILE *f=fopen(path,"wb");
-    if (f) { Param copy=*p; copy.mtime=time(NULL); fwrite(&copy,sizeof(copy),1,f); fclose(f); }
-}
 static int read_param(const char *meta, Param *p) {
     char path[700]; snprintf(path,sizeof(path),"%s/param.bin",meta);
     memset(p,0,sizeof(*p));
     FILE *f=fopen(path,"rb");
     if (!f) return -1;
     size_t n=fread(p,sizeof(*p),1,f); fclose(f);
+    if (n!=1) { memset(p,0,sizeof(*p)); return -1; } /* cut short by an older version of the port */
+    p->title[sizeof(p->title)-1]=p->subtitle[sizeof(p->subtitle)-1]=p->detail[sizeof(p->detail)-1]=0;
     struct stat st;
     if (!stat(path,&st)) p->mtime=st.st_mtime;
-    return n==1 ? 0 : -1;
+    return 0;
 }
 #ifdef _WIN32
 static void remove_tree(const char *path) { compat_remove_tree(path); }
@@ -117,6 +116,39 @@ static int remove_entry(const char *path, const struct stat *st, int flag, struc
 static void remove_tree(const char *path) { nftw(path,remove_entry,16,FTW_DEPTH|FTW_PHYS); }
 static int replace_file(const char *from, const char *to) { return rename(from,to); }
 #endif
+/* The file at path is the old one or the whole new one, whatever fails or ends the process. */
+static int write_whole_file(const char *path, const void *data, size_t size) {
+    static unsigned made;
+    char temp[760]; /* no longer than the name it stands for: a save folder may be as deep as Windows allows */
+    snprintf(temp,sizeof(temp),"%.*s%lx.%x~",(int)(strrchr(path,'/')+1-path),path,(unsigned long)getpid(),__atomic_add_fetch(&made,1,__ATOMIC_RELAXED)&15);
+    FILE *f=fopen(temp,"wb");
+    if (!f) return -1;
+    int failed=fwrite(data,1,size,f)!=size || fflush(f) || fsync(fileno(f));
+    failed|=fclose(f)!=0;
+    for (int tries=0;!failed;++tries) { /* a scanner or the save dialog may have the old one open */
+        if (!replace_file(temp,path)) return 0;
+        if (tries==REPLACE_TRIES) break;
+        nanosleep(&(struct timespec){0,10000000},NULL);
+    }
+    remove(temp);
+    return -1;
+}
+/* What a run that was ended while it wrote left; another running copy of the game may be writing now. */
+static void remove_leftovers(const char *meta) {
+    DIR *d=opendir(meta);
+    for (struct dirent *e; d && (e=readdir(d));) {
+        if (e->d_name[strlen(e->d_name)-1]!='~') continue;
+        char path[1100]; snprintf(path,sizeof(path),"%s/%s",meta,e->d_name);
+        struct stat st;
+        if (!stat(path,&st) && S_ISREG(st.st_mode) && time(NULL)-st.st_mtime>LEFTOVER_SECONDS) remove(path);
+    }
+    if (d) closedir(d);
+}
+static int write_param(const char *meta, const Param *p) {
+    char path[700]; snprintf(path,sizeof(path),"%s/param.bin",meta);
+    Param copy=*p; copy.mtime=time(NULL);
+    return write_whole_file(path,&copy,sizeof(copy));
+}
 
 /* A save's param (title, subtitle, date) for the save dialog; 0 when it exists. */
 int runtime_savedata_param(int32_t user, const char *dir, void *param) {
@@ -164,7 +196,12 @@ static int32_t mount(int32_t user, const char *title, const DirName *dir, uint64
     }
     if (slot<0) { pthread_mutex_unlock(&lock); return ERR_MOUNT_FULL; }
     if (!exists && (make_dirs(host) || make_dirs(meta))) { pthread_mutex_unlock(&lock); return ERR_INTERNAL; }
-    if (!exists) { Param empty={0}; write_param(meta,&empty); }
+    if (!exists && write_param(meta,&(Param){0})) {
+        rmdir(host); rmdir(meta); /* empty, so that the next attempt creates it whole */
+        pthread_mutex_unlock(&lock);
+        return ERR_INTERNAL;
+    }
+    if (exists && !(mode & MODE_RDONLY)) remove_leftovers(meta);
     slots[slot].used=1;
     slots[slot].read_only=(mode & MODE_RDONLY)!=0;
     slots[slot].blocks=blocks;
@@ -261,26 +298,15 @@ static int32_t set_param(const MountPoint *point, uint32_t type, const void *buf
     case 4: if (size<4) goto bad; memcpy(&p.user_param,buffer,4); break;
     default: goto bad;
     }
-    write_param(slots[slot].meta,&p);
+    const int failed=write_param(slots[slot].meta,&p);
     pthread_mutex_unlock(&lock);
-    return 0;
+    return failed ? ERR_INTERNAL : 0;
 bad:
     pthread_mutex_unlock(&lock);
     return ERR_PARAMETER;
 }
 static ABI int32_t save_set_param(const MountPoint *point, uint32_t type, const void *buffer, uint64_t size) {
     return traced("sceSaveDataSetParam",point_name(point),set_param(point,type,buffer,size));
-}
-/* The file at path changes only once the new contents are complete. */
-static int write_whole_file(const char *path, const void *data, size_t size) {
-    char temp[720]; snprintf(temp,sizeof(temp),"%s.tmp",path);
-    FILE *f=fopen(temp,"wb");
-    if (!f) return -1;
-    int failed=fwrite(data,1,size,f)!=size || fflush(f);
-    failed|=fclose(f);
-    if (!failed) failed=replace_file(temp,path);
-    if (failed) remove(temp);
-    return failed ? -1 : 0;
 }
 static int32_t icon_save(const MountPoint *point, const Icon *icon) {
     if (!initialized) return ERR_NOT_INITIALIZED;
@@ -385,7 +411,7 @@ static ABI int32_t memory_setup(int32_t user, uint64_t size, const Param *param)
     done:
         fclose(f);
     }
-    if (!r && param) write_param(dir,param);
+    if (!r && param && write_param(dir,param)) r=ERR_INTERNAL;
     pthread_mutex_unlock(&lock);
     if (!r) printf("Runtime: save data memory ready (%llu bytes)\n",(unsigned long long)size);
     return r;

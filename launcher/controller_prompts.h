@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "cpk_patch.h"
+#include "game_files.h"
 #include "game_profile.h"
 
 namespace tsr {
@@ -59,6 +60,7 @@ struct PromptsResult {
     std::vector<std::string> unsupported; // log lines for the assets that keep the patch from fitting
     size_t rolled_back = 0;               // archives read back as original after a failed patch
     bool rollback_incomplete = false;     // an archive could not be shown to be original again
+    bool busy = false;                    // another launcher changes the game files, or a game runs from them
 };
 
 // Patches or reverts every prompt archive so the game shows `style`. Xbox is all or nothing: nothing is written unless
@@ -68,5 +70,11 @@ struct PromptsResult {
 PromptsResult SetPromptStyle(const std::filesystem::path& app0, const GameBuild& build, PromptStyle style,
                              std::span<const uint8_t> xbox_patch, const PatchHooks& hooks = {},
                              const std::vector<std::filesystem::path>& linked_folders = {});
+
+// The same for an installed build, alone with the files: not while another launcher installs, removes or patches, nor while
+// a game runs from this build or from one that shares an archive with it. The other builds are looked up once it is alone.
+PromptsResult SetInstalledPromptStyle(const GameRoots& roots, const GameBuild& build, PromptStyle style,
+                                      std::span<const uint8_t> xbox_patch, const PatchHooks& hooks = {},
+                                      std::span<const GameBuild> builds = SupportedBuilds());
 
 } // namespace tsr

@@ -41,7 +41,7 @@ Install the result on the launcher's Mods page with **Install mod... → From ex
 
 **The work folder and the mod hold the game's own texts and pictures.** Do not share the work folder and do not commit
 either: inside the repository the tool only writes them to `cache/`, which Git ignores. `localization/` holds
-translations, a glossary and settings only, never the original texts.
+translations, a glossary and settings only. Of the original texts it has single terms and short quotations in the notes.
 
 ## Files
 

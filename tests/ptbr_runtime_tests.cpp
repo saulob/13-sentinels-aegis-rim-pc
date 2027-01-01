@@ -11,6 +11,7 @@
 #include "incident_report.h"
 #include "mods/mod_import.h"
 #include "cheats.h"
+#include "trophy_content.h"
 
 using namespace ptbr;
 
@@ -261,15 +262,43 @@ void TrophyTexts() {
     CHECK(CorpusTranslation(loaded, "fms/tips.fms", "First Step").empty());
 
     UseCorpusForTests(&loaded);
-    CHECK(TrophyTranslation("First Step") == "Primeiro passo" && TrophyTranslation("Third Step").empty());
+    const auto by_text = [](const char* english) { return TrophyTranslation("NPWR00000_00", 0, TrophyPart::kName, english); };
+    CHECK(by_text("First Step") == "Primeiro passo" && by_text("Third Step").empty());
     UseCorpusForTests(nullptr);
     ReleaseTextCorpus();
-    CHECK(TrophyTranslation("First Step").empty() && !TextCorpusIsLoaded()); // the page leaves the large texts alone
+    CHECK(by_text("First Step").empty() && !TextCorpusIsLoaded()); // the page leaves the large texts alone
     const std::span<const EmbeddedFile> files = EmbeddedCorpusFiles();
     const auto own = std::ranges::find_if(files, [](const EmbeddedFile& file) { return std::string_view(file.name) == "dbtrophylist.json"; });
     REQUIRE(own != files.end());
     const TextCorpus names = LoadTextCorpus({&*own, 1});
     CHECK(names.texts.contains(kTable) && names.size() > 50);
+}
+
+// The Asian edition's pack has no English: each trophy's own translation is found by its number, and a hidden one stays hidden.
+void TrophiesOfOtherLanguages() {
+    constexpr int kTrophies = 56;
+    const std::string set = "NPWR16758_00", japanese = "全てのトロフィーを獲得！";
+    std::set<std::string> found;
+    SetActiveLanguage(kPortugueseBrazilKey);
+    for (int id = 0; id < kTrophies; ++id) {
+        for (const TrophyPart part : {TrophyPart::kName, TrophyPart::kDetail}) {
+            const About about("trophy " + std::to_string(id));
+            trophies::TrophyRow row{.id = id, .name = japanese, .detail = japanese};
+            const std::string text = TrophyText(set, row, part);
+            CHECK(!text.empty() && text != japanese && found.insert(text).second);
+            row.masked = true;
+            row.name = trophies::kHiddenTrophyName, row.detail = trophies::kHiddenTrophyDetail;
+            const std::string hidden = part == TrophyPart::kName ? row.name : row.detail;
+            CHECK(TrophyText(set, row, part) == Tr(hidden) && Tr(hidden) != hidden);
+        }
+    }
+    CHECK(TrophyTranslation(set, 0, TrophyPart::kName, japanese) == "13 Sentinels: Aegis Rim");
+    CHECK(TrophyTranslation(set, 0, TrophyPart::kDetail, japanese) == "Todos os troféus conquistados!");
+    for (const int id : {-1, kTrophies, 1 << 30}) CHECK(TrophyTranslation(set, id, TrophyPart::kName, japanese).empty());
+    CHECK(TrophyTranslation("NPWR00001_00", 0, TrophyPart::kName, japanese).empty());
+    SetActiveLanguage("japanese");
+    CHECK(TrophyText(set, {.id = 1, .name = japanese, .detail = japanese}, TrophyPart::kName) == japanese);
+    SetActiveLanguage("english");
 }
 
 constexpr int kReadsWhileExiting = 9000, kReadTheSame = 42;
@@ -637,6 +666,7 @@ constexpr Scenario kScenarios[] = {
     {53, "the numbers the game fills in stay", Holds<FilledNumbersStay>},
     {54, "the translated batches in the program", TranslatedBatches},
     {55, "the trophy page's texts", TrophyTexts},
+    {123, "trophies of a pack without English", TrophiesOfOtherLanguages},
     {56, "texts and links of one edition or version", Holds<EditionsHaveTheirOwnTexts>},
     {57, "broken texts of one edition", Holds<BrokenOwnTextsAreErrors>},
     {58, "percent signs of other languages", Holds<PercentSignsOfOtherLanguages>},

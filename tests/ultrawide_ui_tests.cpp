@@ -415,7 +415,7 @@ void DisplayPage() {
     const Session session;
     Launcher page(session.ini, Screen(3440, 1440));
     CHECK(page.Shows("Aspect Ratio") && page.Shows("16:9 Original") && page.Shows("Window size") && page.Shows(WindowSizeLabel({1920, 1080})));
-    CHECK(page.Shows(kAspectHelp) && page.Shows("Available with 21:9 and 32:9."));
+    CHECK(page.Shows(kAspectHelp) && page.Shows("Pictures and videos stay 16:9. 21:9, 32:9."));
     CHECK(page.Shows("True Ultrawide") && !page.Shows("True Aspect Ratio"));
     CHECK(!page.Shows("Automatic") && !page.Shows("Graphics page") && !page.Shows("The scenes stay 16:9"));
     const float size = page.Height(page.Size()), aspect = page.Height(page.Aspect()), view = page.Height(page.Toggle(kTrueUltrawideKey, true));

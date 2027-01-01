@@ -1,7 +1,9 @@
 // Issues 3 and 5: what the port finds in a version it does not support, and the one report of it that a player can read,
 // save or send. The pages are drawn without a window, and nothing connects to the service.
+#include "bugreports03_lab.h"
 #include "diagnosis_pages.h"
 #include "edition_lab.h"
+#include "edition_real.h"
 #include "feature_lab.h"
 
 #include <memory>
@@ -81,14 +83,31 @@ void KnownBuild() {
             CHECK(Is(survey, name, State::kUnsupported));
         }
     }
-    size_t real = 0;
-    std::string updates;
+    // The version as it is installed out of its packages, with the languages of its base game, or else the prepared one.
     for (const GameBuild& build : SupportedBuilds()) {
+        const auto games = realfiles::LayeredGames(build);
         const fs::path game = RealGame(build);
+        for (const auto& layered : games) {
+            const About packages(std::string(build.label) + " out of its packages");
+            const BuildSurvey survey = SurveyOf(*layered, layered->Sfo(), SupportedBuilds());
+            const FeatureSurvey& languages = FeatureOf(survey, kSurveyLanguages);
+            CHECK(!survey.update_alone && Is(languages, State::kVerified));
+            for (const TextLanguage& language : build.text_languages) {
+                CHECK(std::ranges::any_of(languages.details, [&](const std::string& line) { return Has(line, language.archive) && !Has(line, "expected in the base game"); }));
+            }
+            for (const char* name : {kSurveyBootImage, kSurveyImports, kSurveyModules}) {
+                CHECK(Is(survey, name, State::kVerified));
+            }
+            for (const char* name : kCodeFeatures) {
+                CHECK(Is(survey, name, State::kVerified));
+            }
+        }
+        if (games.empty()) {
+            Skip("the languages of the real " + std::string(build.label) + ": not all of its official packages are in TSR_TEST_PACKAGES");
+        }
         if (game.empty()) {
             continue;
         }
-        ++real;
         const About folder(std::string(build.label) + " in " + Relative(game, SourceFolder()));
         const BuildSurvey survey = SurveyOf(*OpenFolderSource(game), ReadWhole(game / "sce_sys" / "param.sfo"), SupportedBuilds());
         for (const char* name : {kSurveyBootImage, kSurveyImports, kSurveyModules}) {
@@ -99,7 +118,6 @@ void KnownBuild() {
         const FeatureSurvey& languages = FeatureOf(survey, kSurveyLanguages);
         CHECK(survey.update_alone == (IsUpdateBuild(build) && !archives));
         if (survey.update_alone) {
-            updates += (updates.empty() ? "" : ", ") + std::string(build.label);
             CHECK(Is(languages, State::kNotChecked) && BeginsWith(languages, kInBase));
         } else {
             CHECK(Is(languages, State::kVerified));
@@ -111,11 +129,31 @@ void KnownBuild() {
         CHECK(HasLine(FeatureOf(survey, kSurveyBootImage).details, "size and entry of " + CodeBuildKey(build)));
         CHECK(survey.patch_sites > 0 && survey.overlapping_sites == 0);
     }
-    if (!real) {
-        Skip("no local game files (game\\prepared, game\\work): the survey of real supported builds");
+}
+
+// Europe 1.01 has a second package, whose executable and three modules belong together.
+void OtherPackage() {
+    const GameBuild& update = europe::Update();
+    const Files older = Overlay(LabGame(europe::Base()), europe::OlderUpdate());
+    const auto modules_of = [](const Files& game) { return FeatureOf(SurveyOf(game, europe::Known()), kSurveyModules); };
+    const BuildSurvey whole = SurveyOf(older, europe::Known());
+    CHECK(Is(whole, kSurveyBootImage, State::kVerified) && Is(whole, kSurveyModules, State::kVerified));
+    for (const std::string& detail : FeatureOf(whole, kSurveyModules).details) {
+        CHECK(Has(detail, std::string(FileKindName(FileKind::kKnownVariant)) + ", the one of " + update.label));
     }
-    if (!updates.empty()) {
-        Skip("the languages of the real " + updates + ": the local folders hold the update without the archives of its base game");
+    for (size_t i = 0; i < std::size(kBundledModules); ++i) {
+        const std::string name = europe::ModuleFile(i);
+        const FeatureSurvey mixed = modules_of(Overlay(older, {{name, LabModules(update).at(name)}}));
+        CHECK(Is(mixed, State::kAmbiguous) && Because(mixed, "each is known, but no supported build has them together"));
+        const std::string changed = Changed(MakeSpec(RealBuild(LabBuild(europe::kEurope101)).alternate_modules[i], kOlderSdk, true), kDataByte);
+        const FeatureSurvey unknown = modules_of(Overlay(older, {{name, changed}}));
+        CHECK(Is(unknown, State::kAmbiguous) && Because(unknown, std::string("whole, but of no supported build: ") + kBundledModules[i]));
+    }
+    for (const std::string& eboot : {LabEboot(update), LabEboot(update, kCodeByte)}) {
+        const Files game = WithEboot(older, eboot);
+        const FeatureSurvey apart = modules_of(game);
+        CHECK(Is(apart, State::kAmbiguous) && BeginsWith(apart, "whole, but of no supported build: "));
+        CHECK(!FeatureOf(SurveyOf(game, europe::Known()), kSurveyBootImage).reason.starts_with("links, from known files alone"));
     }
 }
 
@@ -1263,6 +1301,7 @@ constexpr Scenario kScenarios[] = {
     {107, "counterproof: an update taken for a whole game", UpdateTakenForWhole},
     {108, "counterproof: an archive that cannot be listed", ArchiveNotListed},
     {109, "counterproof: digits that are no hash", DigitsThatAreNoHash},
+    {110, "the other package of Europe 1.01, and counterproofs of its modules", OtherPackage},
 };
 
 } // namespace

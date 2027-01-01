@@ -284,7 +284,7 @@ keeps the text and offers **Save report**; Play and the game are unaffected.
 synthetic logs) and then the Worker's tests with Node's own runner on an in-memory database. The launcher test leaves the
 request its client builds, and the Worker test checks that the service accepts it. `tools\test.ps1 -Issue 3,5` runs the
 tests of the unsupported version reports, on Windows and Linux; `tools\test.ps1 -Group BugReports04` those of the build map,
-with four Windows programs at a time beside UbuntuBuild's run, which reads the same local game folders and never writes them. `tools\test.ps1 -Group BugReportAdmin` runs those of the
+which read the local game folders on both platforms and never write them. `tools\test.ps1 -Group BugReportAdmin` runs those of the
 service, the dashboard, replies and test requests ([BUG_REPORT_ADMIN.md](BUG_REPORT_ADMIN.md#tests)).
 
 ## Minimal production test

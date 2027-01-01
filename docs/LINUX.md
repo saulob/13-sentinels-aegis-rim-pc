@@ -8,8 +8,8 @@ how it is built and packaged, what differs from Windows, and what has been verif
 ## Running the AppImage
 
 ```sh
-chmod +x 13SentinelsAegisRimPC-v0.1.0-x86_64.AppImage
-./13SentinelsAegisRimPC-v0.1.0-x86_64.AppImage
+chmod +x 13SentinelsAegisRimPC-v0.2.0-x86_64.AppImage
+./13SentinelsAegisRimPC-v0.2.0-x86_64.AppImage
 ```
 
 It needs x86-64 and glibc 2.31 or newer. The launcher opens without Vulkan; the Vulkan renderer needs a Vulkan 1.3 loader
@@ -72,7 +72,7 @@ pins change.
 | `tools/build.sh` | fetches `gpu/deps.txt`, builds FFmpeg once, builds `build/cmake/linux/bin/13_sentinels_aegis_rim` |
 | `tools/build.sh --run [args...]` | builds, starts that loader and ends with `Full log: <full path>` of the run's log, kept even with Detailed logging off |
 | `tools/build.sh --test` | also builds and runs all the headless Linux tests (`TSR_TEST_IMAGES`: the real boot images of the nine builds) |
-| `tools/test-linux.sh [--test-jobs N] TEST...` | brings a Linux mirror of the checkout up to date, reading only what changed since the last run, and builds and runs only those tests there, N at a time |
+| `tools/test-linux.sh TEST...` | brings a Linux mirror of the checkout up to date, reading only what changed since the last run, and builds and runs only those tests there, one after another |
 | `tools/package-linux.sh` | `dist/13SentinelsAegisRimPC-v<version>-x86_64.AppImage` and `.sha256`; debug symbols in `dist/<name>-symbols/` |
 | `tools/package-linux.sh --self-test` | runs every release check on fixtures that must pass and fixtures that must fail |
 | `tools\package-release.ps1` (Windows) | the Windows ZIP and this AppImage in one run (below) |
@@ -113,8 +113,9 @@ on Windows and in `UbuntuBuild`; `-Issue 3,5` takes several, `-Platform Windows|
 `-List` only names the programs. The game is built only when a test reads the program itself, as
 `tsr-ptbr-product-tests` of `-Group PtBrFinalReview` does. The last line on the terminal is the path of the run's
 `validation.log`, which alone holds everything needed to look into a failure (below). Exit codes: 0 every test passed on
-every platform asked for, 1 a test or its build failed, 3 a platform could not be tested (for example without
-`UbuntuBuild`).
+every platform asked for, now or in an earlier run that still counts, 1 a test or its build failed, 3 a platform could not
+be tested (for example without `UbuntuBuild`) or tests are left for the next run. [TESTING.md](TESTING.md) tells which
+results of earlier runs are kept and what a run takes of the computer.
 
 ### Test runs and their logs
 

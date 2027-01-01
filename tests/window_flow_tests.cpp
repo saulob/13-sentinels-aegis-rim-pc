@@ -51,7 +51,7 @@ struct Desktop {
     std::map<std::string, Sint64> numbers;
     std::map<std::string, bool> flags;
     int raised = 0, restored = 0, destroyed = 0, titles = 0, text_input = 0;
-    bool cursor = true, init_fails = false, create_fails = false;
+    bool cursor = true, full_screen_refused = false, init_fails = false, create_fails = false;
     SDL_DisplayMode mode{};
 
     const Monitor& MonitorOf(const SDL_Rect& rect) const {
@@ -206,6 +206,7 @@ bool SDLCALL SDL_RestoreWindow(SDL_Window*) {
 bool SDLCALL SDL_SyncWindow(SDL_Window*) { return true; }
 bool SDLCALL SDL_SetWindowFullscreenMode(SDL_Window*, const SDL_DisplayMode* mode) { return mode == nullptr; }
 bool SDLCALL SDL_SetWindowFullscreen(SDL_Window*, bool full) {
+    if (desktop.full_screen_refused) return false;
     if (full == desktop.borderless) return true;
     if (full) desktop.windowed = desktop.place;
     desktop.borderless = full;
@@ -366,6 +367,22 @@ void F11() {
     run.Press(SDL_SCANCODE_F11);
     const About about(Text(desktop.place));
     CHECK(!desktop.borderless && OnMonitor(kFlat) && std::abs(double(desktop.place.w) / desktop.place.h - 3440.0 / 1440) < 0.02);
+}
+// The system may refuse: the window goes on as it is, the menus tell what it is, and F11 tries again.
+void FullScreenRefused() {
+    for (const int mode : {int(TsrGraphics::Windowed), int(TsrGraphics::Borderless)}) {
+        const About about(mode == TsrGraphics::Windowed ? "windowed" : "borderless");
+        Run run({kWide}, {1600, 900, 1, mode});
+        const SDL_Rect before = desktop.place;
+        desktop.full_screen_refused = true;
+        run.Press(SDL_SCANCODE_F11);
+        CHECK(desktop.borderless == (mode == TsrGraphics::Borderless) && Same(desktop.place, before) && TsrSettings::Get().display_mode == mode);
+        for (int i = 0; i < 20; ++i) CHECK(run.Poll());
+        desktop.full_screen_refused = false;
+        run.Press(SDL_SCANCODE_F11);
+        CHECK(desktop.borderless != (mode == TsrGraphics::Borderless) && TsrSettings::Get().display_mode != mode);
+        CHECK(run.SavedMode() == (mode == TsrGraphics::Windowed ? "borderless" : "windowed"));
+    }
 }
 // Focus and the player's own minimizing change nothing about the window, and nothing brings it back.
 void FocusAndMinimize() {
@@ -577,6 +594,7 @@ constexpr Scenario kScenarios[] = {
     {960, "requests from many threads at once", ManyRequests},
     {961, "closed in the middle of a run, the window released", WhileItRuns},
     {962, "no way back to the launcher and no second process", NoWayBack},
+    {1104, "full screen refused by the system", FullScreenRefused},
     {963, "counterproofs: a loop that never ends, two ends, a log left open, a window larger than the monitor", Defects},
 };
 

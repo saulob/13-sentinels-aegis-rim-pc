@@ -148,6 +148,9 @@ to choose between its 1080p and PS4 Pro render sizes.
 | 1.00 eboot | 423 | 327 | 96 | 0 |
 | 1.02 eboot | 426 | 330 | 96 | 0 |
 
+`python scripts/import_coverage.py --images cache/test-images` does it for the nine supported versions from their boot images
+alone (`Imports` in `tools\test.ps1`): every import of each eboot is bound.
+
 With the bundled modules' own imports there are 68 unbound in 1.00, all inside `libSceNpToolkit2.prx`'s online
 services (NpTus, Matching2, Score, WebApi). An unbound import stops the game only when it is called, with
 `STOP: first unsupported PS4 import: ...` in the log.

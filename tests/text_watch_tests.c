@@ -702,6 +702,7 @@ void text_watch_lab_build(int which) {
     if (runs) {
         printf("  its table is at +0x%x\n", (unsigned)game.table_at);
         run_game(&game, names[2], image.entry);
+        printf("coverage: Portuguese (Brazil): texts followed from the game to its draw queue | %s\n", names[0]);
     }
     begin("the end");
     now.code = NULL;

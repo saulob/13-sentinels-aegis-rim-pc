@@ -49,7 +49,7 @@ _Static_assert(sizeof(kCheats) / sizeof(*kCheats) == CHEAT_COUNT, "one entry for
 static const char kNotStarted[] = "The game is still starting.";
 
 static struct {
-    atomic_int chosen, effective;
+    atomic_int chosen;
     _Atomic(const char *) reason;
 } state[CHEAT_COUNT];
 static atomic_int started, max_chips;
@@ -90,36 +90,32 @@ int cheat_parse(CheatId id, const char *text) {
     return !*end && value <= 1000 && offers(id, (int)value) ? (int)value : 0;
 }
 
-static void publish(CheatId id) {
-    atomic_store(&state[id].effective, cheat_unavailable(id) ? 0 : atomic_load(&state[id].chosen));
-}
-
 void cheats_start(const int stored[CHEAT_COUNT]) {
     for (int id = 0; id < CHEAT_COUNT; ++id) {
         const int value = stored && offers((CheatId)id, stored[id]) ? stored[id] : 0;
-        atomic_store(&state[id].chosen, value);
         cheat_set_unavailable((CheatId)id, kNotStarted);
+        atomic_store(&state[id].chosen, value);
     }
     atomic_store(&max_chips, MAX_CHIPS_IDLE);
     atomic_store(&started, 1);
 }
 
 void cheat_set_unavailable(CheatId id, const char *reason) {
-    if (!known(id)) return;
-    atomic_store(&state[id].reason, reason);
-    publish(id);
+    if (known(id)) atomic_store(&state[id].reason, reason);
 }
 
 const char *cheat_unavailable(CheatId id) {
     return known(id) && atomic_load(&started) ? atomic_load(&state[id].reason) : kNotStarted;
 }
 
-int cheat_value(CheatId id) { return atomic_load_explicit(&state[id].effective, memory_order_relaxed); }
+/* Worked out at each reading: the menu and the loader change the two parts from different threads. */
+int cheat_value(CheatId id) {
+    return atomic_load_explicit(&state[id].reason, memory_order_relaxed) ? 0 : atomic_load_explicit(&state[id].chosen, memory_order_relaxed);
+}
 
 int cheat_choose(CheatId id, int value) {
     if (cheat_unavailable(id) || !offers(id, value) || atomic_load(&state[id].chosen) == value) return 0;
     atomic_store(&state[id].chosen, value);
-    publish(id);
     printf("Cheats: %s %s (this session)\n", kCheats[id].name, cheat_value_name(id, value));
     return 1;
 }

@@ -5,6 +5,7 @@
 
 #include "announced.h"
 #include "incident_report.h"
+#include "real_files.h"
 
 using namespace maps;
 
@@ -201,15 +202,19 @@ void AspectRatio() {
     CHECK(FeatureIs(map, "True Aspect Ratio", "MISSING") && FeatureIs(map, "Fades", "MISSING"));
 }
 // The feature lacks the place, and one that does not need it is still there.
-void WideFeature(WideSite site, const char* feature, const char* other) {
-    const LineList map = MapWith([&](FeatureCode& code) { Erase(code, WidePlace(site), 1); });
+void WideFeature(WideSite site, const char* feature, const char* other, uint32_t lead = 0) {
+    const LineList map = MapWith([&](FeatureCode& code) { Erase(code, WidePlace(site) - lead, lead + 1); });
     CHECK(FeatureIs(WholeMap(), feature, "VERIFIED") && FeatureIs(map, feature, "MISSING") && FeatureIs(map, other, "UNIQUE"));
     CHECK(Has(FeatureLine(map, feature), wide_site_name(site)));
     CHECK(IsAt(map, kSurveyWideView, wide_site_name(site), "MISSING"));
 }
 void Cameras() {
     WideFeature(WIDE_SITE_LIMIT_FOV, "Remembrance camera", "Fades");
-    WideFeature(WIDE_SITE_PASSES, "Destruction camera", "Fades");
+    // The code that leads to the render passes finds them by itself.
+    const uint32_t passes = WidePlace(WIDE_SITE_PASSES);
+    const LineList led = MapWith([&](FeatureCode& code) { Erase(code, passes, 1); });
+    CHECK(IsAt(led, kSurveyWideView, wide_site_name(WIDE_SITE_PASSES), "UNIQUE", passes) && FeatureIs(led, "Destruction camera", "UNIQUE"));
+    WideFeature(WIDE_SITE_PASSES, "Destruction camera", "Fades", uint32_t(WideCode("CUSA10602-1.04", WIDE_SITE_PASSES).site));
 }
 void Culling() { WideFeature(WIDE_SITE_MARKER, "Culling", "Fades"); }
 void Conversions() {
@@ -381,23 +386,15 @@ void OfRealImage(const GameBuild& build) {
     }
 }
 
-void OfRealGame(const GameBuild& build) {
-    const fs::path folder = RealGame(build);
-    if (folder.empty()) {
-        Skip(std::string("no local game folder of ") + build.label + ": its whole diagnosis");
-        return;
-    }
-    const About about(std::string("the real ") + build.label);
+void OfRealSource(const GameBuild& build, const GameSource& source, const std::string& sfo) {
     const std::vector<GameBuild> others = AllBut(build);
-    const std::unique_ptr<GameSource> source = OpenFolderSource(folder);
-    const std::string sfo = ReadWhole(folder / "sce_sys" / "param.sfo");
-    const UnsupportedReport report = DiagnoseUnsupportedBuild(*source, sfo, others);
+    const UnsupportedReport report = DiagnoseUnsupportedBuild(source, sfo, others);
     const LineList map = MapIn(report.lines);
     CHECK(WholeReport(report.lines) && Joined(report.lines).size() <= kMostLogBytes && !Proven(map));
     for (const char* feature : {"Skip Intro", "Exit Game", "Render Resolution 4K", "True Ultrawide", "Save thumbnails", "Japanese Menu Buttons"}) {
         CHECK(FeatureIs(map, feature, "VERIFIED"));
     }
-    const BuildSurvey known = SurveyOf(*source, sfo, SupportedBuilds()), hidden = SurveyOf(*source, sfo, others);
+    const BuildSurvey known = SurveyOf(source, sfo, SupportedBuilds()), hidden = SurveyOf(source, sfo, others);
     for (const SurveyedPoint& point : hidden.code.points) {
         const auto same = std::find_if(known.code.points.begin(), known.code.points.end(), [&](const SurveyedPoint& other) {
             return std::string_view(other.feature) == point.feature && std::string_view(other.found.name) == point.found.name;
@@ -412,6 +409,15 @@ void OfRealGame(const GameBuild& build) {
             return site.offset < end && begin < site.offset + std::max<uint32_t>(site.length, 1);
         }));
     }
+}
+
+// The prepared game, or the version as its packages install it.
+void OfRealGame(const GameBuild& build) {
+    const About about(std::string("the real ") + build.label);
+    if (const fs::path folder = RealGame(build); !folder.empty()) return OfRealSource(build, *OpenFolderSource(folder), ReadWhole(folder / "sce_sys" / "param.sfo"));
+    const auto games = realfiles::LayeredGames(build);
+    if (games.empty()) return Skip(std::string("neither a local game folder nor all the packages of ") + build.label + ": its whole diagnosis");
+    OfRealSource(build, *games.front(), games.front()->Sfo());
 }
 
 template <size_t kBuild> void OfBuild() {

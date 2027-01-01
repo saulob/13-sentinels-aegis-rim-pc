@@ -3,6 +3,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <span>
 #include <string>
@@ -133,11 +134,14 @@ public:
 
     // Writes some settings now and leaves the other pending edits pending.
     bool SaveNow(const Values& values);
+    // The same for a value made of the one in the file, which another launcher may have changed since it was read here.
+    bool UpdateNow(const std::string& key, const std::function<std::string(const std::string& stored)>& change, Values values = {});
 
     const std::filesystem::path& file() const { return file_; }
 
 private:
     bool WriteFile(const Values& changes);
+    bool WriteLocked(const Values& changes);
     void LeaveAutomaticAspect();
 
     std::filesystem::path file_;

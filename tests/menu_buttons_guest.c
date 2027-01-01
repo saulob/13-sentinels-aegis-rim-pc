@@ -28,8 +28,15 @@ static uint16_t fake_vendor(SDL_Gamepad *gamepad) { return opened(gamepad)->vend
 static uint16_t fake_product(SDL_Gamepad *gamepad) { return opened(gamepad)->product; }
 static const char *fake_name(SDL_Gamepad *gamepad) { (void)gamepad; return "made-up controller"; }
 static bool fake_button(SDL_Gamepad *gamepad, SDL_GamepadButton button) { return opened(gamepad)->connected && opened(gamepad)->buttons[button]; }
-static int16_t fake_axis(SDL_Gamepad *gamepad, SDL_GamepadAxis axis) { (void)gamepad; (void)axis; return 0; }
-static int fake_touchpads(SDL_Gamepad *gamepad) { (void)gamepad; return 0; }
+static int16_t fake_axis(SDL_Gamepad *gamepad, SDL_GamepadAxis axis) { return opened(gamepad)->connected ? opened(gamepad)->axes[axis] : 0; }
+static int fake_touchpads(SDL_Gamepad *gamepad) { return opened(gamepad)->fingers != 0; }
+static int fake_fingers(SDL_Gamepad *gamepad, int touchpad) { (void)gamepad; (void)touchpad; return 2; }
+static bool fake_finger(SDL_Gamepad *gamepad, int touchpad, int finger, bool *down, float *x, float *y, float *pressure) {
+    (void)touchpad; (void)pressure;
+    *down = opened(gamepad)->fingers >> finger & 1;
+    *x = *y = 0.5f;
+    return true;
+}
 static const bool *fake_keyboard(int *count) { (void)count; return guest_keys; }
 static SDL_InitFlags fake_was_init(SDL_InitFlags flags) { return flags; }
 static int fake_clock(int id, struct timespec *t) {
@@ -50,10 +57,15 @@ static int fake_clock(int id, struct timespec *t) {
 #define SDL_GetGamepadButton fake_button
 #define SDL_GetGamepadAxis fake_axis
 #define SDL_GetNumGamepadTouchpads fake_touchpads
+#define SDL_GetNumGamepadTouchpadFingers fake_fingers
+#define SDL_GetGamepadTouchpadFinger fake_finger
 #define SDL_GetKeyboardState fake_keyboard
 #define SDL_WasInit fake_was_init
 #define clock_gettime fake_clock
-#include "../src/runtime_pad.c"
+#ifndef TSR_RUNTIME_PAD
+#define TSR_RUNTIME_PAD "../src/runtime_pad.c"
+#endif
+#include TSR_RUNTIME_PAD
 
 static const struct { const char *nid, *symbol; } import_names[] = {
 #include "import_names.inc"
@@ -75,6 +87,7 @@ void guest_pad_start(const char *settings_file, const char *pad_spec, const char
     memset(guest_pads, 0, sizeof(guest_pads));
     memset(guest_keys, 0, sizeof(guest_keys));
     memset(slots, 0, sizeof(slots));
+    memset(hidden_keys, 0, sizeof(hidden_keys));
     guest_clock_us += 1000000;
     runtime_pad_set_settings(settings_file);
     load_button_maps();
@@ -86,11 +99,13 @@ void guest_pad_start(const char *settings_file, const char *pad_spec, const char
     pad_open(1, 0, 0, NULL);
 }
 
-uint32_t guest_pad_read(void) {
+GuestInput guest_pad_read_all(void) {
     PadData data;
     guest_clock_us += 16000;
-    return pad_read_state(1, &data) ? 0 : data.buttons;
+    if (pad_read_state(1, &data)) return (GuestInput){0};
+    return (GuestInput){data.buttons, {data.left_x, data.left_y, data.right_x, data.right_y}, data.l2, data.r2, data.touch_count};
 }
+uint32_t guest_pad_read(void) { return guest_pad_read_all().buttons; }
 
 /* Services the pad and the dialogs do not need here. */
 int runtime_savedata_param(int32_t user, const char *dir, void *param) { (void)user; (void)dir; (void)param; return 1; }

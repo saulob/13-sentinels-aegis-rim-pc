@@ -239,6 +239,9 @@ is what is in use, and texts beyond the limit are counted in `LostTexts`.
 | `none-seen` | Every text that was drawn is known, and none is such a text |
 | `not-observed` | Nothing drawn was noticed, so nothing can be said |
 
+A session that never leaves the title screen ends with `Given=0`, `Drawn=0` and `not-observed`: the game reads its tables while
+it starts, which are the `Requests`, and the title's words are pictures, told by `VisualsApplied`. `Note` says so.
+
 | Class | Meaning |
 | --- | --- |
 | `PT_BR_TRANSLATED`, `PT_BR_EMPTY` | As they say |

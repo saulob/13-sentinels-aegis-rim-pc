@@ -3,9 +3,8 @@
 How the port shows more of the game on displays that are not 16:9 ([#1](https://github.com/saulob/13-sentinels-aegis-rim-pc/issues/1)).
 How to turn it on: [README](../README.md#ultrawide-and-aspect-ratios).
 
-**State:** the code is complete for all nine supported builds and was checked against their real executables. It was seen in a 21:9
-window with USA 1.00: gameplay was as expected and the title had black sides. The wider [title](#the-title-screen) has not been
-seen yet. The options are off by default. See [Not verified yet](#not-verified-yet).
+**State:** the code is complete for all nine supported builds and was checked against their real executables. It was played in a
+21:9 window with USA 1.00 and Vulkan: gameplay and the wider [title](#the-title-screen) were as expected. The options are off by default. See [Not verified yet](#not-verified-yet).
 
 ## Settings
 
@@ -199,13 +198,13 @@ that is not the original: address, section, old and new bytes, and who changed i
 
 ## Not verified yet
 
-- The wider title on screen, with every renderer; scenes with the sides filled, fades, frames, lights and scene changes as they are now. Adventure scenes, battles, the archive, videos, menus and saving have to be seen on a 21:9, a 32:9 and a
-  16:10 display.
+- Any build but USA 1.00, any shape but 21:9 and any renderer but Vulkan in the running game; the tests cover them without it.
+- Scenes with the sides filled, fades, frames, lights and scene changes as they are now, on a 32:9 and a 16:10 display.
 - Textured strips and effects over a scene, such as the television noise, end at the 16:9 part.
 - Interface pieces that wait just outside the 1920 × 1080 canvas may be visible at the sides over a scene, and so may the end of
   a stage that was never meant to be seen.
-- The black sides may come or go one frame late when a scene begins or ends, and the blur over a scene may be different at its
-  edges.
+- The black sides stay for two pictures after a scene has something there, so that no picture made before is seen uncovered. The
+  blur over a scene may be different at its edges.
 - Scenes with more texels than 1920 × 1080 use the game's PS4 Pro path, so Native on an ultrawide display needs a faster
   graphics card than Native at 16:9.
 - OpenGL and Direct3D 11 take the same picture, but neither renderer has been validated for it in gameplay.

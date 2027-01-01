@@ -121,6 +121,13 @@ bool WriteEntries(const Entries& entries) {
             }
             lines.push_back(std::move(line));
         }
+        if (in.bad()) {
+            std::printf("Settings: cannot read %s, left as it is\n", Utf8(file_path).c_str());
+            return false;
+        }
+    } else if (std::error_code there; std::filesystem::exists(file_path, there) || there) {
+        std::printf("Settings: cannot read %s, left as it is\n", Utf8(file_path).c_str());
+        return false;
     } else {
         lines.assign(std::begin(FileHeader), std::end(FileHeader));
     }
@@ -156,7 +163,7 @@ bool WriteEntries(const Entries& entries) {
         std::filesystem::create_directories(file_path.parent_path(), ec);
     }
     std::filesystem::path temporary = file_path;
-    temporary += ".tmp";
+    temporary += ".game.tmp"; // not the launcher's
     {
         std::ofstream out{temporary, std::ios::binary | std::ios::trunc};
         for (const std::string& line : lines) {

@@ -1,8 +1,8 @@
 # PTBR-T01: Interface, sistema, combate e glossário
 
-Gerado por `ptbr.py batches --write`. Não edite à mão. Os números são do corpus `a424690a47c21673`.
+Gerado por `ptbr.py batches --write`. Não edite à mão. Os números são do corpus `5df2ae0120f37a27`.
 
-**Situação:** done, 93.58% traduzido, 93.58% revisado, 0.00% validado.
+**Situação:** done, 93.56% traduzido, 93.56% revisado, 0.00% validado.
 
 ## Escopo
 
@@ -14,10 +14,10 @@ Decide o glossário e traduz tudo o que é interface, sistema e combate. É o lo
 | `terms` | Sentinelas, inimigos, armas e Meta-System | 1.038 | 7.746 | 9 |
 | `flow` | fluxogramas e objetivos da história | 507 | 4.000 | 4 |
 | `system` | menus, mensagens, tutoriais, troféus e créditos | 1.405 | 8.237 | 12 |
-| `port` | launcher, instalador, configurações, relatórios, atualizador, mods, cheats, F1 e F10 | 976 | 6.762 | 9 |
+| `port` | launcher, instalador, configurações, relatórios, atualizador, mods, cheats, F1 e F10 | 984 | 6.863 | 9 |
 | `battle` | objetivos, resultados, legendas e rádio de batalha | 2.352 | 16.808 | 20 |
 
-Total: 6.733 registros, 44.492 palavras, 277.122 caracteres, cerca de 152.152 tokens de entrada e 169.991 de saída, em 59 unidades internas. 0 textos também aparecem em rotas de outros lotes; a tradução deles é feita só aqui.
+Total: 6.741 registros, 44.593 palavras, 277.693 caracteres, cerca de 152.390 tokens de entrada e 170.265 de saída, em 59 unidades internas. 0 textos também aparecem em rotas de outros lotes; a tradução deles é feita só aqui.
 
 ## Categorias e recursos
 

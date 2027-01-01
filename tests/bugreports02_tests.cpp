@@ -28,6 +28,7 @@
 #else
 #include <csignal>
 #include <link.h>
+#include <malloc.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #endif
@@ -68,6 +69,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <psapi.h>
 #endif
 
 namespace Vulkan {
@@ -137,6 +139,23 @@ bool Keep(void* memory) noexcept {
         }
     }
     return false;
+}
+/// Another process is about to need what no session of this one is using.
+void GiveBack() noexcept {
+    std::scoped_lock lock{mutex};
+    for (Block& block : blocks) {
+        if (block.memory && !block.used) {
+            std::free(block.memory.exchange(nullptr));
+        }
+    }
+}
+size_t Kept() noexcept {
+    std::scoped_lock lock{mutex};
+    size_t bytes = 0;
+    for (const Block& block : blocks) {
+        bytes += block.memory && !block.used ? block.size : 0;
+    }
+    return bytes;
 }
 } // namespace large_blocks
 
@@ -254,7 +273,7 @@ public:
         cache_ = std::make_unique<Vulkan::PipelineCache>(*instance, *scheduler_, reinterpret_cast<AmdGpu::Liverpool*>(queue), 16);
         fragment_ = std::make_unique<Shader::Info>(Shader::HwStage::Fragment, Shader::SwStage::Fragment,
                                                    Shader::ShaderParams{.user_data = none_, .code = code_, .hash = 0xF001});
-        module_ = vk::ShaderModule{reinterpret_cast<VkShaderModule>(driver.New())};
+        module_ = vk::ShaderModule{reinterpret_cast<VkShaderModule>(driver.New("a module of the test"))};
     }
     ~Session() {
         cache_->Sync();
@@ -1107,6 +1126,7 @@ void Cost() {
 
 #include "bugreports02_regressions.h"
 #include "bugreports02_identity.h"
+#include "bugreports02_memory.h"
 
 // A scenario starts with empty guest memory and an unused driver.
 template <void (*run)()> void Fresh() {
@@ -1449,6 +1469,14 @@ constexpr fixture::Scenario kScenarios[] = {
     {329, "counterproof: Vulkan and OpenGL differ", Fresh<BackendsDiffer>},
     {330, "counterproof: needless variants", Fresh<NeedlessVariants>},
     {331, "counterproof: the real graphics driver is out of reach", Fresh<RealDriverRefused>},
+    {332, "device memory takes room only where it is used", Fresh<MemoryOnDemand>},
+    {333, "the same bytes through mapped, unmapped and sparse memory", Fresh<BytesSurvive>},
+    {334, "no memory is left between sessions", Fresh<NoMemoryLeft>},
+    {335, "a session ends with its simulated device memory", Fresh<DeviceMemoryEnds>},
+    {336, "no handle is left between sessions", Fresh<NoHandleLeft>},
+    {337, "another process gets what no session uses", Fresh<BlocksGivenBack>},
+    {338, "counterproof: memory and handles left by every session", Fresh<LeaksAreFound>},
+    {339, "the whole program within two gigabytes", Fresh<WithinTwoGigabytes>},
 };
 
 #ifdef _WIN32

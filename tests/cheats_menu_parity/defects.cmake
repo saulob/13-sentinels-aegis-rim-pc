@@ -22,7 +22,8 @@ inject(${input} [=[    if (close) {
     }
     if (close) {
         closing.Request();]=])
-inject(${input} [=[closing.Step(held.any(), ImGui::GetTime())]=] [=[closing.Step(cheats_defect != CHEATS_NO_WAIT && held.any(), ImGui::GetTime())]=])
+inject(${input} [=[closing.Step(held.any() || escape_held, ImGui::GetTime())]=]
+    [=[closing.Step(cheats_defect != CHEATS_NO_WAIT && (held.any() || (escape_held && cheats_defect != CHEATS_ESCAPE_LEAKS)), ImGui::GetTime())]=])
 inject(${input} [=[busy || shown != Menu::None)]=] [=[busy || (shown != Menu::None && cheats_defect != CHEATS_OVER_THE_PANEL))]=])
 
 inject(gpu/shim/tsr_options_menu.cpp [=[void Reset() {
@@ -48,6 +49,8 @@ inject(${panel} [=[void OpenCheatMenu() {
     if (cheats_defect == CHEATS_ACTIVATES) {
         cheat_choose(CHEAT_INFINITE_HEALTH, 1);
     }]=])
+inject(${panel} [=[    max_chips_dismiss(); // what a request of an earlier menu came to]=]
+    [=[    if (cheats_defect != CHEATS_OLD_OUTCOME) max_chips_dismiss();]=])
 inject(${panel} [=[void ActivateCheatRow(int row) {
     state.status.clear();]=] [=[void ActivateCheatRow(int row) {
     state.status.clear();

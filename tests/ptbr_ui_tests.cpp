@@ -12,9 +12,11 @@
 #include "cheats.h"
 #include "cheats_page.h"
 #include "drawn_text.h"
+#include "graphics_probe.h"
 #include "headless_ui.h"
 #include "localization/latin_letters.h"
 #include "localization/ui_text.h"
+#include "problem_dialog.h"
 #include "settings.h"
 #include "trg/launcher.h"
 #include "trg/platform.h"
@@ -232,6 +234,56 @@ void LibraryTexts(float scale) {
     CHECK(Shown("PLAY") == "JOGAR" && Shown("All files") == "Todos os arquivos" && Shown("Cancelled.") == "Cancelado.");
 }
 
+// Why the game cannot start here, as graphics_probe.cpp and src/loader.c say it.
+void ProblemsAreExplained(float scale) {
+    const std::string other_renderer = RendererAlternatives();
+    const auto trouble = [&](ProbeEnd end) {
+        ProbeResult result;
+        result.end = end;
+        const VulkanTrouble found = TroubleOf(result);
+        return std::pair(found.cause, found.advice + " " + other_renderer);
+    };
+    const std::pair<std::string, std::string> problems[] = {
+        trouble(ProbeEnd::kCrashed),
+        trouble(ProbeEnd::kTimedOut),
+        {"No Vulkan graphics driver was found.", "Install or update your graphics driver and try again. " + other_renderer},
+        {"This processor lacks AVX, BMI1, which the game's PS4 code needs.",
+         "The game needs an Intel Core 2nd generation (Sandy Bridge), AMD FX or newer processor."},
+        {"The system does not enable AVX, which this processor has and the game's PS4 code needs.", "Turn AVX on in the system or in the settings of the virtual machine."},
+    };
+    for (const auto& [cause, advice] : problems) {
+        for (const ImVec2 size : {ImVec2(640, 300), ImVec2(1280, 720)}) {
+            const About about(cause);
+            HeadlessUi ui(size, scale);
+            const trg::Fonts fonts = trg::LoadSystemFonts(18.0f);
+            ProblemDialog dialog;
+            dialog.Show(cause, advice);
+            const auto given = [&](std::string_view language) {
+                localization::SetActiveLanguage(language);
+                std::string texts;
+                for (int frame = 0; frame < 4; ++frame) {
+                    ui.Frame([&] {
+                        ImGui::LogToBuffer();
+                        dialog.Draw(fonts, trg::Theme());
+                        texts = WithoutSpaces(ui.context().LogBuffer.c_str());
+                        ImGui::LogFinish();
+                    });
+                }
+                localization::SetActiveLanguage("english");
+                return texts;
+            };
+            const std::string english = given("english");
+            CHECK(Tells(english, cause) && Tells(english, advice));
+            const std::string portuguese = given(localization::kPortugueseBrazilKey);
+            for (const char* piece : {"processor", "graphics", "driver was", "You can also", "Turn AVX", "needs", "cannot run"}) CHECK(!Tells(portuguese, piece));
+            CHECK(Tells(portuguese, "não roda neste sistema") && Tells(portuguese, "OK"));
+            const ImGuiWindow* window = ui.Popup();
+            REQUIRE(window != nullptr);
+            CHECK(window->Pos.x >= 0 && window->Pos.y >= 0 && window->Pos.x + window->Size.x <= size.x * scale + 1 && window->ScrollMax.x == 0);
+        }
+    }
+}
+
 // The fonts have every letter and sign of the port's rows.
 void LettersAreThere() {
     const TempFolder temp;
@@ -271,6 +323,9 @@ constexpr Scenario kScenarios[] = {
     {9, "texts of the launcher's library at 100%", [] { LibraryTexts(1.0f); }},
     {10, "texts of the launcher's library at 150%", [] { LibraryTexts(1.5f); }},
     {11, "texts of the launcher's library at 225%", [] { LibraryTexts(2.25f); }},
+    {12, "why the game cannot start, at 100%", [] { ProblemsAreExplained(1.0f); }},
+    {13, "why the game cannot start, at 150%", [] { ProblemsAreExplained(1.5f); }},
+    {14, "why the game cannot start, at 225%", [] { ProblemsAreExplained(2.25f); }},
     {8, "what is cut is noticed", CutTextsAreSeen},
 };
 

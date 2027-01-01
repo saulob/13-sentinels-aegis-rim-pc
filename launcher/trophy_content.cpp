@@ -1,5 +1,6 @@
 #include "trophy_content.h"
 
+#include "localization/ui_text.h"
 #include "trophies/trophy_store.h"
 
 namespace fs = std::filesystem;
@@ -35,6 +36,15 @@ TrophyPageContent LoadTrophyPage(const fs::path& app0, const fs::path& user_dir)
         }
     }
     return content;
+}
+
+std::string TrophyText(const std::string& np_comm_id, const trophies::TrophyRow& row, localization::TrophyPart part) {
+    const std::string& own = part == localization::TrophyPart::kName ? row.name : row.detail;
+    if (localization::PortugueseBrazilSelected() && !row.masked) {
+        const std::string found = localization::TrophyTranslation(np_comm_id, row.id, part, own);
+        if (!found.empty()) return found;
+    }
+    return Tr(own);
 }
 
 } // namespace tsr

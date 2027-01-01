@@ -17,6 +17,8 @@ function Start-HiddenProcess([string]$File, [string]$Arguments, [string]$Folder 
     $info.RedirectStandardError = $true
     $info.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
     $info.StandardErrorEncoding = New-Object System.Text.UTF8Encoding($false)
+    # The modules of PowerShell 7 do not load in Windows PowerShell, which finds its own without this.
+    if ($PSVersionTable.PSVersion.Major -ge 6 -and [IO.Path]::GetFileNameWithoutExtension($File) -eq 'powershell') { $null = $info.EnvironmentVariables.Remove('PSModulePath') }
     $process = [Diagnostics.Process]::Start($info)
     # Nothing here can be asked anything: a prompt fails at once instead of waiting unseen.
     $process.StandardInput.Close()
@@ -36,8 +38,9 @@ function Stop-ProcessTree($Process) {
 
 # Hands every line of both streams to $OnLine as it comes and calls $OnTick a few times a second, output or not. However the
 # caller ends, also by Ctrl+C, the process and what it started are gone.
-function Invoke-Streamed([string]$File, [string]$Arguments, [double]$Seconds, [scriptblock]$OnLine, [scriptblock]$OnTick = $null, [string]$Folder = '') {
+function Invoke-Streamed([string]$File, [string]$Arguments, [double]$Seconds, [scriptblock]$OnLine, [scriptblock]$OnTick = $null, [string]$Folder = '', $Job = $null) {
     $process = Start-HiddenProcess $File $Arguments $Folder
+    if ($Job) { try { $Job.Add($process) } catch { $process.Kill(); throw } }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $timedOut = $false
     $exitedAt = $null
@@ -83,7 +86,7 @@ function Show-Line([string]$Line) {
 function Send-Marker([string]$Kind, [object[]]$Fields) {
     [Console]::WriteLine("@@tsr-$Kind|" + ((@($Fields) | ForEach-Object { "$_" -replace '[\r\n]+', ' ' -replace '\|', '/' }) -join '|'))
 }
-function Send-Unit([string]$Row, [string]$Platform, [string]$Kind, [string]$Name) { Send-Marker 'unit' $Row, $Platform, $Kind, $Name }
+function Send-Unit([string]$Row, [string]$Platform, [string]$Kind, [string]$Name, [string]$Only = '') { Send-Marker 'unit' $Row, $Platform, $Kind, $Name, $Only }
 function Send-Begin([string]$Platform, [string]$Name) { Send-Marker 'begin' $Platform, $Name }
 function Send-Stage([string]$Platform, [string]$Text) { Send-Marker 'stage' $Platform, $Text }
 function Send-Info([string]$Name, [string]$Text) { Send-Marker 'info' $Name, $Text }
@@ -117,6 +120,57 @@ function Invoke-Program([string]$File, [string]$Arguments, [double]$Seconds, [sc
     } -Folder (Split-Path $File -Parent)
     $run | Add-Member -NotePropertyName Lines -NotePropertyValue $lines.ToArray()
     return $run
+}
+
+# --- programs that write to a file, each in a job of its own (tools\_resources.ps1)
+
+# A command file needs its interpreter.
+function Get-CommandLine([string]$File, [string]$Arguments) {
+    if ($File -match '\.(cmd|bat)$') { "`"$(Join-Path $env:SystemRoot 'System32\cmd.exe')`" /d /s /c `"`"$File`" $Arguments`"" } else { "`"$File`" $Arguments" }
+}
+function Get-ProgramPath([string]$Name) { $command = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if ($command) { $command.Source } }
+
+# Runs a program to its end with everything it says in a file, and returns its exit code.
+function Invoke-ToFile([string]$File, [string]$Arguments, [string]$Output, [string]$Folder = '', [int]$Seconds = 600) {
+    $job = New-ProgramJob
+    try {
+        $program = [TsrTest.Work]::Start((Get-CommandLine $File $Arguments), $(if ($Folder) { $Folder } else { [IO.Path]::GetTempPath() }), $Output, $job)
+        try { if ($program.WaitForExit(1000 * $Seconds)) { return $program.ExitCode }; return -1 } finally { $program.Dispose() }
+    } finally { $job.Stop(); $job.Dispose() }
+}
+
+function New-Tail([string]$Path) { [pscustomobject]@{ Path = $Path; At = [long]0 } }
+
+# The complete lines a file has gained since the last call, a few megabytes at most.
+function Read-NewLines($Tail, [int]$Most = 4MB) {
+    if (-not [IO.File]::Exists($Tail.Path)) { return }
+    $stream = New-Object IO.FileStream($Tail.Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete')
+    try {
+        if ($stream.Length -le $Tail.At) { return }
+        $null = $stream.Seek($Tail.At, [IO.SeekOrigin]::Begin)
+        $bytes = New-Object byte[] ([int][Math]::Min($Most, $stream.Length - $Tail.At))
+        $read = $stream.Read($bytes, 0, $bytes.Length)
+    } finally { $stream.Dispose() }
+    if ($read -le 0) { return }
+    $end = [Array]::LastIndexOf($bytes, [byte]10, $read - 1)
+    if ($end -lt 0) {
+        if ($read -lt $Most) { return }
+        $end = $read # one line longer than all of it
+        $Tail.At += $end
+    } else { $Tail.At += $end + 1 }
+    foreach ($line in [Text.Encoding]::UTF8.GetString($bytes, 0, $end).Replace("`0", '').Split("`n")) { $line.TrimEnd("`r") }
+}
+
+# Of a program's output only what its result is made from stays in memory.
+$script:ResultLines = '^FAIL|\bError\b|\b\d+ checks\b|^(skipped|not covered|optional|not applicable|filtered|note|real boot images):|' +
+    '^(user save copy|local install|real archive|real install|removal|packages:|package |prompt art|voice table|CUSA19610 1\.0[12] USA boot image)'
+function Add-ResultLine([Collections.Generic.List[string]]$Kept, [string]$Line) { if ($Kept.Count -lt 5000 -and $Line -match $script:ResultLines) { $Kept.Add($Line) } }
+
+# Hands a program's output to the run line by line and returns the lines its result is made from.
+function Show-ProgramOutput([string]$Path) {
+    $kept = New-Object Collections.Generic.List[string]
+    if ([IO.File]::Exists($Path)) { foreach ($line in [IO.File]::ReadLines($Path)) { $line = $line.Replace("`0", ''); Show-Line $line; Add-ResultLine $kept $line } }
+    return , $kept.ToArray()
 }
 
 # Where this computer has the real files some tests need: TSR_TEST_NAME=path lines of cache\test-paths.txt, which is never

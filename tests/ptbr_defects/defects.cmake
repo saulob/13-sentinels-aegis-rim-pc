@@ -185,6 +185,9 @@ inject(${translation} [=[return &held.second == table.texts; });]=] [=[return pt
 inject(${translation} [=[if (sizes && source_.language.key != kSourceLanguage)]=] [=[if (ptbr_defect != PTBR_LINES_OF_THE_REGION && sizes && source_.language.key != kSourceLanguage)]=])
 inject(${translation} [=[Advance(code) * part.size;]=] [=[Advance(code) * (ptbr_defect == PTBR_SIZES_NOT_MEASURED ? 1 : part.size);]=])
 
+inject(${corpus} [=[if (!found.empty() || set != kTrophySet ||]=] [=[if (!found.empty() || ptbr_defect == PTBR_TROPHIES_BY_TEXT_ONLY || set != kTrophySet ||]=])
+inject(${log} [=[{"Note", seen.times.given ||]=] [=[{"Note", ptbr_defect == PTBR_TITLE_NOT_EXPLAINED || seen.times.given ||]=])
+
 inject(src/runtime_file.c [=[memcpy(out,p->data+(lo-p->offset),hi-lo);]=] [=[memcpy(out,p->data+(ptbr_defect==PTBR_PARTIAL_READ ? 0 : lo-p->offset),hi-lo);]=])
 inject(src/runtime_file.c [=[p->read(p->context,lo-p->offset,out,hi-lo)]=] [=[p->read(p->context,ptbr_defect==PTBR_PARTIAL_READ ? 0 : lo-p->offset,out,hi-lo)]=])
 inject(src/runtime_file.c [=[    count_read(fd,"pread",offset,n);]=]

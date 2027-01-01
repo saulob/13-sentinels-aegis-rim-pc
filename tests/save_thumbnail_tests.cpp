@@ -429,6 +429,7 @@ void TestGameEncoder() {
             }
             capture_readback_set_handler(nullptr);
             ++verified;
+            std::printf("coverage: Save thumbnails by the game's own encoder | %s\n", build.folder);
         }
         std::free(image.bytes);
     }

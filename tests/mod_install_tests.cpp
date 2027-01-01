@@ -452,7 +452,8 @@ void FailingFiles() {
             const About about(std::string(failure.operation) + " " + failure.name + " of " + Utf8(source.filename()));
             bool hit = false;
             const Faults faults([&](std::string_view operation, const fs::path& path) {
-                if (hit || operation != failure.operation || (*failure.name && path.filename() != failure.name) ||
+                const bool lasting = std::string_view(failure.operation) == "rename"; // a moment's refusal is waited out
+                if ((hit && !lasting) || operation != failure.operation || (*failure.name && path.filename() != failure.name) ||
                     Has(Utf8(path), "player")) {
                     return std::error_code();
                 }
@@ -489,9 +490,11 @@ void FailingActivation() {
     const fs::path source = port.port.Source("newer", ModFiles(newer));
     for (int fail_at = 1; fail_at <= 3; ++fail_at) {
         const About about("rename " + std::to_string(fail_at));
-        int renames = 0;
-        const Faults faults([&](std::string_view operation, const fs::path&) {
-            return operation == "rename" && ++renames == fail_at ? Error(std::errc::permission_denied) : std::error_code();
+        std::vector<fs::path> renamed;
+        const Faults faults([&](std::string_view operation, const fs::path& path) {
+            if (operation != "rename") return std::error_code();
+            if (renamed.empty() || renamed.back() != path) renamed.push_back(path);
+            return int(renamed.size()) == fail_at ? Error(std::errc::permission_denied) : std::error_code();
         });
         const ImportResult result = port.Import(source);
         CHECK(Is(result, Status::kWriteFailed));
@@ -502,7 +505,12 @@ void FailingActivation() {
         FinishInterruptedMods(port.mods);
         CHECK(ReadTree(port.mods / "native") == ModFiles(NativeMod()) && port.Clean() && port.RestIntact());
     }
-    CHECK(port.Import(source).ok() && ReadTree(port.mods / "native") == ModFiles(newer));
+    // A scanner that holds the folder for a moment does not stop it.
+    int refused = 0;
+    const Faults faults([&](std::string_view operation, const fs::path&) {
+        return operation == "rename" && refused++ < 2 ? Error(std::errc::permission_denied) : std::error_code();
+    });
+    CHECK(port.Import(source).ok() && ReadTree(port.mods / "native") == ModFiles(newer) && refused > 2);
 }
 
 void Interrupted() {
@@ -706,6 +714,29 @@ void AfterAnUpdate() {
     CHECK(Has(ReasonFor(port.Session({"strict"})->plan, "strict"), "not the file the mod was made for"));
 }
 
+// A text that would make the game read a value it was not given is refused, installed or put there by hand.
+void TextsWithoutTheirValues() {
+    std::vector<std::string> none = Messages("Synthetic"), other = none, more = none;
+    none[5] = "Synthetic message";
+    other[5] = "Synthetic %s of %05d";
+    more[6] += " %s";
+    for (const std::vector<std::string>& records : {none, other, more}) {
+        ModSource mod = EmptyMod("values");
+        AddFile(mod, kMessages, Table(records), Table(Messages("English")));
+        const ModPort port;
+        CHECK(!port.ImportFiles("values", ModFiles(mod)).ok() && ListMods(port.mods).empty() && port.Clean());
+        PutMod(port.mods, mod);
+        const auto session = port.Session({"values"});
+        REQUIRE(session != nullptr);
+        CHECK(session->plan.applied.empty() && Has(ReasonFor(session->plan, "values"), "does not have the values the game fills in"));
+        CHECK(port.RestIntact());
+    }
+    ModSource right = EmptyMod("right");
+    AddFile(right, kMessages, Table(Messages("Synthetic")), Table(Messages("English")));
+    const ModPort port;
+    CHECK(port.ImportFiles("right", ModFiles(right)).ok() && !port.Session({"right"})->plan.applied.empty());
+}
+
 // Checks that would let a wrong result pass are themselves checked.
 void Counterproofs() {
     const ModPort port;
@@ -764,6 +795,7 @@ constexpr Scenario kScenarios[] = {
     {51, "read-only and unreadable files", ReadOnlySource},
     {53, "special files", SpecialFiles},
     {85, "a game update installed after the mod", AfterAnUpdate},
+    {1332, "texts without the values the game fills in", TextsWithoutTheirValues},
     {151, "counterproofs: wrong offsets, a touched game, leftovers", Counterproofs},
 };
 

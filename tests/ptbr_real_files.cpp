@@ -285,7 +285,10 @@ size_t EachFileOfUpdates(const std::function<bool(const std::string& path)>& wan
         for (const std::string& name : ArchivesOf(build)) {
             official::Package* const package = official::FromUpdate(name) ? PackageWith(build, name) : nullptr;
             const CpkArchive* const archive = package ? package->Archive(name) : nullptr;
-            if (!archive) continue;
+            if (!archive) {
+                if (official::FromUpdate(name)) Skip("the pictures of " + BuildKey(build) + ": " + name + " is in no official update of TSR_TEST_PACKAGES");
+                continue;
+            }
             ++archives;
             for (const CpkEntry& entry : archive->entries()) {
                 if (wanted(Lower(entry.path))) use(BuildKey(build) + "/" + name, Lower(entry.path), package->Read(name, entry));
